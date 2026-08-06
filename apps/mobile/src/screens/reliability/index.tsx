@@ -1,4 +1,4 @@
-import { Platform, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { ErrorState, LoadingState } from '@/components/screen-state';
@@ -7,11 +7,13 @@ import { SectionCard } from '@/components/section-card';
 import { reportCopy } from '@/content/he';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { useIssuePatterns, useNearby, useReliability } from '@/hooks/use-transit-data';
+import { usePassengerLocation } from '@/location/passenger-location';
 import { colors } from '@/theme/colors';
 
 export function ReliabilityScreen() {
   const online = useOnlineStatus();
-  const nearby = useNearby();
+  const passengerLocation = usePassengerLocation();
+  const nearby = useNearby(passengerLocation.coordinate);
   const routeId = nearby.data?.flatMap((point) => point.arrivals).find((arrival) => arrival.routeId)?.routeId;
   const query = useReliability(routeId);
   const issues = useIssuePatterns(routeId);
@@ -24,6 +26,28 @@ export function ReliabilityScreen() {
         online={online}
         updatedAt={Math.max(nearby.dataUpdatedAt, query.dataUpdatedAt, issues.dataUpdatedAt) || undefined}
       />
+      {!passengerLocation.coordinate ? (
+        <SectionCard title="אמינות הקווים לידך">
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
+            בחרו מיקום כדי לזהות קו סמוך. המיקום אינו נשמר כהיסטוריה.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            disabled={passengerLocation.locating}
+            onPress={() => void passengerLocation.locate()}
+            style={{ paddingVertical: 8 }}
+          >
+            <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>
+              {passengerLocation.locating ? 'מאתרים את המיקום…' : 'בחירת המיקום הנוכחי'}
+            </Text>
+          </Pressable>
+          {passengerLocation.message ? (
+            <Text accessibilityRole="alert" selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+              {passengerLocation.message}
+            </Text>
+          ) : null}
+        </SectionCard>
+      ) : null}
       {nearby.isLoading || query.isLoading || issues.isLoading ? <LoadingState label="מחשבים תמונת אמינות…" /> : null}
       {nearby.error && !nearby.data ? <ErrorState message={nearby.error.message} retry={() => void nearby.refetch()} /> : null}
       {query.error && !query.data ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}

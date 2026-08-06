@@ -1,3 +1,4 @@
+import type { Coordinate } from '@derech/contracts';
 import { Link, router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
@@ -7,18 +8,29 @@ import { PrimaryButton } from '@/components/primary-button';
 import { RouteLeg } from '@/components/route-leg';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
+import { TransitMap } from '@/components/transit-map/index';
 import { useActiveJourney } from '@/hooks/use-active-journey';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { useJourneyCompanion } from '@/hooks/use-journey-companion';
 import { defaultCoordinate, usePlan } from '@/hooks/use-transit-data';
 import { colors, modeColors } from '@/theme/colors';
 
-const destinationCoordinate = { latitude: 32.0542, longitude: 34.7519 };
-
 export function ActiveTripScreen() {
-  const params = useLocalSearchParams<{ id?: string }>();
+  const params = useLocalSearchParams<{
+    id?: string;
+    originLat?: string;
+    originLon?: string;
+    destinationLat?: string;
+    destinationLon?: string;
+  }>();
   const online = useOnlineStatus();
-  const [origin, setOrigin] = useState(defaultCoordinate);
+  const requestedOrigin = coordinateFromParams(params.originLat, params.originLon, defaultCoordinate);
+  const destinationCoordinate = coordinateFromParams(
+    params.destinationLat,
+    params.destinationLon,
+    { latitude: 32.0542, longitude: 34.7519 },
+  );
+  const [origin, setOrigin] = useState(requestedOrigin);
   const [rerouteRequested, setRerouteRequested] = useState(false);
   const [rerouteMessage, setRerouteMessage] = useState<string>();
   const query = usePlan({
@@ -73,22 +85,15 @@ export function ActiveTripScreen() {
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 16 }}>
       <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
-      <View style={{
-        height: 185,
-        borderRadius: 24,
-        borderCurve: 'continuous',
-        overflow: 'hidden',
-        backgroundColor: '#DDE5DC',
-        position: 'relative',
-      }}>
-        <View style={{ position: 'absolute', width: 360, height: 10, backgroundColor: '#FFFFFF', top: 80, left: -40, transform: [{ rotate: '-14deg' }] }} />
-        <View style={{ position: 'absolute', width: 290, height: 9, backgroundColor: modeColors[currentLeg.mode], top: 95, left: 35, transform: [{ rotate: '-14deg' }] }} />
-        <View style={{ position: 'absolute', width: 26, height: 26, borderRadius: 99, backgroundColor: colors.white, borderWidth: 7, borderColor: modeColors[currentLeg.mode], top: 72, left: 165 }} />
-        <View style={{ position: 'absolute', bottom: 14, right: 14, left: 14, backgroundColor: 'rgba(255,255,255,0.94)', borderRadius: 17, padding: 13, gap: 3 }}>
-          <Text selectable style={{ color: colors.label, fontWeight: '900', fontSize: 17, textAlign: 'right' }}>{currentLeg.instruction}</Text>
-          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>{currentLeg.durationMinutes} דק׳ לשלב הבא</Text>
-        </View>
-      </View>
+      <TransitMap
+        origin={currentLeg.geometry?.[0] ?? origin}
+        destination={currentLeg.geometry?.at(-1) ?? destinationCoordinate}
+        passenger={companion.position?.coordinate}
+        geometry={currentLeg.geometry}
+        routeColor={modeColors[currentLeg.mode]}
+        overlayTitle={currentLeg.instruction}
+        overlayDetail={`${currentLeg.durationMinutes} דק׳ לשלב הבא`}
+      />
 
       <View style={{ flexDirection: 'row-reverse', gap: 6 }}>
         {itinerary.legs.map((leg, index) => (
@@ -165,4 +170,15 @@ export function ActiveTripScreen() {
       <PrimaryButton secondary onPress={finishJourney}>סיום הנסיעה ומחיקת ההתקדמות</PrimaryButton>
     </ScrollView>
   );
+}
+
+function coordinateFromParams(
+  latitude: string | undefined,
+  longitude: string | undefined,
+  fallback: Coordinate,
+): Coordinate {
+  const parsedLatitude = Number(latitude);
+  const parsedLongitude = Number(longitude);
+  if (!Number.isFinite(parsedLatitude) || !Number.isFinite(parsedLongitude)) return fallback;
+  return { latitude: parsedLatitude, longitude: parsedLongitude };
 }

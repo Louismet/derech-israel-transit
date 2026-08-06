@@ -10,6 +10,7 @@ import {
   TRANSIT_CACHE_MAX_AGE_MS,
   transitPersister,
 } from '@/offline/transit-cache';
+import { PassengerLocationProvider } from '@/location/passenger-location';
 
 onlineManager.setEventListener((setOnline) =>
   NetInfo.addEventListener((state) => setOnline(state.isConnected ?? true)),
@@ -51,7 +52,7 @@ export function AppProvider({ children }: PropsWithChildren) {
         dehydrateOptions: { shouldDehydrateQuery: shouldPersistTransitQuery },
       }}
     >
-      {children}
+      <PassengerLocationProvider>{children}</PassengerLocationProvider>
     </PersistQueryClientProvider>
   );
 }

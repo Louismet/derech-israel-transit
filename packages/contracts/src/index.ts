@@ -34,6 +34,21 @@ export interface PlaceSummary {
   kind: 'place' | 'stop' | 'station';
 }
 
+export interface PlaceSearchItem {
+  id: string;
+  label: string;
+  address: string;
+  coordinate: Coordinate;
+  primaryType?: string;
+}
+
+export interface PlaceSearchResponse {
+  query: string;
+  results: PlaceSearchItem[];
+  attribution: 'Google Maps' | 'נתוני הדגמה';
+  generatedAt: string;
+}
+
 export interface Arrival {
   id: string;
   journeyPointId: string;

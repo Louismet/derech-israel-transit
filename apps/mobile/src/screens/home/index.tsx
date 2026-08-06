@@ -1,23 +1,79 @@
+import type { Coordinate, PlaceSearchItem } from '@derech/contracts';
 import { Link, router } from 'expo-router';
 import { useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
+import { api } from '@/api/client';
 import { ArrivalRow } from '@/components/arrival-row';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
+import { TransitMap } from '@/components/transit-map/index';
 import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
-import { useNearby } from '@/hooks/use-transit-data';
+import { useNearby, usePlaceSearch } from '@/hooks/use-transit-data';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
+import { usePassengerLocation } from '@/location/passenger-location';
 import { colors } from '@/theme/colors';
+import { formatDistance } from '@/utils/format';
+
+const fixtureDestination: Coordinate = { latitude: 32.0542, longitude: 34.7519 };
 
 export function HomeScreen() {
+  const passengerLocation = usePassengerLocation();
   const [origin, setOrigin] = useState('המיקום שלי');
-  const [destination, setDestination] = useState('יפו העתיקה');
-  const nearby = useNearby();
+  const [originCoordinate, setOriginCoordinate] = useState<Coordinate | undefined>(passengerLocation.coordinate);
+  const [destination, setDestination] = useState(api.fixtureMode ? 'יפו העתיקה' : '');
+  const [destinationCoordinate, setDestinationCoordinate] = useState<Coordinate | undefined>(
+    api.fixtureMode ? fixtureDestination : undefined,
+  );
+  const [searchField, setSearchField] = useState<'origin' | 'destination'>('destination');
+  const [submittedSearch, setSubmittedSearch] = useState<string>();
+  const nearby = useNearby(passengerLocation.coordinate);
+  const placeSearch = usePlaceSearch(submittedSearch);
   const { favorites } = useFavoriteStops();
   const online = useOnlineStatus();
   const firstArrival = nearby.data?.[0]?.arrivals[0];
+
+  function submitPlaceSearch(field: 'origin' | 'destination') {
+    const query = field === 'origin' ? origin : destination;
+    if (query.trim().length < 2 || (field === 'origin' && query === 'המיקום שלי')) return;
+    setSearchField(field);
+    setSubmittedSearch(query);
+  }
+
+  function selectPlace(place: PlaceSearchItem) {
+    if (searchField === 'origin') {
+      setOrigin(place.label);
+      setOriginCoordinate(place.coordinate);
+    } else {
+      setDestination(place.label);
+      setDestinationCoordinate(place.coordinate);
+    }
+    setSubmittedSearch(undefined);
+  }
+
+  async function selectCurrentLocation() {
+    const located = await passengerLocation.locate();
+    if (!located) return;
+    setOrigin('המיקום שלי');
+    setOriginCoordinate(located.coordinate);
+    setSubmittedSearch(undefined);
+  }
+
+  function openResults() {
+    if (!originCoordinate || !destinationCoordinate) return;
+    router.push({
+      pathname: '/results',
+      params: {
+        originLat: String(originCoordinate.latitude),
+        originLon: String(originCoordinate.longitude),
+        destinationLat: String(destinationCoordinate.latitude),
+        destinationLon: String(destinationCoordinate.longitude),
+        originLabel: origin,
+        destinationLabel: destination,
+      },
+    });
+  }
 
   return (
     <ScrollView
@@ -42,11 +98,19 @@ export function HomeScreen() {
             <TextInput
               accessibilityLabel="נקודת מוצא"
               value={origin}
-              onChangeText={setOrigin}
+              onChangeText={(value) => {
+                setOrigin(value);
+                setOriginCoordinate(undefined);
+              }}
               placeholder="מאיפה יוצאים?"
               placeholderTextColor={colors.secondaryLabel}
+              returnKeyType="search"
+              onSubmitEditing={() => submitPlaceSearch('origin')}
               style={{ flex: 1, minHeight: 48, color: colors.label, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }}
             />
+            <Pressable accessibilityRole="button" onPress={() => submitPlaceSearch('origin')} style={{ padding: 8 }}>
+              <Text style={{ color: colors.primary, fontWeight: '800' }}>חיפוש</Text>
+            </Pressable>
           </View>
           <View style={{ height: 1, backgroundColor: colors.separator }} />
           <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 11 }}>
@@ -54,16 +118,67 @@ export function HomeScreen() {
             <TextInput
               accessibilityLabel="יעד"
               value={destination}
-              onChangeText={setDestination}
+              onChangeText={(value) => {
+                setDestination(value);
+                setDestinationCoordinate(undefined);
+              }}
               placeholder="לאן נוסעים?"
               placeholderTextColor={colors.secondaryLabel}
               returnKeyType="search"
-              onSubmitEditing={() => router.push('/results')}
+              onSubmitEditing={() => submitPlaceSearch('destination')}
               style={{ flex: 1, minHeight: 48, color: colors.label, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }}
             />
+            <Pressable accessibilityRole="button" onPress={() => submitPlaceSearch('destination')} style={{ padding: 8 }}>
+              <Text style={{ color: colors.primary, fontWeight: '800' }}>חיפוש</Text>
+            </Pressable>
           </View>
         </View>
-        <PrimaryButton onPress={() => router.push('/results')}>מצאו מסלול אמין</PrimaryButton>
+        <Pressable
+          accessibilityRole="button"
+          disabled={passengerLocation.locating}
+          onPress={() => void selectCurrentLocation()}
+          style={{ alignSelf: 'flex-end', paddingVertical: 5 }}
+        >
+          <Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+            {passengerLocation.locating ? 'מאתרים את המיקום…' : 'שימוש במיקום הנוכחי'}
+          </Text>
+        </Pressable>
+        {passengerLocation.message ? (
+          <Text accessibilityRole="alert" selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+            {passengerLocation.message}
+          </Text>
+        ) : null}
+        {submittedSearch ? (
+          <View style={{ backgroundColor: colors.elevated, borderRadius: 16, padding: 12, gap: 9 }}>
+            <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right' }}>
+              {searchField === 'origin' ? 'בחירת נקודת מוצא' : 'בחירת יעד'}
+            </Text>
+            {placeSearch.isLoading ? <ActivityIndicator color={colors.primary} /> : null}
+            {placeSearch.data?.results.map((place) => (
+              <Pressable
+                key={place.id}
+                accessibilityRole="button"
+                onPress={() => selectPlace(place)}
+                style={{ borderTopWidth: 1, borderTopColor: colors.separator, paddingTop: 9, gap: 3 }}
+              >
+                <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right' }}>{place.label}</Text>
+                <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>{place.address}</Text>
+              </Pressable>
+            ))}
+            {placeSearch.data && !placeSearch.data.results.length ? (
+              <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>לא נמצאו תוצאות מתאימות בישראל</Text>
+            ) : null}
+            {placeSearch.error ? (
+              <Text selectable style={{ color: colors.red, textAlign: 'right' }}>{placeSearch.error.message}</Text>
+            ) : null}
+            {placeSearch.data ? (
+              <Text selectable style={{ color: colors.secondaryLabel, fontSize: 10, textAlign: 'left' }}>
+                נתוני מקומות: {placeSearch.data.attribution}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+        <PrimaryButton disabled={!originCoordinate || !destinationCoordinate} onPress={openResults}>מצאו מסלול אמין</PrimaryButton>
         <View style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' }}>
           {['הכי מהיר', 'פחות החלפות', 'פחות הליכה', 'נגיש'].map((label) => (
             <View key={label} style={{ backgroundColor: colors.primarySoft, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 7 }}>
@@ -73,26 +188,17 @@ export function HomeScreen() {
         </View>
       </SectionCard>
 
-      <View accessibilityLabel="מפת תצוגה מקדימה" style={{
-        height: 165,
-        borderRadius: 24,
-        borderCurve: 'continuous',
-        backgroundColor: '#DDE5DC',
-        overflow: 'hidden',
-        position: 'relative',
-      }}>
-        <View style={{ position: 'absolute', top: 18, left: -20, width: 260, height: 14, backgroundColor: '#F6F2E8', transform: [{ rotate: '-18deg' }] }} />
-        <View style={{ position: 'absolute', bottom: 35, right: -30, width: 300, height: 12, backgroundColor: '#F6F2E8', transform: [{ rotate: '25deg' }] }} />
-        <View style={{ position: 'absolute', top: 12, right: 70, width: 8, height: 190, backgroundColor: '#D35B50', transform: [{ rotate: '38deg' }] }} />
-        <View style={{ position: 'absolute', top: 55, right: 92, width: 18, height: 18, borderRadius: 99, backgroundColor: colors.white, borderWidth: 5, borderColor: colors.red }} />
-        <View style={{ position: 'absolute', bottom: 26, left: 58, width: 18, height: 18, borderRadius: 99, backgroundColor: colors.white, borderWidth: 5, borderColor: colors.primary }} />
-        <View style={{ position: 'absolute', bottom: 15, right: 15, backgroundColor: 'rgba(255,255,255,0.91)', borderRadius: 15, padding: 11 }}>
-          <Text selectable style={{ color: colors.ink, fontWeight: '800', textAlign: 'right' }}>28 דק׳ · אמינות 91%</Text>
-        </View>
-      </View>
+      <TransitMap
+        height={165}
+        origin={originCoordinate}
+        destination={destinationCoordinate}
+        passenger={passengerLocation.coordinate}
+        overlayTitle={originCoordinate && destinationCoordinate ? 'המוצא והיעד מוכנים' : 'בחרו מוצא ויעד'}
+        overlayDetail="המסלול יוצג לאחר החיפוש"
+      />
 
       {firstArrival ? (
-        <SectionCard title="היציאה הקרובה אליך" eyebrow="180 מטר ממך">
+        <SectionCard title="היציאה הקרובה אליך" eyebrow={nearby.data?.[0] ? formatDistance(nearby.data[0].distanceMeters) : undefined}>
           <ArrivalRow arrival={arrivalWithoutLiveEvidence(firstArrival, online)} />
           <Link href="/(tabs)/(nearby)" asChild>
             <Pressable><Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>כל התחנות בסביבה ←</Text></Pressable>

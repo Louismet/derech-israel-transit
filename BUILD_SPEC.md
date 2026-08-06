@@ -29,6 +29,8 @@ Build Israel's clearest public-transport navigator and its most defensible passe
 
 ## Core experience
 
+The first public release is Hebrew-only with RTL layout. English and Arabic remain a later expansion phase so launch quality, safety language, accessibility labels, and incident reporting use one fully reviewed language. Native Android and iOS builds use Google Maps; explicit Hebrew place searches use Google Places through a backend-only key and never become part of passenger-accountability history.
+
 1. Search from current location, address, place, stop, or station.
 2. Compare recommended, fastest, fewest-transfer, least-walking, and accessible itineraries.
 3. Inspect each leg's mode, direction, entrance/platform, scheduled time, live time, confidence, transfer margin, and reliability.
@@ -91,7 +93,7 @@ Activation requires at least 500 resolved occurrences, 95% usable source coverag
 5. **Accountability:** resolved outcomes, line/operator/area metrics, sample and coverage disclosure.
 6. **Prediction shadow:** baselines, feature snapshots, time-based backtests, calibration and audit.
 7. **Controlled activation:** per-line quality gates, saved-journey warnings, automatic rollback.
-8. **Expansion:** widgets, English, station indoor guidance, institutional exports, authorized additional feeds.
+8. **Expansion:** widgets, English and Arabic, station indoor guidance, institutional exports, authorized additional feeds.
 
 Each phase is isolated by shared versioned contracts and feature flags. A later phase cannot weaken an earlier phase's evidence guarantees.
 
@@ -100,7 +102,7 @@ Each phase is isolated by shared versioned contracts and feature flags. A later 
 | Phase | State | Verified now | Still required before phase completion |
 | --- | --- | --- | --- |
 | 1. Foundation | In progress | Versioned national GTFS and OSM sync, audited OTP derivative, SIRI-SM 2.7 client and encrypted audit store, shared contracts, PostGIS schema, source-health rules, fixtures | Ministry SIRI credential and fixed IPv4; deploy and verify the authorized live endpoint and Supabase ingestion |
-| 2. Navigator | In progress | Real national door-to-door routing verified for bus, Israel Railways, Jerusalem light rail, Tel Aviv light rail, and walking; national nearby-stop and scheduled-departure index; conservative SIRI overlay behind a feature flag; arrive-by, walking limit, wheelchair preference | Verify live SIRI matching against the authorized endpoint, native map and on-device route QA |
+| 2. Navigator | In progress | Real national door-to-door routing verified for bus, Israel Railways, Jerusalem light rail, Tel Aviv light rail, and walking; national nearby-stop and scheduled-departure index; conservative SIRI overlay behind a feature flag; arrive-by, walking limit, wheelchair preference; Hebrew-only explicit Google Places search with rate limiting and compliant expiry; Google route map wired for Android and iOS | Add the three restricted Google keys, verify live SIRI matching against the authorized endpoint, build the native app, and complete on-device route/map QA |
 | 3. Journey companion | In progress | Active-journey UI with locally restored progress, explicit finish/delete, locally persisted favourite stops, opt-in native/local notification fallback, encrypted server push subscriptions, official journey validation, single-worker Expo delivery, six-hour device-only transit cache, explicit stale-data disclosure, offline removal of live claims, user-controlled cache deletion, opt-in foreground-only location companion, two-sample 250-metre deviation warning, and passenger-confirmed rerouting from the current position | EAS project/device build, live push receipt verification, native foreground route QA and a separately approved background-location policy if product evidence justifies it |
 | 4. Passenger verification | In progress | Server-verified GTFS journey and stop proximity, ephemeral exact location, durable bucket-only report store, HMAC-pseudonymous device identity, duplicate/conflict blocking, rate limits, independent confirmations and expiry | Production authentication/device attestation, contributor reputation, scheduled expiry/resolution jobs and Supabase deployment |
 | 5. Accountability | In progress | National scheduled-occurrence batches, stop-targeted SIRI health/observation joins, corroborated report joins, immutable outcome revisions, fixed KPI denominators, bounded bulk reads, idempotent recurring worker, guarded reliability API, deduplicated stop/area issue patterns, and checkpointed Supabase export tables/worker | Apply the migrations and verify exports in the production Supabase project, run against authorized live history, then measure participation coverage before public ranking |
@@ -115,6 +117,7 @@ Work is accepted only against the release gate for its own phase. Prototype scre
 - Ministry SIRI developer credential tied to the production server's fixed IPv4.
 - Supabase project and production service role stored only on the backend.
 - OpenTripPlanner host with Java and sufficient memory for the national graph.
+- Google Maps Platform billing plus separate restricted server, Android, and iOS keys.
 - Apple Developer and Google Play Console accounts for device attestation and external builds.
 - Privacy/legal review before public collection of reports or background location.
 

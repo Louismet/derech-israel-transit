@@ -54,6 +54,21 @@ class NavigationPlanRequest(BaseModel):
     maxWalkingMeters: int = Field(default=1200, ge=100, le=5000)
 
 
+class PlaceSearchItem(BaseModel):
+    id: str
+    label: str
+    address: str
+    coordinate: Coordinate
+    primaryType: str | None = None
+
+
+class PlaceSearchResponse(BaseModel):
+    query: str
+    results: list[PlaceSearchItem]
+    attribution: str
+    generatedAt: datetime
+
+
 class ReportSubmission(BaseModel):
     journeyPointId: str = Field(min_length=3, max_length=128)
     type: ReportType
@@ -158,6 +173,8 @@ class HealthResponse(BaseModel):
     accountabilityConfigured: bool
     alertsEnabled: bool
     alertsConfigured: bool
+    placeSearchEnabled: bool
+    placeSearchConfigured: bool
     generatedAt: datetime
 
 

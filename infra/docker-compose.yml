@@ -13,6 +13,7 @@ services:
       OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
       PREDICTION_AUDIT_PATH: /app/runtime/prediction-audit.sqlite3
       ALERT_STORE_PATH: /app/runtime/journey-alerts.sqlite3
+      GOOGLE_PLACE_SEARCH_CACHE_PATH: /app/runtime/google-place-search.sqlite3
     ports:
       - "8000:8000"
     volumes:

@@ -1,16 +1,15 @@
 import type { Arrival, ReportType } from '@derech/contracts';
-import * as Location from 'expo-location';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
-import { api } from '@/api/client';
 import { ArrivalRow } from '@/components/arrival-row';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
 import { reportCopy } from '@/content/he';
 import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
-import { defaultCoordinate, useNearby, useSubmitReport } from '@/hooks/use-transit-data';
+import { useNearby, useSubmitReport } from '@/hooks/use-transit-data';
+import { usePassengerLocation } from '@/location/passenger-location';
 import { colors } from '@/theme/colors';
 
 const reportTypes: ReportType[] = [
@@ -19,7 +18,8 @@ const reportTypes: ReportType[] = [
 ];
 
 export function ReportScreen() {
-  const nearby = useNearby();
+  const passengerLocation = usePassengerLocation();
+  const nearby = useNearby(passengerLocation.coordinate);
   const mutation = useSubmitReport();
   const [selectedType, setSelectedType] = useState<ReportType>('arrived');
   const [selectedArrivalId, setSelectedArrivalId] = useState<string>();
@@ -42,25 +42,18 @@ export function ReportScreen() {
       setLocalError('צריך חיבור לרשת בזמן הדיווח כדי לאמת שעה, נסיעה וקרבה לתחנה.');
       return;
     }
-    let coordinate = defaultCoordinate;
-    let accuracy = 20;
-    if (!api.fixtureMode) {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (!permission.granted) {
-        setLocalError('נדרש מיקום בזמן הדיווח. המיקום המדויק לא נשמר.');
-        return;
-      }
-      const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-      coordinate = { latitude: current.coords.latitude, longitude: current.coords.longitude };
-      accuracy = current.coords.accuracy ?? 500;
+    const located = await passengerLocation.locate();
+    if (!located) {
+      setLocalError('נדרש מיקום בזמן הדיווח. המיקום המדויק לא נשמר.');
+      return;
     }
     mutation.mutate({
       journeyPointId: selected.arrival.journeyPointId,
       type: selectedType,
       occurredAt: new Date().toISOString(),
       expectedAt: selected.arrival.expectedAt,
-      location: coordinate,
-      horizontalAccuracyMeters: accuracy,
+      location: located.coordinate,
+      horizontalAccuracyMeters: located.accuracyMeters,
     });
   }
 
@@ -77,10 +70,35 @@ export function ReportScreen() {
 
       <OfflineDataNotice online={online} updatedAt={nearby.dataUpdatedAt || undefined} />
 
+      <Pressable
+        accessibilityRole="button"
+        disabled={passengerLocation.locating}
+        onPress={() => void passengerLocation.locate()}
+        style={{ alignSelf: 'flex-end', paddingVertical: 7, paddingHorizontal: 4 }}
+      >
+        <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>
+          {passengerLocation.locating
+            ? 'מאתרים נסיעות לידך…'
+            : passengerLocation.coordinate ? 'עדכון המיקום והנסיעות' : 'מציאת נסיעות לידי'}
+        </Text>
+      </Pressable>
+      {passengerLocation.message ? (
+        <Text accessibilityRole="alert" selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+          {passengerLocation.message}
+        </Text>
+      ) : null}
+
       <SectionCard title="על איזו נסיעה מדווחים?">
+        {!choices.length && !nearby.isFetching ? (
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
+            בחרו את המיקום הנוכחי כדי לראות נסיעות שאפשר לאמת לידכם.
+          </Text>
+        ) : null}
         {choices.slice(0, 3).map(({ arrival }) => (
           <Pressable
             key={arrival.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: arrival.id === selected?.arrival.id }}
             onPress={() => setSelectedArrivalId(arrival.id)}
             style={{
               borderWidth: arrival.id === selected?.arrival.id ? 2 : 1,
@@ -101,6 +119,8 @@ export function ReportScreen() {
             return (
               <Pressable
                 key={type}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
                 onPress={() => setSelectedType(type)}
                 style={({ pressed }) => ({
                   width: '48%',

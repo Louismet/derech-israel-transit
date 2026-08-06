@@ -37,6 +37,26 @@ The GTFS and OSM synchronizers use conditional requests, verify the official art
 
 Set `OTP_ENABLED=true` only when the OTP service is available. When it is false, the API exposes fixture navigation explicitly; it never silently substitutes fixture routes after a live routing failure.
 
+## Hebrew place search and Google maps
+
+The launch product is Hebrew-only and RTL. Address/place search uses Google Places Text Search (New) with an explicit submit action, `he` language, `IL` region, and a bounding rectangle covering Israel. The backend requests only the fields shown by the app, rate-limits each pseudonymous device, displays the required Google Maps attribution, and deletes cached place coordinates no later than 30 days. Place IDs may be retained; passenger search history is not added to the accountability dataset.
+
+Google Maps is used for the native route map on both Android and iOS because it supplies one consistent Hebrew map/POI surface. The web build intentionally shows a non-interactive companion preview rather than exposing another browser key. Create three different restricted Google Cloud keys and enable billing:
+
+```dotenv
+# Backend secret: enable Places API (New), restrict by API and server IP.
+GOOGLE_PLACE_SEARCH_ENABLED=true
+GOOGLE_MAPS_SERVER_API_KEY=replace-with-server-key
+
+# Native build variables: never reuse the server key.
+# Restrict Android to il.derech.transit plus the release SHA-1 and Maps SDK for Android.
+GOOGLE_MAPS_ANDROID_API_KEY=replace-with-android-key
+# Restrict iOS to il.derech.transit and Maps SDK for iOS.
+GOOGLE_MAPS_IOS_API_KEY=replace-with-ios-key
+```
+
+The server key belongs only in backend secrets. The Android/iOS keys are embedded by the native build and are safe only with the stated application and API restrictions. Without these credentials the fixture search and web review remain usable, while a production native map/search release stays unconfigured.
+
 ## Ministry SIRI live data
 
 The live gateway implements the Ministry's SIRI-SM 2.7 SOAP/XML contract for buses and Israel Railways. It batches nearby stops, caches each stop briefly, enforces the Ministry's one-request-per-second limit, records source health separately, and only upgrades a scheduled journey to `live` when a fresh observation can be conservatively matched. A stale, missing, disabled, or failed feed becomes `data_unavailable`; it never becomes a cancellation.

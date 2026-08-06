@@ -34,3 +34,15 @@ def test_alerts_require_schedule_and_encryption_secrets() -> None:
 
     configured.schedule_index_enabled = False
     assert configured.alerts_configured is False
+
+
+def test_google_place_search_requires_an_explicit_server_key() -> None:
+    configured = Settings(
+        _env_file=None,
+        google_place_search_enabled=True,
+        google_maps_server_api_key="restricted-google-places-server-key",
+    )
+    assert configured.google_place_search_configured is True
+
+    configured.google_maps_server_api_key = None
+    assert configured.google_place_search_configured is False

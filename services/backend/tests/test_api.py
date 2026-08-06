@@ -8,7 +8,9 @@ import transit_backend.main as main_module
 from transit_backend.accountability import OutcomeStore
 from transit_backend.alert_store import AlertStore
 from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE
+from transit_backend.google_places import PlaceSearchError, PlaceSearchRateLimitError
 from transit_backend.main import app
+from transit_backend.models import Coordinate, PlaceSearchItem, PlaceSearchResponse
 from transit_backend.otp import OtpClient, OtpPlanError
 from transit_backend.outcomes import JourneyEvidence, OfficialJourneyEvidence, resolve_journey
 from transit_backend.report_store import ReportIssueEvidence, ReportStore
@@ -32,6 +34,70 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["accountabilityConfigured"] is False
     assert response.json()["alertsEnabled"] is False
     assert response.json()["alertsConfigured"] is False
+    assert response.json()["placeSearchEnabled"] is False
+    assert response.json()["placeSearchConfigured"] is False
+
+
+def test_place_search_is_hebrew_device_limited_and_fail_closed(monkeypatch) -> None:
+    class FakeGateway:
+        def search(self, query, *, actor_token):
+            assert query == "עזריאלי"
+            assert actor_token == "a" * 64
+            return PlaceSearchResponse(
+                query=query,
+                results=[
+                    PlaceSearchItem(
+                        id="google:place-1",
+                        label="מרכז עזריאלי",
+                        address="דרך מנחם בגין 132, תל אביב-יפו",
+                        coordinate=Coordinate(latitude=32.0741, longitude=34.7924),
+                        primaryType="shopping_mall",
+                    )
+                ],
+                attribution="Google Maps",
+                generatedAt=datetime(2026, 8, 7, 9, tzinfo=UTC),
+            )
+
+    monkeypatch.setattr(main_module, "place_search_gateway", FakeGateway())
+    response = client.get(
+        "/v1/places/search",
+        params={"q": "עזריאלי"},
+        headers={"X-Report-Actor": "a" * 64},
+    )
+    assert response.status_code == 200
+    assert response.json()["results"][0]["label"] == "מרכז עזריאלי"
+    assert response.json()["attribution"] == "Google Maps"
+
+    class LimitedGateway:
+        def search(self, query, *, actor_token):
+            del query, actor_token
+            raise PlaceSearchRateLimitError("limited")
+
+    monkeypatch.setattr(main_module, "place_search_gateway", LimitedGateway())
+    assert client.get(
+        "/v1/places/search",
+        params={"q": "עזריאלי"},
+        headers={"X-Report-Actor": "a" * 64},
+    ).status_code == 429
+
+    class FailedGateway:
+        def search(self, query, *, actor_token):
+            del query, actor_token
+            raise PlaceSearchError("failed")
+
+    monkeypatch.setattr(main_module, "place_search_gateway", FailedGateway())
+    assert client.get(
+        "/v1/places/search",
+        params={"q": "עזריאלי"},
+        headers={"X-Report-Actor": "a" * 64},
+    ).status_code == 502
+
+    monkeypatch.setattr(main_module, "place_search_gateway", None)
+    assert client.get(
+        "/v1/places/search",
+        params={"q": "עזריאלי"},
+        headers={"X-Report-Actor": "a" * 64},
+    ).status_code == 503
 
 
 def test_siri_feed_status_is_explicitly_unconfigured() -> None:

@@ -2,13 +2,16 @@ import type { Coordinate, NavigationPlanRequest, ReportSubmission } from '@derec
 import { useMutation, useQuery } from '@tanstack/react-query';
 
 import { api } from '@/api/client';
+import { DEFAULT_FIXTURE_COORDINATE } from '@/location/passenger-location';
 
-export const defaultCoordinate: Coordinate = { latitude: 32.0835, longitude: 34.7970 };
+export const defaultCoordinate: Coordinate = DEFAULT_FIXTURE_COORDINATE;
 
-export function useNearby(coordinate: Coordinate = defaultCoordinate) {
+export function useNearby(coordinate?: Coordinate) {
+  const resolved = coordinate ?? (api.fixtureMode ? defaultCoordinate : undefined);
   return useQuery({
-    queryKey: ['nearby', coordinate.latitude, coordinate.longitude],
-    queryFn: ({ signal }) => api.nearby(coordinate, signal),
+    queryKey: ['nearby', resolved?.latitude, resolved?.longitude],
+    queryFn: ({ signal }) => api.nearby(resolved!, signal),
+    enabled: Boolean(resolved),
     refetchInterval: api.fixtureMode ? false : 30_000,
     meta: { persist: true },
   });
@@ -18,6 +21,17 @@ export function usePlan(request: NavigationPlanRequest) {
   return useQuery({
     queryKey: ['plan', request],
     queryFn: ({ signal }) => api.plan(request, signal),
+    meta: { persist: true },
+  });
+}
+
+export function usePlaceSearch(query?: string) {
+  const normalized = query?.trim().replace(/\s+/g, ' ') ?? '';
+  return useQuery({
+    queryKey: ['place-search', normalized],
+    queryFn: ({ signal }) => api.searchPlaces(normalized, signal),
+    enabled: normalized.length >= 2,
+    staleTime: 24 * 60 * 60_000,
     meta: { persist: true },
   });
 }

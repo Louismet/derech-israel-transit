@@ -8,11 +8,13 @@ import { SectionCard } from '@/components/section-card';
 import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
 import { useNearby } from '@/hooks/use-transit-data';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
+import { usePassengerLocation } from '@/location/passenger-location';
 import { colors } from '@/theme/colors';
 import { formatDistance } from '@/utils/format';
 
 export function NearbyScreen() {
-  const query = useNearby();
+  const passengerLocation = usePassengerLocation();
+  const query = useNearby(passengerLocation.coordinate);
   const favorites = useFavoriteStops();
   const online = useOnlineStatus();
   return (
@@ -24,7 +26,29 @@ export function NearbyScreen() {
           כל זמן מסומן לפי מקור. “לוח זמנים” אינו רכב שנצפה.
         </Text>
       </View>
+      <Pressable
+        accessibilityRole="button"
+        disabled={passengerLocation.locating}
+        onPress={() => void passengerLocation.locate()}
+        style={{ alignSelf: 'flex-end', paddingVertical: 7, paddingHorizontal: 4 }}
+      >
+        <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>
+          {passengerLocation.locating
+            ? 'מאתרים את המיקום…'
+            : passengerLocation.coordinate ? 'עדכון המיקום והתחנות' : 'הצגת תחנות לידי'}
+        </Text>
+      </Pressable>
+      {passengerLocation.message ? (
+        <Text accessibilityRole="alert" selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+          {passengerLocation.message}
+        </Text>
+      ) : null}
       <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
+      {!passengerLocation.coordinate && !passengerLocation.locating ? (
+        <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
+          המיקום נדרש רק כדי לחשב אילו תחנות קרובות. הוא אינו נשמר כהיסטוריה.
+        </Text>
+      ) : null}
       {query.isLoading ? <LoadingState label="מאתרים תחנות ורכבות…" /> : null}
       {query.error && !query.data ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
       {query.data?.map((point) => (

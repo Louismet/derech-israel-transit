@@ -16,7 +16,11 @@ const labelCopy: Record<Itinerary['label'], string> = {
 
 export function RouteCard({ itinerary, onPress }: { itinerary: Itinerary; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => ({
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${labelCopy[itinerary.label]}, ${itinerary.durationMinutes} דקות, ${itinerary.transfers} החלפות`}
+      onPress={onPress}
+      style={({ pressed }) => ({
       backgroundColor: colors.surface,
       borderRadius: 22,
       borderCurve: 'continuous',
@@ -24,7 +28,8 @@ export function RouteCard({ itinerary, onPress }: { itinerary: Itinerary; onPres
       gap: 14,
       opacity: pressed ? 0.84 : 1,
       boxShadow: '0 3px 18px rgba(31, 45, 37, 0.07)',
-    })}>
+      })}
+    >
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <View style={{ gap: 3 }}>
           <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>

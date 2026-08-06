@@ -6,6 +6,7 @@ import type {
   NearbyPoint,
   NavigationPlanRequest,
   NavigationPlanResponse,
+  PlaceSearchResponse,
   ReliabilitySummary,
   ReportReceipt,
   ReportSubmission,
@@ -16,6 +17,7 @@ import {
   fixtureIssuePatterns,
   fixtureNearby,
   fixturePlan,
+  fixturePlaces,
   fixtureReliability,
 } from '@/data/fixtures';
 import { getReportActorToken } from '@/privacy/report-actor';
@@ -67,6 +69,28 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal,
+    });
+  },
+
+  async searchPlaces(query: string, signal?: AbortSignal): Promise<PlaceSearchResponse> {
+    const normalized = query.trim().replace(/\s+/g, ' ');
+    if (!API_URL) {
+      const terms = normalized.split(' ').filter(Boolean);
+      return {
+        query: normalized,
+        results: fixturePlaces.filter((place) => {
+          const searchable = `${place.label} ${place.address}`;
+          return terms.every((term) => searchable.includes(term));
+        }),
+        attribution: 'נתוני הדגמה',
+        generatedAt: new Date().toISOString(),
+      };
+    }
+    const actorToken = await getReportActorToken();
+    const params = new URLSearchParams({ q: normalized });
+    return request<PlaceSearchResponse>(`/v1/places/search?${params}`, {
+      headers: { 'X-Report-Actor': actorToken },
       signal,
     });
   },

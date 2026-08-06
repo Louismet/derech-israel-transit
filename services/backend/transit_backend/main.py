@@ -9,6 +9,11 @@ from .alert_store import AlertLimitError, AlertStore, AlertStoreError
 from .config import get_settings
 from .feed_sync import CURRENT_ARCHIVE, read_gtfs_metadata
 from .fixtures import capabilities, navigation_plan, nearby_points, reliability
+from .google_places import (
+    GooglePlacesGateway,
+    PlaceSearchError,
+    PlaceSearchRateLimitError,
+)
 from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
 from .live_overlay import apply_siri_overlay
 from .models import (
@@ -17,6 +22,7 @@ from .models import (
     JourneyAlertReceipt,
     JourneyAlertSubmission,
     NavigationPlanRequest,
+    PlaceSearchResponse,
     ReportConfirmationReceipt,
     ReportConfirmationSubmission,
     ReportReceipt,
@@ -90,6 +96,17 @@ alert_store = (
     if settings.alerts_configured
     else None
 )
+place_search_gateway = (
+    GooglePlacesGateway(
+        settings.google_maps_server_api_key or "",
+        settings.google_place_search_cache_path,
+        timeout_seconds=settings.google_place_search_timeout_seconds,
+        cache_days=settings.google_place_search_cache_days,
+        maximum_searches_per_minute=settings.google_place_search_maximum_per_minute,
+    )
+    if settings.google_place_search_configured
+    else None
+)
 app = FastAPI(
     title="Derech API",
     version="0.1.0",
@@ -130,6 +147,8 @@ def health() -> HealthResponse:
         accountabilityConfigured=bool(outcome_store and schedule_index_available),
         alertsEnabled=settings.alerts_enabled,
         alertsConfigured=bool(alert_store and schedule_index_available),
+        placeSearchEnabled=settings.google_place_search_enabled,
+        placeSearchConfigured=bool(place_search_gateway),
         generatedAt=datetime.now(UTC),
     )
 
@@ -153,6 +172,21 @@ def gtfs_feed_status() -> GtfsFeedStatus:
         stopTimes=summary["stop_times"],
         routeTypes=summary["route_types"],
     )
+
+
+@app.get("/v1/places/search", response_model=PlaceSearchResponse)
+def search_places(
+    q: str = Query(min_length=2, max_length=100),
+    actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
+) -> PlaceSearchResponse:
+    if place_search_gateway is None:
+        raise HTTPException(status_code=503, detail="חיפוש המקומות עדיין אינו מחובר")
+    try:
+        return place_search_gateway.search(q, actor_token=actor_token)
+    except PlaceSearchRateLimitError as error:
+        raise HTTPException(status_code=429, detail="בוצעו יותר מדי חיפושי מקום בדקה") from error
+    except PlaceSearchError as error:
+        raise HTTPException(status_code=502, detail="חיפוש המקומות אינו זמין כרגע") from error
 
 
 @app.get("/v1/meta/feeds/siri", response_model=SiriFeedStatus)

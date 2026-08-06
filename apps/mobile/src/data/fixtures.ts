@@ -2,11 +2,36 @@ import type {
   IssuePatternSummary,
   NearbyPoint,
   NavigationPlanResponse,
+  PlaceSearchItem,
   ReliabilitySummary,
 } from '@derech/contracts';
 
 const now = new Date();
 const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000).toISOString();
+
+export const fixturePlaces: PlaceSearchItem[] = [
+  {
+    id: 'google:fixture-azrieli',
+    label: 'מרכז עזריאלי',
+    address: 'דרך מנחם בגין 132, תל אביב–יפו',
+    coordinate: { latitude: 32.0741, longitude: 34.7924 },
+    primaryType: 'shopping_mall',
+  },
+  {
+    id: 'google:fixture-jaffa',
+    label: 'יפו העתיקה',
+    address: 'כיכר קדומים, תל אביב–יפו',
+    coordinate: { latitude: 32.0542, longitude: 34.7519 },
+    primaryType: 'tourist_attraction',
+  },
+  {
+    id: 'google:fixture-jerusalem-central',
+    label: 'התחנה המרכזית ירושלים',
+    address: 'רחוב יפו 224, ירושלים',
+    coordinate: { latitude: 31.7891, longitude: 35.2031 },
+    primaryType: 'transit_station',
+  },
+];
 
 export const fixtureNearby: NearbyPoint[] = [
   {
