@@ -16,6 +16,7 @@ from .models import (
 )
 from .otp import OtpClient, OtpPlanError
 from .reporting import evaluate_report
+from .schedule_index import INDEX_FILE, ScheduleIndex, ScheduleIndexError
 
 settings = get_settings()
 app = FastAPI(
@@ -34,13 +35,15 @@ app.add_middleware(
 
 @app.get("/v1/health", response_model=HealthResponse)
 def health() -> HealthResponse:
+    schedule_index_available = (settings.gtfs_data_dir / INDEX_FILE).exists()
     return HealthResponse(
         status="ok",
         environment=settings.environment,
-        fixtureMode=not settings.otp_enabled,
+        fixtureMode=not (settings.otp_enabled and settings.schedule_index_enabled),
         gtfsConfigured=(settings.gtfs_data_dir / CURRENT_ARCHIVE).exists(),
         siriConfigured=settings.siri_configured,
         otpConfigured=settings.otp_enabled,
+        scheduleIndexConfigured=settings.schedule_index_enabled and schedule_index_available,
         generatedAt=datetime.now(UTC),
     )
 
@@ -72,12 +75,23 @@ def nearby(
     longitude: float = Query(ge=-180, le=180),
     radius_meters: int = Query(default=1000, ge=100, le=5000),
 ) -> list[dict]:
-    del latitude, longitude, radius_meters
+    if settings.schedule_index_enabled:
+        try:
+            return ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE).nearby(
+                latitude, longitude, radius_meters
+            )
+        except ScheduleIndexError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
     return nearby_points()
 
 
 @app.get("/v1/arrivals/{point_id}")
 def arrivals(point_id: str) -> list[dict]:
+    if settings.schedule_index_enabled:
+        try:
+            return ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE).arrivals(point_id)
+        except ScheduleIndexError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
     for point in nearby_points():
         if point["id"] == point_id:
             return point["arrivals"]

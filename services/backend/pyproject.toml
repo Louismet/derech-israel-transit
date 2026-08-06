@@ -27,6 +27,7 @@ dev = [
 derech-sync-gtfs = "transit_backend.feed_sync:main"
 derech-sync-osm = "transit_backend.osm_sync:main"
 derech-normalize-gtfs = "transit_backend.gtfs_normalize:main"
+derech-build-schedule-index = "transit_backend.schedule_index:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

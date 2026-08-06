@@ -16,6 +16,7 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.status_code == 200
     assert response.json()["fixtureMode"] is True
     assert response.json()["otpConfigured"] is False
+    assert response.json()["scheduleIndexConfigured"] is False
 
 
 def test_gtfs_feed_status_discloses_version_without_local_path(tmp_path, monkeypatch) -> None:
@@ -94,6 +95,18 @@ def test_live_router_failure_is_explicit_and_never_replaced_with_fixture(
     )
     assert response.status_code == 422
     assert response.json() == {"detail": "לא נמצא מסלול"}
+
+
+def test_enabled_schedule_index_failure_is_explicit(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    response = client.get(
+        "/v1/nearby", params={"latitude": 32.08, "longitude": 34.79}
+    )
+    assert response.status_code == 503
+    assert "schedule index" in response.json()["detail"]
+    arrivals = client.get("/v1/arrivals/gtfs-stop-1")
+    assert arrivals.status_code == 503
 
 
 def test_unsupported_light_rail_is_not_live() -> None:

@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     mot_siri_access_key: str | None = Field(default=None, repr=False)
     otp_graphql_url: str = "http://localhost:8080/otp/gtfs/v1"
     otp_enabled: bool = False
+    schedule_index_enabled: bool = False
     raw_retention_days: int = 30
 
     @property

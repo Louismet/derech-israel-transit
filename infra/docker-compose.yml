@@ -7,6 +7,7 @@ services:
     environment:
       OTP_GRAPHQL_URL: http://otp:8080/otp/gtfs/v1
       OTP_ENABLED: "true"
+      SCHEDULE_INDEX_ENABLED: "true"
     ports:
       - "8000:8000"
     volumes:

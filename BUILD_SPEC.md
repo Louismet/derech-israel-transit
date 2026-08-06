@@ -90,7 +90,7 @@ Each phase is isolated by shared versioned contracts and feature flags. A later 
 | Phase | State | Verified now | Still required before phase completion |
 | --- | --- | --- | --- |
 | 1. Foundation | In progress | Versioned national GTFS and OSM sync, audited OTP derivative, shared contracts, PostGIS schema, source-health rules, fixtures | Ministry SIRI credential and fixed IPv4; deploy and verify Supabase ingestion |
-| 2. Navigator | In progress | Real national door-to-door routing verified for bus, Israel Railways, Jerusalem light rail, Tel Aviv light rail, and walking; arrive-by, walking limit, wheelchair preference | Real nearby-departure index, live SIRI overlay, native map and on-device route QA |
+| 2. Navigator | In progress | Real national door-to-door routing verified for bus, Israel Railways, Jerusalem light rail, Tel Aviv light rail, and walking; national nearby-stop and scheduled-departure index; arrive-by, walking limit, wheelchair preference | Live SIRI overlay, native map and on-device route QA |
 | 3. Journey companion | Prototype | Active-journey UI and step contracts | Background location policy, push delivery, live rerouting, offline production cache |
 | 4. Passenger verification | Foundation | On-device eligibility, server time/proximity rules, privacy-safe report contract and schema | Authentication/attestation, persistence, rate limits, independent confirmations and expiry jobs |
 | 5. Accountability | Prototype | Reliability UI, schema and sample metrics | Resolved-outcome pipeline and production aggregates from observed journeys |

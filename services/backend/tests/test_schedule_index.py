@@ -1,0 +1,164 @@
+import json
+import sqlite3
+import zipfile
+from datetime import date, datetime
+
+import pytest
+
+from transit_backend.schedule_index import (
+    INDEX_METADATA_FILE,
+    ScheduleIndex,
+    ScheduleIndexError,
+    _insert_batches,
+    _israel_time,
+    _parse_gtfs_time,
+    _secondary_label,
+    _select_diverse_stops,
+    _service_windows,
+    build_schedule_index,
+)
+
+
+def _write_source(path):
+    files = {
+        "agency.txt": "agency_id,agency_name\na1,Operator\n",
+        "routes.txt": (
+            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n"
+            "bus,a1,18,City bus,3,2878C8\n"
+            "rail,a1,,Intercity rail,2,6D3FD1\n"
+            "tram,a1,1,Red line,0,D32F2F\n"
+        ),
+        "stops.txt": (
+            "stop_id,stop_code,stop_name,stop_desc,stop_lat,stop_lon,location_type,parent_station,zone_id\n"
+            "near,100,Near stop,רחוב: יפו עיר: ירושלים רציף: 2 קומה: ,31.7800,35.2200,0,,100\n"
+            "station,200,Rail station,עיר: ירושלים רציף:  קומה: ,31.7802,35.2202,1,,200\n"
+            "far,300,Far stop,עיר: חיפה רציף:  קומה: ,32.8000,35.0000,0,,300\n"
+        ),
+        "calendar.txt": (
+            "service_id,sunday,monday,tuesday,wednesday,thursday,friday,saturday,start_date,end_date\n"
+            "weekday,0,1,0,0,0,0,0,20260801,20260831\n"
+            "sunday,1,0,0,0,0,0,0,20260801,20260831\n"
+            "exception,0,0,0,0,0,0,0,20260801,20260831\n"
+        ),
+        "calendar_dates.txt": (
+            "service_id,date,exception_type\n"
+            "exception,20260810,1\n"
+            "weekday,20260817,2\n"
+        ),
+        "trips.txt": (
+            "route_id,service_id,trip_id,trip_headsign,direction_id,wheelchair_accessible\n"
+            "bus,weekday,bus-trip,מרכז העיר,0,1\n"
+            "rail,weekday,rail-trip,תל אביב,0,1\n"
+            "tram,exception,tram-trip,הר הרצל,0,1\n"
+            "bus,sunday,night-trip,לילה,0,1\n"
+        ),
+        "stop_times.txt": (
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\n"
+            "bus-trip,08:05:00,08:05:00,near,1,0,0\n"
+            "rail-trip,08:12:00,08:12:00,station,1,0,0\n"
+            "tram-trip,08:20:00,08:20:00,near,1,0,0\n"
+            "night-trip,25:10:00,25:10:00,near,1,0,0\n"
+            "bus-trip,08:40:00,08:40:00,far,2,0,0\n"
+        ),
+    }
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+
+
+def test_builds_and_queries_real_nearby_schedules(tmp_path):
+    source = tmp_path / "official.zip"
+    _write_source(source)
+    original = source.read_bytes()
+
+    result = build_schedule_index(source, tmp_path)
+
+    assert source.read_bytes() == original
+    assert result.stops == 3
+    assert result.trips == 4
+    assert result.stopTimes == 5
+    metadata = json.loads((tmp_path / INDEX_METADATA_FILE).read_text(encoding="utf-8"))
+    assert metadata["sourceSha256"] == result.sourceSha256
+
+    index = ScheduleIndex(result.path)
+    points = index.nearby(
+        31.7800,
+        35.2200,
+        500,
+        at=datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+    )
+
+    assert [point["name"] for point in points] == ["Near stop", "Rail station"]
+    assert points[0]["secondaryName"] == "ירושלים · רציף 2"
+    assert points[0]["modes"] == ["bus", "light_rail"]
+    assert points[0]["arrivals"][0]["line"] == "18"
+    assert points[0]["arrivals"][0]["minutes"] == 5
+    assert points[0]["arrivals"][0]["platform"] == "2"
+    assert points[0]["arrivals"][0]["status"] == "scheduled_only"
+    assert points[0]["arrivals"][1]["mode"] == "light_rail"
+    assert points[1]["kind"] == "station"
+    assert points[1]["arrivals"][0]["mode"] == "rail"
+
+
+def test_overnight_service_exceptions_and_arrival_lookup(tmp_path):
+    source = tmp_path / "official.zip"
+    _write_source(source)
+    index = ScheduleIndex(build_schedule_index(source, tmp_path).path)
+
+    overnight = index.nearby(
+        31.7800,
+        35.2200,
+        300,
+        at=datetime.fromisoformat("2026-08-10T01:00:00+03:00"),
+    )
+    assert overnight[0]["arrivals"][0]["destination"] == "לילה"
+    point_id = overnight[0]["id"]
+    assert index.arrivals(
+        point_id, at=datetime.fromisoformat("2026-08-10T01:00:00+03:00")
+    )[0]["minutes"] == 10
+    assert index.arrivals(
+        "gtfs-stop-missing", at=datetime.fromisoformat("2026-08-10T01:00:00+03:00")
+    ) == []
+    with pytest.raises(ScheduleIndexError, match="Unknown"):
+        index.arrivals("fixture-stop")
+
+
+def test_invalid_archives_times_and_cross_midnight_windows_are_rejected(tmp_path):
+    source = tmp_path / "broken.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("stops.txt", "stop_id\ns1\n")
+    with pytest.raises(ScheduleIndexError, match="missing"):
+        build_schedule_index(source, tmp_path)
+    with pytest.raises(ScheduleIndexError, match="Invalid GTFS time"):
+        _parse_gtfs_time("08:61:00")
+    with pytest.raises(ScheduleIndexError, match="Invalid GTFS time"):
+        _parse_gtfs_time("bad")
+
+    windows = _service_windows(datetime.fromisoformat("2026-08-10T23:30:00+03:00"), 120)
+    assert windows[-1] == (date(2026, 8, 11), 0, 5400)
+
+
+def test_batching_time_and_stop_selection_helpers():
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE values_table(value INTEGER)")
+    assert _insert_batches(
+        connection,
+        "INSERT INTO values_table VALUES (?)",
+        ((value,) for value in range(5)),
+        batch_size=2,
+    ) == 5
+    assert connection.execute("SELECT COUNT(*) FROM values_table").fetchone()[0] == 5
+
+    naive = datetime(2026, 8, 10, 8, 0)  # noqa: DTZ001 - verifies naive input handling
+    assert _israel_time(naive).utcoffset().total_seconds() == 10_800
+    assert _israel_time(None).tzinfo is not None
+    assert _secondary_label("רציף: 4 קומה: ") == "רציף 4"
+    assert _secondary_label(None) is None
+
+    ranked = [
+        ({"stop_id": "a", "modes": "bus"}, 1),
+        ({"stop_id": "b", "modes": "bus"}, 2),
+        ({"stop_id": "c", "modes": "bus"}, 3),
+    ]
+    selected = _select_diverse_stops(ranked, 2)
+    assert [candidate[0]["stop_id"] for candidate in selected] == ["a", "b"]

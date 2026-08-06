@@ -28,11 +28,12 @@ Prepare the national routing data in this order:
 services/backend/.venv/Scripts/python.exe -m transit_backend.feed_sync --data-dir services/backend/data
 services/backend/.venv/Scripts/python.exe -m transit_backend.osm_sync --data-dir services/backend/data
 services/backend/.venv/Scripts/python.exe -m transit_backend.gtfs_normalize --source services/backend/data/israel-public-transportation.zip --output-dir services/backend/data
+services/backend/.venv/Scripts/python.exe -m transit_backend.schedule_index --source services/backend/data/israel-public-transportation.zip --output-dir services/backend/data
 docker compose -f infra/docker-compose.yml --profile build run --rm otp-build
 docker compose -f infra/docker-compose.yml up
 ```
 
-The GTFS and OSM synchronizers use conditional requests, verify the official artifacts, hash them, archive the previous valid versions, and only then replace the active copies. The normalization command leaves the Ministry file byte-for-byte unchanged and writes an audited OTP-compatible derivative. OpenTripPlanner then builds a national walking and transit graph from that derivative.
+The GTFS and OSM synchronizers use conditional requests, verify the official artifacts, hash them, archive the previous valid versions, and only then replace the active copies. The normalization command leaves the Ministry file byte-for-byte unchanged and writes an audited OTP-compatible derivative. The schedule-index command materializes fast national nearby-stop and departure queries, including after-midnight service. OpenTripPlanner builds the walking and transit graph from the audited derivative.
 
 Set `OTP_ENABLED=true` only when the OTP service is available. When it is false, the API exposes fixture navigation explicitly; it never silently substitutes fixture routes after a live routing failure. Ministry SIRI ingestion remains off until a fixed-IP credential is supplied.
 

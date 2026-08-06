@@ -98,6 +98,7 @@ class HealthResponse(BaseModel):
     gtfsConfigured: bool
     siriConfigured: bool
     otpConfigured: bool
+    scheduleIndexConfigured: bool
     generatedAt: datetime
 
 

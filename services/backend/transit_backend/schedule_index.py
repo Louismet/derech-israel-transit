@@ -1,0 +1,592 @@
+import argparse
+import csv
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import sqlite3
+import zipfile
+from collections.abc import Iterable, Iterator
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from .config import get_settings
+from .feed_sync import CURRENT_ARCHIVE
+
+INDEX_FILE = "schedule-index.sqlite3"
+INDEX_METADATA_FILE = "schedule-index.json"
+ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
+POINT_PREFIX = "gtfs-stop-"
+REQUIRED_FILES = {
+    "agency.txt",
+    "routes.txt",
+    "stops.txt",
+    "trips.txt",
+    "stop_times.txt",
+    "calendar.txt",
+}
+WEEKDAY_COLUMNS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+class ScheduleIndexError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ScheduleIndexBuild:
+    path: Path
+    sourceSha256: str
+    outputSha256: str
+    builtAt: str
+    stops: int
+    trips: int
+    stopTimes: int
+
+
+def build_schedule_index(source: str | Path, output_dir: str | Path) -> ScheduleIndexBuild:
+    source_path = Path(source)
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    output_path = directory / INDEX_FILE
+    partial_path = directory / f"{INDEX_FILE}.part"
+    partial_path.unlink(missing_ok=True)
+    connection: sqlite3.Connection | None = None
+    try:
+        with zipfile.ZipFile(source_path) as archive:
+            missing = REQUIRED_FILES - set(archive.namelist())
+            if missing:
+                raise ScheduleIndexError(f"GTFS archive is missing: {', '.join(sorted(missing))}")
+            connection = sqlite3.connect(partial_path)
+            _prepare_database(connection)
+            counts = _import_archive(connection, archive)
+            source_sha = _sha256(source_path)
+            built_at = datetime.now(UTC).isoformat()
+            connection.execute(
+                "INSERT INTO metadata(key, value) VALUES (?, ?), (?, ?)",
+                ("source_sha256", source_sha, "built_at", built_at),
+            )
+            connection.commit()
+            connection.execute("PRAGMA optimize")
+            connection.close()
+            connection = None
+        output_sha = _sha256(partial_path)
+        os.replace(partial_path, output_path)
+        result = ScheduleIndexBuild(
+            path=output_path,
+            sourceSha256=source_sha,
+            outputSha256=output_sha,
+            builtAt=built_at,
+            stops=counts["stops"],
+            trips=counts["trips"],
+            stopTimes=counts["stop_times"],
+        )
+        _write_json(directory / INDEX_METADATA_FILE, asdict(result))
+        return result
+    finally:
+        if connection is not None:
+            connection.close()
+        partial_path.unlink(missing_ok=True)
+
+
+def _prepare_database(connection: sqlite3.Connection) -> None:
+    connection.executescript(
+        """
+        PRAGMA journal_mode=OFF;
+        PRAGMA synchronous=OFF;
+        PRAGMA temp_store=MEMORY;
+        PRAGMA cache_size=-262144;
+        CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE agencies(
+          agency_id TEXT PRIMARY KEY, name TEXT NOT NULL
+        ) WITHOUT ROWID;
+        CREATE TABLE routes(
+          route_id TEXT PRIMARY KEY, agency_id TEXT, short_name TEXT,
+          long_name TEXT, route_type INTEGER NOT NULL, color TEXT
+        ) WITHOUT ROWID;
+        CREATE TABLE stops(
+          stop_id TEXT PRIMARY KEY, stop_code TEXT, name TEXT NOT NULL, description TEXT,
+          latitude REAL NOT NULL, longitude REAL NOT NULL, location_type INTEGER,
+          parent_station TEXT, zone_id TEXT
+        ) WITHOUT ROWID;
+        CREATE TABLE services(
+          service_id TEXT PRIMARY KEY, monday INTEGER, tuesday INTEGER, wednesday INTEGER,
+          thursday INTEGER, friday INTEGER, saturday INTEGER, sunday INTEGER,
+          start_date INTEGER NOT NULL, end_date INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        CREATE TABLE service_exceptions(
+          service_id TEXT NOT NULL, service_date INTEGER NOT NULL, exception_type INTEGER NOT NULL,
+          PRIMARY KEY(service_id, service_date)
+        ) WITHOUT ROWID;
+        CREATE TABLE trips(
+          trip_id TEXT PRIMARY KEY, route_id TEXT NOT NULL, service_id TEXT NOT NULL,
+          headsign TEXT, direction_id INTEGER, wheelchair_accessible INTEGER
+        ) WITHOUT ROWID;
+        CREATE TABLE stop_times(
+          trip_id TEXT NOT NULL, stop_id TEXT NOT NULL, stop_sequence INTEGER NOT NULL,
+          arrival_seconds INTEGER NOT NULL, departure_seconds INTEGER NOT NULL,
+          pickup_type INTEGER, drop_off_type INTEGER,
+          PRIMARY KEY(trip_id, stop_sequence)
+        ) WITHOUT ROWID;
+        CREATE TABLE stop_modes(
+          stop_id TEXT NOT NULL, mode TEXT NOT NULL, PRIMARY KEY(stop_id, mode)
+        ) WITHOUT ROWID;
+        """
+    )
+
+
+def _import_archive(connection: sqlite3.Connection, archive: zipfile.ZipFile) -> dict[str, int]:
+    agencies = list(_rows(archive, "agency.txt"))
+    connection.executemany(
+        "INSERT INTO agencies VALUES (?, ?)",
+        ((row["agency_id"], row["agency_name"]) for row in agencies),
+    )
+
+    route_modes: dict[str, str] = {}
+    route_rows = []
+    for row in _rows(archive, "routes.txt"):
+        route_type = int(row["route_type"])
+        route_modes[row["route_id"]] = _mode_for_route_type(route_type)
+        route_rows.append(
+            (
+                row["route_id"],
+                row.get("agency_id"),
+                row.get("route_short_name"),
+                row.get("route_long_name"),
+                route_type,
+                row.get("route_color"),
+            )
+        )
+    connection.executemany("INSERT INTO routes VALUES (?, ?, ?, ?, ?, ?)", route_rows)
+
+    stop_count = _insert_batches(
+        connection,
+        "INSERT INTO stops VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            (
+                row["stop_id"],
+                row.get("stop_code"),
+                row["stop_name"],
+                row.get("stop_desc"),
+                float(row["stop_lat"]),
+                float(row["stop_lon"]),
+                int(row.get("location_type") or 0),
+                row.get("parent_station"),
+                row.get("zone_id"),
+            )
+            for row in _rows(archive, "stops.txt")
+        ),
+    )
+    connection.executemany(
+        "INSERT INTO services VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            (
+                row["service_id"],
+                int(row["monday"]),
+                int(row["tuesday"]),
+                int(row["wednesday"]),
+                int(row["thursday"]),
+                int(row["friday"]),
+                int(row["saturday"]),
+                int(row["sunday"]),
+                int(row["start_date"]),
+                int(row["end_date"]),
+            )
+            for row in _rows(archive, "calendar.txt")
+        ),
+    )
+    if "calendar_dates.txt" in archive.namelist():
+        connection.executemany(
+            "INSERT INTO service_exceptions VALUES (?, ?, ?)",
+            (
+                (row["service_id"], int(row["date"]), int(row["exception_type"]))
+                for row in _rows(archive, "calendar_dates.txt")
+            ),
+        )
+
+    trip_modes: dict[str, str] = {}
+    trip_rows = []
+    for row in _rows(archive, "trips.txt"):
+        trip_modes[row["trip_id"]] = route_modes[row["route_id"]]
+        trip_rows.append(
+            (
+                row["trip_id"],
+                row["route_id"],
+                row["service_id"],
+                row.get("trip_headsign"),
+                int(row.get("direction_id") or 0),
+                int(row.get("wheelchair_accessible") or 0),
+            )
+        )
+    connection.executemany("INSERT INTO trips VALUES (?, ?, ?, ?, ?, ?)", trip_rows)
+
+    stop_modes: dict[str, set[str]] = {}
+
+    def stop_time_values() -> Iterator[tuple[Any, ...]]:
+        for row in _rows(archive, "stop_times.txt"):
+            stop_modes.setdefault(row["stop_id"], set()).add(trip_modes[row["trip_id"]])
+            yield (
+                row["trip_id"],
+                row["stop_id"],
+                int(row["stop_sequence"]),
+                _parse_gtfs_time(row["arrival_time"]),
+                _parse_gtfs_time(row["departure_time"]),
+                int(row.get("pickup_type") or 0),
+                int(row.get("drop_off_type") or 0),
+            )
+
+    stop_time_count = _insert_batches(
+        connection,
+        "INSERT INTO stop_times VALUES (?, ?, ?, ?, ?, ?, ?)",
+        stop_time_values(),
+    )
+    connection.executemany(
+        "INSERT INTO stop_modes VALUES (?, ?)",
+        ((stop_id, mode) for stop_id, modes in stop_modes.items() for mode in sorted(modes)),
+    )
+    connection.executescript(
+        """
+        CREATE INDEX stops_coordinates_idx ON stops(latitude, longitude);
+        CREATE INDEX stop_times_departure_idx ON stop_times(stop_id, departure_seconds);
+        CREATE INDEX trips_service_idx ON trips(service_id, route_id);
+        """
+    )
+    return {"stops": stop_count, "trips": len(trip_rows), "stop_times": stop_time_count}
+
+
+def _rows(archive: zipfile.ZipFile, filename: str) -> Iterator[dict[str, str]]:
+    with archive.open(filename) as raw:
+        yield from csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
+
+
+def _insert_batches(
+    connection: sqlite3.Connection,
+    statement: str,
+    values: Iterable[tuple[Any, ...]],
+    batch_size: int = 50_000,
+) -> int:
+    batch: list[tuple[Any, ...]] = []
+    count = 0
+    for value in values:
+        batch.append(value)
+        if len(batch) >= batch_size:
+            connection.executemany(statement, batch)
+            count += len(batch)
+            batch.clear()
+    if batch:
+        connection.executemany(statement, batch)
+        count += len(batch)
+    return count
+
+
+class ScheduleIndex:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+
+    def nearby(
+        self,
+        latitude: float,
+        longitude: float,
+        radius_meters: int,
+        *,
+        at: datetime | None = None,
+        limit: int = 12,
+    ) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        instant = _israel_time(at)
+        latitude_delta = radius_meters / 111_320
+        longitude_delta = radius_meters / max(1, 111_320 * math.cos(math.radians(latitude)))
+        with self._connect() as connection:
+            candidates = connection.execute(
+                """
+                SELECT s.*, GROUP_CONCAT(sm.mode) AS modes,
+                       ((s.latitude - ?) * (s.latitude - ?)
+                        + (s.longitude - ?) * (s.longitude - ?)) AS distance_key
+                FROM stops s JOIN stop_modes sm ON sm.stop_id = s.stop_id
+                WHERE s.latitude BETWEEN ? AND ? AND s.longitude BETWEEN ? AND ?
+                GROUP BY s.stop_id ORDER BY distance_key LIMIT 200
+                """,
+                (
+                    latitude,
+                    latitude,
+                    longitude,
+                    longitude,
+                    latitude - latitude_delta,
+                    latitude + latitude_delta,
+                    longitude - longitude_delta,
+                    longitude + longitude_delta,
+                ),
+            ).fetchall()
+            ranked: list[tuple[sqlite3.Row, int]] = []
+            for row in candidates:
+                distance = round(_haversine(latitude, longitude, row["latitude"], row["longitude"]))
+                if distance <= radius_meters:
+                    ranked.append((row, distance))
+            selected = _select_diverse_stops(
+                sorted(ranked, key=lambda candidate: candidate[1]), limit
+            )
+            return [
+                self._map_point(connection, row, distance, instant)
+                for row, distance in selected
+            ]
+
+    def arrivals(self, point_id: str, *, at: datetime | None = None) -> list[dict[str, Any]]:
+        stop_id = _stop_id_from_point(point_id)
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        with self._connect() as connection:
+            if not connection.execute(
+                "SELECT 1 FROM stops WHERE stop_id = ?", (stop_id,)
+            ).fetchone():
+                return []
+            return self._departures(connection, stop_id, _israel_time(at))
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def _map_point(
+        self,
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+        distance: int,
+        instant: datetime,
+    ) -> dict[str, Any]:
+        modes = sorted(set((row["modes"] or "bus").split(",")))
+        return {
+            "id": f"{POINT_PREFIX}{row['stop_id']}",
+            "name": row["name"],
+            "secondaryName": _secondary_label(row["description"]),
+            "coordinate": {"latitude": row["latitude"], "longitude": row["longitude"]},
+            "kind": "station" if row["location_type"] == 1 or "rail" in modes else "stop",
+            "distanceMeters": distance,
+            "modes": modes,
+            "arrivals": self._departures(connection, row["stop_id"], instant),
+        }
+
+    def _departures(
+        self,
+        connection: sqlite3.Connection,
+        stop_id: str,
+        instant: datetime,
+        *,
+        lookahead_minutes: int = 120,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        for service_date, start_seconds, end_seconds in _service_windows(
+            instant, lookahead_minutes
+        ):
+            day_column = WEEKDAY_COLUMNS[service_date.weekday()]
+            date_number = int(service_date.strftime("%Y%m%d"))
+            rows = connection.execute(
+                f"""
+                SELECT st.trip_id, st.stop_sequence, st.departure_seconds,
+                       t.headsign, r.short_name, r.long_name, r.route_type, r.color,
+                       s.description
+                FROM stop_times st
+                JOIN trips t ON t.trip_id = st.trip_id
+                JOIN routes r ON r.route_id = t.route_id
+                JOIN stops s ON s.stop_id = st.stop_id
+                LEFT JOIN services c ON c.service_id = t.service_id
+                WHERE st.stop_id = ?
+                  AND st.departure_seconds BETWEEN ? AND ?
+                  AND (
+                    (c.start_date <= ? AND c.end_date >= ? AND c.{day_column} = 1
+                     AND NOT EXISTS (
+                       SELECT 1 FROM service_exceptions x
+                       WHERE x.service_id = t.service_id AND x.service_date = ?
+                         AND x.exception_type = 2
+                     ))
+                    OR EXISTS (
+                      SELECT 1 FROM service_exceptions x
+                      WHERE x.service_id = t.service_id AND x.service_date = ?
+                        AND x.exception_type = 1
+                    )
+                  )
+                ORDER BY st.departure_seconds LIMIT ?
+                """,
+                (
+                    stop_id,
+                    start_seconds,
+                    end_seconds,
+                    date_number,
+                    date_number,
+                    date_number,
+                    date_number,
+                    limit,
+                ),
+            ).fetchall()
+            for row in rows:
+                scheduled = datetime.combine(service_date, time.min, tzinfo=ISRAEL_TZ) + timedelta(
+                    seconds=row["departure_seconds"]
+                )
+                if instant <= scheduled <= instant + timedelta(minutes=lookahead_minutes):
+                    results.append(_map_arrival(row, service_date, scheduled, instant))
+        results.sort(key=lambda arrival: arrival["scheduledAt"])
+        return results[:limit]
+
+
+def _map_arrival(
+    row: sqlite3.Row, service_date: date, scheduled: datetime, instant: datetime
+) -> dict[str, Any]:
+    mode = _mode_for_route_type(row["route_type"])
+    line = row["short_name"] or ("רכבת" if mode == "rail" else row["long_name"] or "—")
+    journey_point = (
+        f"jp:{service_date.isoformat()}:{row['trip_id']}:{row['stop_sequence']}"
+    )
+    arrival: dict[str, Any] = {
+        "id": journey_point,
+        "journeyPointId": journey_point,
+        "mode": mode,
+        "line": line,
+        "destination": row["headsign"] or row["long_name"] or "יעד לא צוין",
+        "scheduledAt": scheduled.isoformat(),
+        "expectedAt": scheduled.isoformat(),
+        "minutes": max(0, math.ceil((scheduled - instant).total_seconds() / 60)),
+        "status": "scheduled_only",
+        "feedHealth": "healthy",
+        "sourceLabel": "לוח זמנים רשמי — אין אות חי",
+        "crowding": "unknown",
+    }
+    if platform := _platform_from_description(row["description"]):
+        arrival["platform"] = platform
+    return arrival
+
+
+def _select_diverse_stops(
+    ranked: list[tuple[sqlite3.Row, int]], limit: int
+) -> list[tuple[sqlite3.Row, int]]:
+    anchors: list[tuple[sqlite3.Row, int]] = []
+    covered_modes: set[str] = set()
+    for candidate in ranked:
+        modes = set((candidate[0]["modes"] or "bus").split(","))
+        if modes - covered_modes:
+            anchors.append(candidate)
+            covered_modes.update(modes)
+        if covered_modes == {"bus", "rail", "light_rail"}:
+            break
+    selected = anchors[:limit]
+    selected_ids = {candidate[0]["stop_id"] for candidate in selected}
+    for candidate in ranked:
+        if len(selected) >= limit:
+            break
+        if candidate[0]["stop_id"] not in selected_ids:
+            selected.append(candidate)
+            selected_ids.add(candidate[0]["stop_id"])
+    return sorted(selected, key=lambda candidate: candidate[1])
+
+
+def _service_windows(instant: datetime, lookahead_minutes: int) -> list[tuple[date, int, int]]:
+    seconds = instant.hour * 3600 + instant.minute * 60 + instant.second
+    horizon = seconds + lookahead_minutes * 60
+    windows = [
+        (instant.date() - timedelta(days=1), seconds + 86_400, horizon + 86_400),
+        (instant.date(), seconds, horizon),
+    ]
+    if horizon >= 86_400:
+        windows.append((instant.date() + timedelta(days=1), 0, horizon - 86_400))
+    return windows
+
+
+def _mode_for_route_type(route_type: int) -> str:
+    if route_type in {2, 100, 101, 102, 103, 104, 105, 106, 109}:
+        return "rail"
+    if route_type in {0, 1, 5, 400, 401, 402, 403, 404, 405}:
+        return "light_rail"
+    return "bus"
+
+
+def _parse_gtfs_time(value: str) -> int:
+    try:
+        hours, minutes, seconds = (int(part) for part in value.split(":"))
+    except (TypeError, ValueError) as error:
+        raise ScheduleIndexError(f"Invalid GTFS time: {value}") from error
+    if hours < 0 or minutes not in range(60) or seconds not in range(60):
+        raise ScheduleIndexError(f"Invalid GTFS time: {value}")
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def _stop_id_from_point(point_id: str) -> str:
+    if not point_id.startswith(POINT_PREFIX):
+        raise ScheduleIndexError("Unknown scheduled stop identifier")
+    return point_id.removeprefix(POINT_PREFIX)
+
+
+def _israel_time(value: datetime | None) -> datetime:
+    if value is None:
+        return datetime.now(ISRAEL_TZ)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=ISRAEL_TZ)
+    return value.astimezone(ISRAEL_TZ)
+
+
+def _haversine(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    radius = 6_371_000
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    delta_phi = math.radians(lat2 - lat1)
+    delta_lambda = math.radians(lon2 - lon1)
+    value = (
+        math.sin(delta_phi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2) ** 2
+    )
+    return radius * 2 * math.atan2(math.sqrt(value), math.sqrt(1 - value))
+
+
+def _city_from_description(description: str | None) -> str | None:
+    if not description:
+        return None
+    match = re.search(r"עיר:\s*(.*?)\s+רציף:", description)
+    return match.group(1).strip() if match and match.group(1).strip() else None
+
+
+def _secondary_label(description: str | None) -> str | None:
+    city = _city_from_description(description)
+    platform = _platform_from_description(description)
+    if city and platform:
+        return f"{city} · רציף {platform}"
+    if platform:
+        return f"רציף {platform}"
+    return city
+
+
+def _platform_from_description(description: str | None) -> str | None:
+    if not description:
+        return None
+    match = re.search(r"רציף:\s*(.*?)\s+קומה:", description)
+    return match.group(1).strip() if match and match.group(1).strip() else None
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(4 * 1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _write_json(path: Path, value: dict[str, Any]) -> None:
+    temporary = path.with_suffix(".json.part")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def main() -> None:  # pragma: no cover - exercised through the installed command
+    parser = argparse.ArgumentParser(description="Build the national scheduled-departure index")
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--output-dir", type=Path)
+    args = parser.parse_args()
+    settings = get_settings()
+    data_dir = args.output_dir or settings.gtfs_data_dir
+    result = build_schedule_index(args.source or data_dir / CURRENT_ARCHIVE, data_dir)
+    print(json.dumps(asdict(result), ensure_ascii=False, default=str))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()
