@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,13 +12,18 @@ jobs:
   mobile:
     name: Mobile app
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/setup@v1
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
         with:
           version: 11.16.0
-          runtime: node@24
-          cache: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
       - name: Lint, typecheck, and test
         run: pnpm check
       - name: Prove the Expo web bundle can be produced
@@ -26,9 +32,10 @@ jobs:
   backend:
     name: Transit backend
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
           cache: pip
