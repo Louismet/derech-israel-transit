@@ -1,0 +1,278 @@
+import hashlib
+import hmac
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+from .models import (
+    ReportConfirmationReceipt,
+    ReportConfirmationSubmission,
+    ReportReceipt,
+    ReportSubmission,
+)
+from .reporting import ReportDecision
+
+
+class ReportStoreError(RuntimeError):
+    pass
+
+
+class DuplicateReportError(ReportStoreError):
+    pass
+
+
+class ReportRateLimitError(ReportStoreError):
+    pass
+
+
+class ReportNotFoundError(ReportStoreError):
+    pass
+
+
+class OwnReportConfirmationError(ReportStoreError):
+    pass
+
+
+class DuplicateConfirmationError(ReportStoreError):
+    pass
+
+
+class ExpiredReportError(ReportStoreError):
+    pass
+
+
+class ReportStore:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        actor_hash_key: str,
+        maximum_attempts: int = 12,
+        rate_window_minutes: int = 10,
+    ) -> None:
+        if len(actor_hash_key) < 32:
+            raise ValueError("Report actor hash key must contain at least 32 characters")
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.actor_hash_key = actor_hash_key.encode()
+        self.maximum_attempts = maximum_attempts
+        self.rate_window_minutes = rate_window_minutes
+        self._initialize()
+
+    def submit(
+        self,
+        submission: ReportSubmission,
+        decision: ReportDecision,
+        *,
+        actor_token: str,
+        received_at: datetime,
+        device_attested: bool = False,
+    ) -> ReportReceipt:
+        actor_hash = self.hash_actor_token(actor_token)
+        report_id = str(uuid4())
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._record_attempt(connection, actor_hash, received_at)
+            if (
+                not decision.accepted
+                or decision.expires_at is None
+                or not decision.proximity_bucket
+            ):
+                return ReportReceipt(
+                    id=report_id,
+                    accepted=False,
+                    strength=decision.strength,
+                    message=decision.message,
+                )
+            existing = connection.execute(
+                "SELECT id FROM reports WHERE journey_point_id = ? AND actor_hash = ?",
+                (submission.journeyPointId, actor_hash),
+            ).fetchone()
+            if existing:
+                raise DuplicateReportError("A device may report a journey point only once")
+            connection.execute(
+                """
+                INSERT INTO reports(
+                  id, journey_point_id, actor_hash, report_type, occurred_at, received_at,
+                  expected_at, horizontal_accuracy_meters, proximity_bucket,
+                  eligibility_strength, expires_at, device_attested
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    report_id,
+                    submission.journeyPointId,
+                    actor_hash,
+                    submission.type.value,
+                    _iso(submission.occurredAt),
+                    _iso(received_at),
+                    _iso(decision.expected_at),
+                    submission.horizontalAccuracyMeters,
+                    decision.proximity_bucket,
+                    decision.strength,
+                    _iso(decision.expires_at),
+                    int(device_attested),
+                ),
+            )
+        return ReportReceipt(
+            id=report_id,
+            accepted=True,
+            strength=decision.strength,
+            message=decision.message,
+            expiresAt=decision.expires_at,
+            proximityBucket=decision.proximity_bucket,
+        )
+
+    def target_for_confirmation(self, report_id: str) -> dict[str, str]:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT journey_point_id, expires_at FROM reports WHERE id = ?", (report_id,)
+            ).fetchone()
+        if row is None:
+            raise ReportNotFoundError("Passenger report was not found")
+        return {"journeyPointId": row[0], "expiresAt": row[1]}
+
+    def confirm(
+        self,
+        report_id: str,
+        submission: ReportConfirmationSubmission,
+        *,
+        actor_token: str,
+        proximity_bucket: str,
+        received_at: datetime,
+        device_attested: bool = False,
+    ) -> ReportConfirmationReceipt:
+        actor_hash = self.hash_actor_token(actor_token)
+        confirmation_id = str(uuid4())
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._record_attempt(connection, actor_hash, received_at)
+            report = connection.execute(
+                "SELECT actor_hash, expires_at FROM reports WHERE id = ?", (report_id,)
+            ).fetchone()
+            if report is None:
+                raise ReportNotFoundError("Passenger report was not found")
+            if hmac.compare_digest(report[0], actor_hash):
+                raise OwnReportConfirmationError("A reporter cannot confirm their own report")
+            if _parse_iso(report[1]) <= _aware_utc(received_at):
+                raise ExpiredReportError("Passenger report has expired")
+            try:
+                connection.execute(
+                    """
+                    INSERT INTO confirmations(
+                      id, report_id, actor_hash, agrees, confirmed_at,
+                      horizontal_accuracy_meters, proximity_bucket, device_attested
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        confirmation_id,
+                        report_id,
+                        actor_hash,
+                        int(submission.agrees),
+                        _iso(received_at),
+                        submission.horizontalAccuracyMeters,
+                        proximity_bucket,
+                        int(device_attested),
+                    ),
+                )
+            except sqlite3.IntegrityError as error:
+                raise DuplicateConfirmationError("A device may confirm a report only once") from error
+            count = connection.execute(
+                "SELECT COUNT(*) FROM confirmations WHERE report_id = ? AND agrees = 1",
+                (report_id,),
+            ).fetchone()[0]
+        return ReportConfirmationReceipt(
+            id=confirmation_id,
+            accepted=True,
+            message="האישור נשמר כראיה עצמאית נוספת",
+            independentConfirmations=count,
+            reportStrength="eligible",
+        )
+
+    def hash_actor_token(self, actor_token: str) -> str:
+        if not 32 <= len(actor_token) <= 256:
+            raise ValueError("Report actor token must contain 32 to 256 characters")
+        return hmac.new(self.actor_hash_key, actor_token.encode(), hashlib.sha256).hexdigest()
+
+    def _record_attempt(
+        self, connection: sqlite3.Connection, actor_hash: str, received_at: datetime
+    ) -> None:
+        cutoff = _aware_utc(received_at) - timedelta(minutes=self.rate_window_minutes)
+        attempts = connection.execute(
+            "SELECT COUNT(*) FROM actor_attempts WHERE actor_hash = ? AND attempted_at >= ?",
+            (actor_hash, _iso(cutoff)),
+        ).fetchone()[0]
+        if attempts >= self.maximum_attempts:
+            raise ReportRateLimitError("Too many passenger report attempts")
+        connection.execute(
+            "INSERT INTO actor_attempts(actor_hash, attempted_at) VALUES (?, ?)",
+            (actor_hash, _iso(received_at)),
+        )
+        connection.execute(
+            "DELETE FROM actor_attempts WHERE attempted_at < ?",
+            (_iso(_aware_utc(received_at) - timedelta(days=1)),),
+        )
+
+    def _initialize(self) -> None:
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=NORMAL;
+                CREATE TABLE IF NOT EXISTS reports(
+                  id TEXT PRIMARY KEY,
+                  journey_point_id TEXT NOT NULL,
+                  actor_hash TEXT NOT NULL,
+                  report_type TEXT NOT NULL,
+                  occurred_at TEXT NOT NULL,
+                  received_at TEXT NOT NULL,
+                  expected_at TEXT NOT NULL,
+                  horizontal_accuracy_meters REAL NOT NULL,
+                  proximity_bucket TEXT NOT NULL CHECK(proximity_bucket IN ('0-50','51-100','101-250')),
+                  eligibility_strength TEXT NOT NULL CHECK(eligibility_strength IN ('weak','eligible','strong')),
+                  expires_at TEXT NOT NULL,
+                  device_attested INTEGER NOT NULL DEFAULT 0,
+                  superseded_at TEXT,
+                  UNIQUE(journey_point_id, actor_hash)
+                );
+                CREATE INDEX IF NOT EXISTS reports_journey_time_idx
+                  ON reports(journey_point_id, occurred_at DESC);
+                CREATE TABLE IF NOT EXISTS confirmations(
+                  id TEXT PRIMARY KEY,
+                  report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+                  actor_hash TEXT NOT NULL,
+                  agrees INTEGER NOT NULL CHECK(agrees IN (0,1)),
+                  confirmed_at TEXT NOT NULL,
+                  horizontal_accuracy_meters REAL NOT NULL,
+                  proximity_bucket TEXT NOT NULL CHECK(proximity_bucket IN ('0-50','51-100','101-250')),
+                  device_attested INTEGER NOT NULL DEFAULT 0,
+                  UNIQUE(report_id, actor_hash)
+                );
+                CREATE TABLE IF NOT EXISTS actor_attempts(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  actor_hash TEXT NOT NULL,
+                  attempted_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS actor_attempts_actor_time_idx
+                  ON actor_attempts(actor_hash, attempted_at DESC);
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path, timeout=10)
+        connection.execute("PRAGMA foreign_keys=ON")
+        return connection
+
+
+def _aware_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _iso(value: datetime) -> str:
+    return _aware_utc(value).isoformat()
+
+
+def _parse_iso(value: str) -> datetime:
+    return _aware_utc(datetime.fromisoformat(value))

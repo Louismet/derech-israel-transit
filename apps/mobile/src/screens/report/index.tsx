@@ -10,7 +10,6 @@ import { SectionCard } from '@/components/section-card';
 import { reportCopy } from '@/content/he';
 import { defaultCoordinate, useNearby, useSubmitReport } from '@/hooks/use-transit-data';
 import { colors } from '@/theme/colors';
-import { distanceMeters } from '@/utils/geo';
 
 const reportTypes: ReportType[] = [
   'arrived', 'did_not_arrive', 'passed_without_stopping', 'completely_full',
@@ -47,8 +46,8 @@ export function ReportScreen() {
       type: selectedType,
       occurredAt: new Date().toISOString(),
       expectedAt: selected.arrival.expectedAt,
+      location: coordinate,
       horizontalAccuracyMeters: accuracy,
-      proximityMeters: api.fixtureMode ? 25 : distanceMeters(coordinate, selected.point.coordinate),
     });
   }
 

@@ -10,6 +10,7 @@ import type {
 import { fetch } from 'expo/fetch';
 
 import { fixtureNearby, fixturePlan, fixtureReliability } from '@/data/fixtures';
+import { getReportActorToken } from '@/privacy/report-actor';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '');
 
@@ -69,7 +70,7 @@ export const api = {
 
   async submitReport(body: ReportSubmission): Promise<ReportReceipt> {
     if (!API_URL) {
-      const accepted = body.horizontalAccuracyMeters <= 100 && body.proximityMeters <= 250;
+      const accepted = body.horizontalAccuracyMeters <= 100;
       return {
         id: `fixture-${Date.now()}`,
         accepted,
@@ -80,11 +81,16 @@ export const api = {
         expiresAt: accepted ? new Date(Date.now() + 30 * 60_000).toISOString() : undefined,
       };
     }
+    let actorToken: string;
+    try {
+      actorToken = await getReportActorToken();
+    } catch {
+      throw new ApiError('לא ניתן לאבטח את מזהה הדיווח במכשיר', 0, 'ACTOR_STORAGE_ERROR');
+    }
     return request<ReportReceipt>('/v1/reports', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
       body: JSON.stringify(body),
     });
   },
 };
-

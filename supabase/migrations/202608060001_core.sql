@@ -144,7 +144,7 @@ create table public.passenger_reports (
   expires_at timestamptz not null,
   device_attested boolean not null default false,
   superseded_at timestamptz,
-  unique (journey_point_instance_id, reporter_id, type)
+  unique (journey_point_instance_id, reporter_id)
 );
 create index reports_point_time_idx on public.passenger_reports(journey_point_instance_id, occurred_at desc);
 

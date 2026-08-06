@@ -58,12 +58,16 @@ class ReportSubmission(BaseModel):
     journeyPointId: str = Field(min_length=3, max_length=128)
     type: ReportType
     occurredAt: datetime
+    location: Coordinate
     horizontalAccuracyMeters: float = Field(gt=0, le=5000)
-    proximityMeters: float = Field(ge=0, le=20000)
     expectedAt: datetime | None = None
 
     @model_validator(mode="after")
     def occurred_near_now(self) -> "ReportSubmission":
+        if self.occurredAt.utcoffset() is None:
+            raise ValueError("Report time must include a timezone")
+        if self.expectedAt is not None and self.expectedAt.utcoffset() is None:
+            raise ValueError("Expected time must include a timezone")
         now = datetime.now(self.occurredAt.tzinfo)
         if abs((now - self.occurredAt).total_seconds()) > 30 * 60:
             raise ValueError("Report time must be within thirty minutes of submission")
@@ -76,6 +80,32 @@ class ReportReceipt(BaseModel):
     strength: str
     message: str
     expiresAt: datetime | None = None
+    proximityBucket: str | None = None
+    independentConfirmations: int = 0
+
+
+class ReportConfirmationSubmission(BaseModel):
+    agrees: bool
+    occurredAt: datetime
+    location: Coordinate
+    horizontalAccuracyMeters: float = Field(gt=0, le=5000)
+
+    @model_validator(mode="after")
+    def occurred_near_now(self) -> "ReportConfirmationSubmission":
+        if self.occurredAt.utcoffset() is None:
+            raise ValueError("Confirmation time must include a timezone")
+        now = datetime.now(self.occurredAt.tzinfo)
+        if abs((now - self.occurredAt).total_seconds()) > 30 * 60:
+            raise ValueError("Confirmation time must be within thirty minutes of submission")
+        return self
+
+
+class ReportConfirmationReceipt(BaseModel):
+    id: str
+    accepted: bool
+    message: str
+    independentConfirmations: int
+    reportStrength: str
 
 
 class SourceCapability(BaseModel):
@@ -102,6 +132,8 @@ class HealthResponse(BaseModel):
     siriRawAuditEncrypted: bool
     otpConfigured: bool
     scheduleIndexConfigured: bool
+    reportsEnabled: bool
+    reportsConfigured: bool
     generatedAt: datetime
 
 

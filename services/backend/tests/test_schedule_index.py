@@ -103,6 +103,11 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
         points[0]["id"]: "100",
         points[1]["id"]: "200",
     }
+    context = index.journey_point_context(points[0]["arrivals"][0]["journeyPointId"])
+    assert context.stop_id == "near"
+    assert context.stop_code == "100"
+    assert context.scheduled_at.isoformat() == "2026-08-10T08:05:00+03:00"
+    assert index.journey_point_context("jp:2026-08-17:bus-trip:1") is None
 
 
 def test_overnight_service_exceptions_and_arrival_lookup(tmp_path):
@@ -128,6 +133,8 @@ def test_overnight_service_exceptions_and_arrival_lookup(tmp_path):
         index.arrivals("fixture-stop")
     with pytest.raises(ScheduleIndexError, match="Unknown"):
         index.monitoring_refs(["fixture-stop"])
+    with pytest.raises(ScheduleIndexError, match="Unknown"):
+        index.journey_point_context("fixture-journey")
 
 
 def test_monitoring_refs_require_an_available_index(tmp_path):

@@ -54,6 +54,14 @@ Generate the encryption key with `python -c "from cryptography.fernet import Fer
 
 Until a cross-replica rate limiter is added, run exactly one API replica when SIRI is enabled. The included container starts one worker. The Ministry's [developer information](https://www.gov.il/he/Departments/Topics/developer_information) and [Hebrew SIRI FAQ](https://www.gov.il/BlobFolder/generalpage/real_time_information_siri/he/siri-faq_1.pdf) are the protocol sources used by this implementation.
 
+## Passenger reports
+
+Durable reporting is fail-closed and disabled until `REPORT_PERSISTENCE_ENABLED=true`, `SCHEDULE_INDEX_ENABLED=true`, and a backend-only `REPORT_ACTOR_HASH_KEY` of at least 32 characters are configured. The mobile app creates a random pseudonymous reporting token, keeps it in SecureStore on iOS/Android, and sends it only to the backend. The backend stores an HMAC hash, so the raw token is not recoverable from the report database.
+
+The report request carries the current coordinate only long enough for the server to recompute distance from the official GTFS stop. Persistence contains the journey point, time, horizontal accuracy, and a `0–50`, `51–100`, or `101–250` metre bucket—never exact passenger latitude/longitude. Production proxies and application monitoring must also keep request bodies and `X-Report-Actor` headers out of logs.
+
+One pseudonymous device can submit one report per journey point and cannot confirm its own report. Confirmations expire, are rate-limited, and stay below `strong` until real device attestation and contributor-history gates are implemented. Passenger evidence alone cannot create an official cancellation.
+
 ## Verification
 
 ```powershell

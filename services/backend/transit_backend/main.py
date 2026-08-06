@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
@@ -11,14 +11,31 @@ from .models import (
     GtfsFeedStatus,
     HealthResponse,
     NavigationPlanRequest,
+    ReportConfirmationReceipt,
+    ReportConfirmationSubmission,
     ReportReceipt,
     ReportSubmission,
     SiriFeedStatus,
     SourceCapability,
 )
 from .otp import OtpClient, OtpPlanError
-from .reporting import evaluate_report
-from .schedule_index import INDEX_FILE, ScheduleIndex, ScheduleIndexError
+from .report_store import (
+    DuplicateConfirmationError,
+    DuplicateReportError,
+    ExpiredReportError,
+    OwnReportConfirmationError,
+    ReportNotFoundError,
+    ReportRateLimitError,
+    ReportStore,
+)
+from .reporting import POLICY, evaluate_report, proximity_bucket
+from .schedule_index import (
+    INDEX_FILE,
+    JourneyPointContext,
+    ScheduleIndex,
+    ScheduleIndexError,
+    distance_meters,
+)
 from .siri import SiriClient, SiriGateway, SiriLiveResult
 from .siri_store import SiriAuditStore
 
@@ -44,6 +61,15 @@ siri_gateway = (
         maximum_source_age_seconds=settings.siri_max_source_age_seconds,
     )
     if settings.siri_enabled and settings.siri_configured
+    else None
+)
+report_store = (
+    ReportStore(
+        settings.report_store_path,
+        actor_hash_key=settings.report_actor_hash_key or "",
+        maximum_attempts=settings.report_maximum_attempts,
+    )
+    if settings.reports_configured
     else None
 )
 app = FastAPI(
@@ -73,6 +99,10 @@ def health() -> HealthResponse:
         siriRawAuditEncrypted=bool(settings.siri_raw_encryption_key),
         otpConfigured=settings.otp_enabled,
         scheduleIndexConfigured=settings.schedule_index_enabled and schedule_index_available,
+        reportsEnabled=settings.report_persistence_enabled,
+        reportsConfigured=bool(
+            settings.reports_configured and schedule_index_available and report_store
+        ),
         generatedAt=datetime.now(UTC),
     )
 
@@ -162,8 +192,78 @@ def line_reliability(line_id: str) -> dict:
 
 
 @app.post("/v1/reports", response_model=ReportReceipt)
-def submit_report(report: ReportSubmission) -> ReportReceipt:
-    return evaluate_report(report)
+def submit_report(
+    report: ReportSubmission,
+    actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
+) -> ReportReceipt:
+    store = _require_report_store()
+    context = _report_context(report.journeyPointId)
+    proximity = distance_meters(
+        report.location.latitude,
+        report.location.longitude,
+        context.latitude,
+        context.longitude,
+    )
+    received_at = datetime.now(UTC)
+    decision = evaluate_report(
+        report,
+        expected_at=context.scheduled_at,
+        proximity_meters=proximity,
+        now=received_at,
+    )
+    try:
+        return store.submit(
+            report,
+            decision,
+            actor_token=actor_token,
+            received_at=received_at,
+        )
+    except DuplicateReportError as error:
+        raise HTTPException(status_code=409, detail="כבר התקבל דיווח מהמכשיר הזה לנסיעה") from error
+    except ReportRateLimitError as error:
+        raise HTTPException(status_code=429, detail="נשלחו יותר מדי דיווחים בזמן קצר") from error
+
+
+@app.post(
+    "/v1/reports/{report_id}/confirmations",
+    response_model=ReportConfirmationReceipt,
+)
+def confirm_report(
+    report_id: str,
+    confirmation: ReportConfirmationSubmission,
+    actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
+) -> ReportConfirmationReceipt:
+    store = _require_report_store()
+    try:
+        target = store.target_for_confirmation(report_id)
+        context = _report_context(target["journeyPointId"])
+        proximity = distance_meters(
+            confirmation.location.latitude,
+            confirmation.location.longitude,
+            context.latitude,
+            context.longitude,
+        )
+        if confirmation.horizontalAccuracyMeters > POLICY.maximum_accuracy_meters:
+            raise HTTPException(status_code=422, detail="דיוק המיקום אינו מספיק לאישור")
+        if proximity > POLICY.maximum_proximity_meters:
+            raise HTTPException(status_code=422, detail="אפשר לאשר רק כשנמצאים ליד התחנה")
+        return store.confirm(
+            report_id,
+            confirmation,
+            actor_token=actor_token,
+            proximity_bucket=proximity_bucket(proximity),
+            received_at=datetime.now(UTC),
+        )
+    except ReportNotFoundError as error:
+        raise HTTPException(status_code=404, detail="הדיווח לא נמצא") from error
+    except OwnReportConfirmationError as error:
+        raise HTTPException(status_code=409, detail="אי אפשר לאשר דיווח מאותו מכשיר") from error
+    except DuplicateConfirmationError as error:
+        raise HTTPException(status_code=409, detail="המכשיר כבר אישר את הדיווח") from error
+    except ExpiredReportError as error:
+        raise HTTPException(status_code=410, detail="תוקף הדיווח הסתיים") from error
+    except ReportRateLimitError as error:
+        raise HTTPException(status_code=429, detail="נשלחו יותר מדי דיווחים בזמן קצר") from error
 
 
 @app.get("/v1/meta/capabilities", response_model=list[SourceCapability])
@@ -206,3 +306,22 @@ def _siri_capability_health() -> str:
     if siri_audit_store and (latest := siri_audit_store.latest_health()):
         return latest["status"] or "delayed"
     return "delayed"
+
+
+def _require_report_store() -> ReportStore:
+    if report_store is None:
+        raise HTTPException(status_code=503, detail="שמירת דיווחי נוסעים טרם הוגדרה בשרת")
+    return report_store
+
+
+def _report_context(journey_point_id: str) -> JourneyPointContext:
+    index_path = settings.gtfs_data_dir / INDEX_FILE
+    if not index_path.exists():
+        raise HTTPException(status_code=503, detail="מאגר לוחות הזמנים אינו זמין כעת")
+    try:
+        context = ScheduleIndex(index_path).journey_point_context(journey_point_id)
+    except ScheduleIndexError as error:
+        raise HTTPException(status_code=404, detail="הנסיעה המתוזמנת לא נמצאה") from error
+    if context is None:
+        raise HTTPException(status_code=404, detail="הנסיעה המתוזמנת לא נמצאה")
+    return context

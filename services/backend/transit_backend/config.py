@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     siri_max_source_age_seconds: float = Field(default=90, ge=30, le=300)
     siri_raw_encryption_key: str | None = Field(default=None, repr=False)
     siri_audit_path: Path = DEFAULT_DATA_DIR / "siri-audit.sqlite3"
+    report_persistence_enabled: bool = False
+    report_actor_hash_key: str | None = Field(default=None, repr=False)
+    report_store_path: Path = DEFAULT_DATA_DIR / "passenger-reports.sqlite3"
+    report_maximum_attempts: int = Field(default=12, ge=3, le=100)
     otp_graphql_url: str = "http://localhost:8080/otp/gtfs/v1"
     otp_enabled: bool = False
     schedule_index_enabled: bool = False
@@ -43,6 +47,15 @@ class Settings(BaseSettings):
     @property
     def siri_configured(self) -> bool:
         return bool(self.mot_siri_url and self.mot_siri_access_key)
+
+    @property
+    def reports_configured(self) -> bool:
+        return bool(
+            self.report_persistence_enabled
+            and self.report_actor_hash_key
+            and len(self.report_actor_hash_key) >= 32
+            and self.schedule_index_enabled
+        )
 
 
 @lru_cache

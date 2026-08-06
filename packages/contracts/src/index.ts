@@ -136,8 +136,8 @@ export interface ReportSubmission {
   journeyPointId: string;
   type: ReportType;
   occurredAt: string;
+  location: Coordinate;
   horizontalAccuracyMeters: number;
-  proximityMeters: number;
   expectedAt?: string;
 }
 
@@ -147,4 +147,21 @@ export interface ReportReceipt {
   strength: 'rejected' | 'weak' | 'eligible' | 'strong';
   message: string;
   expiresAt?: string;
+  proximityBucket?: '0-50' | '51-100' | '101-250';
+  independentConfirmations?: number;
+}
+
+export interface ReportConfirmationSubmission {
+  agrees: boolean;
+  occurredAt: string;
+  location: Coordinate;
+  horizontalAccuracyMeters: number;
+}
+
+export interface ReportConfirmationReceipt {
+  id: string;
+  accepted: boolean;
+  message: string;
+  independentConfirmations: number;
+  reportStrength: 'weak' | 'eligible' | 'strong';
 }

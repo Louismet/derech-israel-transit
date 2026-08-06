@@ -48,6 +48,19 @@ class ScheduleIndexBuild:
     stopTimes: int
 
 
+@dataclass(frozen=True)
+class JourneyPointContext:
+    journey_point_id: str
+    trip_id: str
+    service_date: date
+    stop_sequence: int
+    stop_id: str
+    stop_code: str | None
+    latitude: float
+    longitude: float
+    scheduled_at: datetime
+
+
 def build_schedule_index(source: str | Path, output_dir: str | Path) -> ScheduleIndexBuild:
     source_path = Path(source)
     directory = Path(output_dir)
@@ -368,6 +381,62 @@ class ScheduleIndex:
             if stop_id in by_stop
         }
 
+    def journey_point_context(self, journey_point_id: str) -> JourneyPointContext | None:
+        service_date, trip_id, stop_sequence = _parse_journey_point_id(journey_point_id)
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        day_column = WEEKDAY_COLUMNS[service_date.weekday()]
+        date_number = int(service_date.strftime("%Y%m%d"))
+        with self._connect() as connection:
+            row = connection.execute(
+                f"""
+                SELECT st.stop_id, st.departure_seconds, s.stop_code,
+                       s.latitude, s.longitude
+                FROM stop_times st
+                JOIN stops s ON s.stop_id = st.stop_id
+                JOIN trips t ON t.trip_id = st.trip_id
+                LEFT JOIN services c ON c.service_id = t.service_id
+                WHERE st.trip_id = ? AND st.stop_sequence = ?
+                  AND (
+                    (c.start_date <= ? AND c.end_date >= ? AND c.{day_column} = 1
+                     AND NOT EXISTS (
+                       SELECT 1 FROM service_exceptions x
+                       WHERE x.service_id = t.service_id AND x.service_date = ?
+                         AND x.exception_type = 2
+                     ))
+                    OR EXISTS (
+                      SELECT 1 FROM service_exceptions x
+                      WHERE x.service_id = t.service_id AND x.service_date = ?
+                        AND x.exception_type = 1
+                    )
+                  )
+                """,
+                (
+                    trip_id,
+                    stop_sequence,
+                    date_number,
+                    date_number,
+                    date_number,
+                    date_number,
+                ),
+            ).fetchone()
+        if row is None:
+            return None
+        scheduled = datetime.combine(service_date, time.min, tzinfo=ISRAEL_TZ) + timedelta(
+            seconds=row["departure_seconds"]
+        )
+        return JourneyPointContext(
+            journey_point_id=journey_point_id,
+            trip_id=trip_id,
+            service_date=service_date,
+            stop_sequence=stop_sequence,
+            stop_id=row["stop_id"],
+            stop_code=row["stop_code"],
+            latitude=row["latitude"],
+            longitude=row["longitude"],
+            scheduled_at=scheduled,
+        )
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
         connection.row_factory = sqlite3.Row
@@ -540,6 +609,27 @@ def _stop_id_from_point(point_id: str) -> str:
     if not point_id.startswith(POINT_PREFIX):
         raise ScheduleIndexError("Unknown scheduled stop identifier")
     return point_id.removeprefix(POINT_PREFIX)
+
+
+def _parse_journey_point_id(journey_point_id: str) -> tuple[date, str, int]:
+    if not journey_point_id.startswith("jp:"):
+        raise ScheduleIndexError("Unknown scheduled journey-point identifier")
+    try:
+        service_date_text, remainder = journey_point_id.removeprefix("jp:").split(":", 1)
+        trip_id, sequence_text = remainder.rsplit(":", 1)
+        service_date = date.fromisoformat(service_date_text)
+        stop_sequence = int(sequence_text)
+    except (ValueError, TypeError) as error:
+        raise ScheduleIndexError("Unknown scheduled journey-point identifier") from error
+    if not trip_id or stop_sequence < 0:
+        raise ScheduleIndexError("Unknown scheduled journey-point identifier")
+    return service_date, trip_id, stop_sequence
+
+
+def distance_meters(
+    latitude_a: float, longitude_a: float, latitude_b: float, longitude_b: float
+) -> float:
+    return _haversine(latitude_a, longitude_a, latitude_b, longitude_b)
 
 
 def _israel_time(value: datetime | None) -> datetime:

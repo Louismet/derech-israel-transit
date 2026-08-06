@@ -7,6 +7,8 @@ import transit_backend.main as main_module
 from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE
 from transit_backend.main import app
 from transit_backend.otp import OtpClient, OtpPlanError
+from transit_backend.report_store import ReportStore
+from transit_backend.schedule_index import INDEX_FILE, JourneyPointContext
 from transit_backend.siri import SiriLiveResult, SiriStopVisit
 
 client = TestClient(app)
@@ -20,6 +22,8 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["scheduleIndexConfigured"] is False
     assert response.json()["siriEnabled"] is False
     assert response.json()["siriRawAuditEncrypted"] is False
+    assert response.json()["reportsEnabled"] is False
+    assert response.json()["reportsConfigured"] is False
 
 
 def test_siri_feed_status_is_explicitly_unconfigured() -> None:
@@ -292,7 +296,7 @@ def test_fresh_siri_observation_overlays_the_real_schedule(monkeypatch) -> None:
     assert arrival["sourceLabel"] == "SIRI — משרד התחבורה"
 
 
-def test_reliability_and_report_receipt_are_available() -> None:
+def test_reliability_is_available_but_unconfigured_reports_are_not_discarded() -> None:
     reliability = client.get("/v1/reliability/480")
     assert reliability.status_code == 200
     assert reliability.json()["coveragePercent"] > 90
@@ -303,9 +307,73 @@ def test_reliability_and_report_receipt_are_available() -> None:
             "journeyPointId": "jp-480-01",
             "type": "arrived",
             "occurredAt": datetime.now(UTC).isoformat(),
+            "location": {"latitude": 32.08, "longitude": 34.78},
             "horizontalAccuracyMeters": 20,
-            "proximityMeters": 25,
         },
+        headers={"X-Report-Actor": "a" * 32},
     )
-    assert response.status_code == 200
-    assert response.json()["accepted"] is True
+    assert response.status_code == 503
+    assert "טרם הוגדרה" in response.json()["detail"]
+
+
+def test_report_is_server_validated_persisted_and_independently_confirmed(
+    tmp_path, monkeypatch
+) -> None:
+    now = datetime.now(UTC)
+
+    class FakeIndex:
+        def __init__(self, path):
+            del path
+
+        def journey_point_context(self, journey_point_id):
+            return JourneyPointContext(
+                journey_point_id=journey_point_id,
+                trip_id="trip-18",
+                service_date=now.date(),
+                stop_sequence=1,
+                stop_id="near",
+                stop_code="100",
+                latitude=32.08,
+                longitude=34.78,
+                scheduled_at=now,
+            )
+
+    store = ReportStore(tmp_path / "reports.sqlite3", actor_hash_key="server-secret-" * 4)
+    (tmp_path / INDEX_FILE).touch()
+    monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    monkeypatch.setattr(main_module, "report_store", store)
+    body = {
+        "journeyPointId": f"jp:{now.date().isoformat()}:trip-18:1",
+        "type": "arrived",
+        "occurredAt": now.isoformat(),
+        "location": {"latitude": 32.0801, "longitude": 34.7801},
+        "horizontalAccuracyMeters": 20,
+    }
+
+    report = client.post(
+        "/v1/reports", json=body, headers={"X-Report-Actor": "a" * 64}
+    )
+    assert report.status_code == 200
+    assert report.json()["accepted"] is True
+    assert report.json()["proximityBucket"] == "0-50"
+
+    duplicate = client.post(
+        "/v1/reports",
+        json={**body, "type": "completely_full"},
+        headers={"X-Report-Actor": "a" * 64},
+    )
+    assert duplicate.status_code == 409
+
+    confirmation = client.post(
+        f"/v1/reports/{report.json()['id']}/confirmations",
+        json={
+            "agrees": True,
+            "occurredAt": now.isoformat(),
+            "location": {"latitude": 32.0801, "longitude": 34.7801},
+            "horizontalAccuracyMeters": 20,
+        },
+        headers={"X-Report-Actor": "b" * 64},
+    )
+    assert confirmation.status_code == 200
+    assert confirmation.json()["independentConfirmations"] == 1

@@ -1,8 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from uuid import uuid4
 
-from .models import ReportReceipt, ReportSubmission, ReportType
+from .models import ReportSubmission, ReportType
 
 
 @dataclass(frozen=True)
@@ -19,33 +18,61 @@ class ReportEligibilityPolicy:
 POLICY = ReportEligibilityPolicy()
 
 
-def evaluate_report(submission: ReportSubmission, now: datetime | None = None) -> ReportReceipt:
+@dataclass(frozen=True)
+class ReportDecision:
+    accepted: bool
+    strength: str
+    message: str
+    expected_at: datetime
+    expires_at: datetime | None
+    proximity_bucket: str | None
+
+
+def evaluate_report(
+    submission: ReportSubmission,
+    *,
+    expected_at: datetime,
+    proximity_meters: float,
+    now: datetime | None = None,
+) -> ReportDecision:
     now = now or datetime.now(submission.occurredAt.tzinfo)
     if submission.horizontalAccuracyMeters > POLICY.maximum_accuracy_meters:
-        return _rejected("דיוק המיקום אינו מספיק כדי לאמת את הדיווח")
-    if submission.proximityMeters > POLICY.maximum_proximity_meters:
-        return _rejected("אפשר לדווח רק כשנמצאים ליד התחנה")
+        return _rejected("דיוק המיקום אינו מספיק כדי לאמת את הדיווח", expected_at)
+    if proximity_meters > POLICY.maximum_proximity_meters:
+        return _rejected("אפשר לדווח רק כשנמצאים ליד התחנה", expected_at)
 
-    if submission.expectedAt is not None:
-        delta_minutes = (submission.occurredAt - submission.expectedAt).total_seconds() / 60
-        if submission.type == ReportType.DID_NOT_ARRIVE:
-            eligible = POLICY.non_arrival_start_minutes <= delta_minutes <= POLICY.non_arrival_end_minutes
-        else:
-            eligible = -POLICY.early_window_minutes <= delta_minutes <= POLICY.late_window_minutes
-        if not eligible:
-            return _rejected("הדיווח מחוץ לחלון הזמן של הנסיעה")
+    delta_minutes = (submission.occurredAt - expected_at).total_seconds() / 60
+    if submission.type == ReportType.DID_NOT_ARRIVE:
+        eligible = POLICY.non_arrival_start_minutes <= delta_minutes <= POLICY.non_arrival_end_minutes
+    else:
+        eligible = -POLICY.early_window_minutes <= delta_minutes <= POLICY.late_window_minutes
+    if not eligible:
+        return _rejected("הדיווח מחוץ לחלון הזמן של הנסיעה", expected_at)
 
-    return ReportReceipt(
-        id=str(uuid4()),
+    return ReportDecision(
         accepted=True,
         strength="eligible",
         message="הדיווח נקלט ויתחזק אם נוסעים נוספים יאשרו אותו",
-        expiresAt=now + timedelta(minutes=POLICY.expiry_minutes),
+        expected_at=expected_at,
+        expires_at=now + timedelta(minutes=POLICY.expiry_minutes),
+        proximity_bucket=proximity_bucket(proximity_meters),
     )
 
 
-def _rejected(message: str) -> ReportReceipt:
-    return ReportReceipt(
-        id=str(uuid4()), accepted=False, strength="rejected", message=message
+def _rejected(message: str, expected_at: datetime) -> ReportDecision:
+    return ReportDecision(
+        accepted=False,
+        strength="rejected",
+        message=message,
+        expected_at=expected_at,
+        expires_at=None,
+        proximity_bucket=None,
     )
 
+
+def proximity_bucket(meters: float) -> str:
+    if meters <= 50:
+        return "0-50"
+    if meters <= 100:
+        return "51-100"
+    return "101-250"
