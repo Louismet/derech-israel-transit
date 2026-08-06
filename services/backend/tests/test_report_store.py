@@ -151,6 +151,12 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
     assert len(evidence) == 1
     assert evidence[0].agreeing_confirmations == 2
     assert evidence[0].independently_corroborated is True
+    grouped = store.evidence_for_journeys(
+        ("jp:2026-08-07:trip-18", "jp:2026-08-07:trip-missing")
+    )
+    assert grouped["jp:2026-08-07:trip-18"] == evidence
+    assert grouped["jp:2026-08-07:trip-missing"] == ()
+    assert store.evidence_for_journeys(()) == {}
     with pytest.raises(DuplicateConfirmationError):
         store.confirm(
             receipt.id,
@@ -194,3 +200,16 @@ def test_rate_limit_and_validation_fail_closed(tmp_path) -> None:
         ReportStore(tmp_path / "bad.sqlite3", actor_hash_key="short")
     with pytest.raises(ValueError, match="32 to 256"):
         store.hash_actor_token("short")
+
+
+def test_existing_report_store_backfills_journey_key(tmp_path) -> None:
+    path = tmp_path / "legacy.sqlite3"
+    store = ReportStore(path, actor_hash_key="server-secret-" * 4)
+    report = _submission()
+    receipt = store.submit(report, _decision(report), actor_token=ACTOR_A, received_at=NOW)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP INDEX reports_journey_key_idx")
+        connection.execute("UPDATE reports SET journey_key = NULL")
+
+    migrated = ReportStore(path, actor_hash_key="server-secret-" * 4)
+    assert migrated.evidence_for_journey("jp:2026-08-07:trip-18")[0].report_id == receipt.id

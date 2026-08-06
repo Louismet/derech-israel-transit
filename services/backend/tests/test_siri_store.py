@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from cryptography.fernet import Fernet
 
+from transit_backend.schedule_index import ScheduledJourneyOccurrence
 from transit_backend.siri import SiriSnapshot, SiriStopVisit
 from transit_backend.siri_store import SiriAuditStore
 
@@ -136,6 +137,33 @@ def test_builds_targeted_official_evidence_from_visits_and_stop_health(tmp_path)
     assert evidence.healthy_checks == 1
     assert evidence.total_checks == 2
     assert evidence.actual_delay_seconds == (120,)
+
+    occurrence = ScheduledJourneyOccurrence(
+        journey_key="jp:2026-08-07:trip-18",
+        trip_id="trip-18",
+        service_date=NOW.date(),
+        route_id="route-18",
+        route_label="18",
+        operator_id="operator-1",
+        operator_name="operator",
+        mode="bus",
+        direction_id=0,
+        headsign=None,
+        first_stop_id="stop-100",
+        first_monitoring_ref="100",
+        scheduled_at=NOW,
+    )
+    missing = replace(
+        occurrence,
+        journey_key="jp:2026-08-07:trip-missing",
+        trip_id="trip-missing",
+        first_monitoring_ref="different-stop",
+    )
+    grouped = store.evidence_for_occurrences((occurrence, missing))
+    assert grouped[occurrence.journey_key] == evidence
+    assert grouped[missing.journey_key].observation_count == 0
+    assert grouped[missing.journey_key].total_checks == 1
+    assert store.evidence_for_occurrences(()) == {}
 
 
 def test_existing_health_store_is_migrated_to_targeted_refs(tmp_path) -> None:

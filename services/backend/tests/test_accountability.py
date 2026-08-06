@@ -81,22 +81,31 @@ def test_pipeline_joins_sources_and_waits_until_the_evidence_window_closes(tmp_p
             return [past, future]
 
     class Siri:
-        def evidence_for_journey(self, journey_ref, monitoring_ref, scheduled_at):
-            assert monitoring_ref == "100"
-            del scheduled_at
-            return OfficialJourneyEvidence(
-                observation_count=int(journey_ref == "trip-18"),
-                observation_refs=("visit-1",) if journey_ref == "trip-18" else (),
-            )
+        calls = 0
+
+        def evidence_for_occurrences(self, occurrences):
+            self.calls += 1
+            assert occurrences == [past]
+            return {
+                past.journey_key: OfficialJourneyEvidence(
+                    observation_count=1,
+                    observation_refs=("visit-1",),
+                )
+            }
 
     class Reports:
-        def evidence_for_journey(self, journey_key):
-            assert journey_key == past.journey_key
-            return ()
+        calls = 0
+
+        def evidence_for_journeys(self, journey_keys):
+            self.calls += 1
+            assert tuple(journey_keys) == (past.journey_key,)
+            return {past.journey_key: ()}
 
     store = OutcomeStore(tmp_path / "outcomes.sqlite3")
+    siri = Siri()
+    reports = Reports()
     pipeline = AccountabilityPipeline(
-        Schedule(), store, siri_store=Siri(), report_store=Reports()
+        Schedule(), store, siri_store=siri, report_store=reports
     )
     run = pipeline.resolve_window(NOW - timedelta(hours=2), NOW + timedelta(hours=1), now=NOW)
 
@@ -106,3 +115,5 @@ def test_pipeline_joins_sources_and_waits_until_the_evidence_window_closes(tmp_p
     assert run.outcome_counts == {"operated": 1}
     saved = store.latest(NOW - timedelta(days=1), NOW + timedelta(days=1))
     assert saved[0].outcome == ResolvedOutcome.OPERATED
+    assert siri.calls == 1
+    assert reports.calls == 1

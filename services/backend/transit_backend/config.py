@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     report_maximum_attempts: int = Field(default=12, ge=3, le=100)
     accountability_enabled: bool = False
     outcome_store_path: Path = DEFAULT_DATA_DIR / "journey-outcomes.sqlite3"
+    accountability_worker_interval_seconds: int = Field(default=900, ge=60, le=3600)
+    accountability_revisit_hours: int = Field(default=6, ge=2, le=24)
     otp_graphql_url: str = "http://localhost:8080/otp/gtfs/v1"
     otp_enabled: bool = False
     schedule_index_enabled: bool = False

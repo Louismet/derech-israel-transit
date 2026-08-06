@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import sqlite3
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -95,14 +96,15 @@ class ReportStore:
             connection.execute(
                 """
                 INSERT INTO reports(
-                  id, journey_point_id, actor_hash, report_type, occurred_at, received_at,
+                  id, journey_point_id, journey_key, actor_hash, report_type, occurred_at, received_at,
                   expected_at, horizontal_accuracy_meters, proximity_bucket,
                   eligibility_strength, expires_at, device_attested
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     report_id,
                     submission.journeyPointId,
+                    _journey_key(submission.journeyPointId),
                     actor_hash,
                     submission.type.value,
                     _iso(submission.occurredAt),
@@ -134,31 +136,42 @@ class ReportStore:
         return {"journeyPointId": row[0], "expiresAt": row[1]}
 
     def evidence_for_journey(self, journey_key: str) -> tuple[PassengerReportEvidence, ...]:
-        prefix = f"{journey_key}:"
+        return self.evidence_for_journeys((journey_key,)).get(journey_key, ())
+
+    def evidence_for_journeys(
+        self, journey_keys: Iterable[str]
+    ) -> dict[str, tuple[PassengerReportEvidence, ...]]:
+        keys = tuple(dict.fromkeys(journey_keys))
+        grouped: dict[str, list[PassengerReportEvidence]] = {key: [] for key in keys}
+        if not keys:
+            return {}
         with self._connect() as connection:
-            rows = connection.execute(
-                """
-                SELECT r.id, r.report_type,
-                       COALESCE(SUM(CASE WHEN c.agrees = 1 THEN 1 ELSE 0 END), 0),
-                       COALESCE(SUM(CASE WHEN c.agrees = 0 THEN 1 ELSE 0 END), 0)
-                FROM reports r
-                LEFT JOIN confirmations c ON c.report_id = r.id
-                WHERE substr(r.journey_point_id, 1, ?) = ?
-                  AND r.superseded_at IS NULL
-                  AND r.eligibility_strength IN ('eligible', 'strong')
-                GROUP BY r.id, r.report_type ORDER BY r.occurred_at
-                """,
-                (len(prefix), prefix),
-            ).fetchall()
-        return tuple(
-            PassengerReportEvidence(
-                report_id=row[0],
-                report_type=row[1],
-                agreeing_confirmations=row[2],
-                disagreeing_confirmations=row[3],
-            )
-            for row in rows
-        )
+            for chunk in _chunks(keys):
+                placeholders = ",".join("?" for _ in chunk)
+                rows = connection.execute(
+                    f"""
+                    SELECT r.journey_key, r.id, r.report_type,
+                           COALESCE(SUM(CASE WHEN c.agrees = 1 THEN 1 ELSE 0 END), 0),
+                           COALESCE(SUM(CASE WHEN c.agrees = 0 THEN 1 ELSE 0 END), 0)
+                    FROM reports r
+                    LEFT JOIN confirmations c ON c.report_id = r.id
+                    WHERE r.journey_key IN ({placeholders})
+                      AND r.superseded_at IS NULL
+                      AND r.eligibility_strength IN ('eligible', 'strong')
+                    GROUP BY r.journey_key, r.id, r.report_type ORDER BY r.occurred_at
+                    """,
+                    chunk,
+                ).fetchall()
+                for row in rows:
+                    grouped[row[0]].append(
+                        PassengerReportEvidence(
+                            report_id=row[1],
+                            report_type=row[2],
+                            agreeing_confirmations=row[3],
+                            disagreeing_confirmations=row[4],
+                        )
+                    )
+        return {key: tuple(values) for key, values in grouped.items()}
 
     def confirm(
         self,
@@ -250,6 +263,7 @@ class ReportStore:
                 CREATE TABLE IF NOT EXISTS reports(
                   id TEXT PRIMARY KEY,
                   journey_point_id TEXT NOT NULL,
+                  journey_key TEXT,
                   actor_hash TEXT NOT NULL,
                   report_type TEXT NOT NULL,
                   occurred_at TEXT NOT NULL,
@@ -285,6 +299,19 @@ class ReportStore:
                   ON actor_attempts(actor_hash, attempted_at DESC);
                 """
             )
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(reports)")}
+            if "journey_key" not in columns:
+                connection.execute("ALTER TABLE reports ADD COLUMN journey_key TEXT")
+            rows = connection.execute(
+                "SELECT id, journey_point_id FROM reports WHERE journey_key IS NULL"
+            ).fetchall()
+            connection.executemany(
+                "UPDATE reports SET journey_key = ? WHERE id = ?",
+                ((_journey_key(point_id), report_id) for report_id, point_id in rows),
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS reports_journey_key_idx ON reports(journey_key)"
+            )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
@@ -304,3 +331,19 @@ def _iso(value: datetime) -> str:
 
 def _parse_iso(value: str) -> datetime:
     return _aware_utc(datetime.fromisoformat(value))
+
+
+def _journey_key(journey_point_id: str) -> str:
+    try:
+        journey_key, sequence = journey_point_id.rsplit(":", 1)
+        int(sequence)
+    except (ValueError, TypeError) as error:
+        raise ValueError("Invalid scheduled journey-point identifier") from error
+    if not journey_key.startswith("jp:"):
+        raise ValueError("Invalid scheduled journey-point identifier")
+    return journey_key
+
+
+def _chunks(values: tuple[str, ...], size: int = 500) -> Iterable[tuple[str, ...]]:
+    for start in range(0, len(values), size):
+        yield values[start : start + size]

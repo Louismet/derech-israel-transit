@@ -72,7 +72,7 @@ services/backend/.venv/Scripts/python.exe -m transit_backend.accountability_cli 
 
 The job enumerates every scheduled trip start, reads only stop-targeted SIRI health checks, joins exact trip observations and corroborated passenger reports, and appends an outcome revision with source record references. Re-running the same evidence is idempotent; later evidence creates a new revision instead of overwriting history. Set `ACCOUNTABILITY_ENABLED=true` to serve these guarded aggregates from `/v1/reliability/{gtfs_route_id}`.
 
-No-feed operation is intentionally useful for auditing: scheduled journeys are persisted as `insufficient_evidence`, coverage remains zero, and the API publishes no operation percentage. Schedule the resolver hourly only after the underlying GTFS index, SIRI audit volume, report volume, and outcome volume are persistent on the same backend host.
+No-feed operation is intentionally useful for auditing: scheduled journeys are persisted as `insufficient_evidence`, coverage remains zero, and the API publishes no operation percentage. Once the GTFS index and evidence volumes are persistent, start the idempotent worker with `docker compose -f infra/docker-compose.yml --profile accountability up`. It revisits the previous six hours every 15 minutes so late official observations or corroborated reports create a new evidence revision without duplicating unchanged outcomes. Evidence is loaded in bounded batches rather than one database query per scheduled journey.
 
 ## Verification
 

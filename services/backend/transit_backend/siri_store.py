@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 
 from .outcomes import OfficialJourneyEvidence
+from .schedule_index import ScheduledJourneyOccurrence
 from .siri import SiriSnapshot, SiriStopVisit
 
 SIRI_AUDIT_FILE = "siri-audit.sqlite3"
@@ -129,45 +131,106 @@ class SiriAuditStore:
         monitoring_ref: str,
         scheduled_at: datetime,
     ) -> OfficialJourneyEvidence:
-        start = _aware_utc(scheduled_at)
-        observation_start = start - timedelta(minutes=15)
-        observation_end = start + timedelta(hours=6)
-        health_start = start - timedelta(minutes=10)
-        health_end = start + timedelta(minutes=30)
+        occurrence = ScheduledJourneyOccurrence(
+            journey_key=f"single:{journey_ref}:{scheduled_at.isoformat()}",
+            trip_id=journey_ref,
+            service_date=scheduled_at.date(),
+            route_id="",
+            route_label="",
+            operator_id="",
+            operator_name="",
+            mode="bus",
+            direction_id=0,
+            headsign=None,
+            first_stop_id=monitoring_ref,
+            first_monitoring_ref=monitoring_ref,
+            scheduled_at=scheduled_at,
+        )
+        return self.evidence_for_occurrences((occurrence,))[occurrence.journey_key]
+
+    def evidence_for_occurrences(
+        self, occurrences: Iterable[ScheduledJourneyOccurrence]
+    ) -> dict[str, OfficialJourneyEvidence]:
+        items = tuple(occurrences)
+        if not items:
+            return {}
+        observation_start = min(_aware_utc(item.scheduled_at) for item in items) - timedelta(
+            minutes=15
+        )
+        observation_end = max(_aware_utc(item.scheduled_at) for item in items) + timedelta(
+            hours=6
+        )
+        health_start = min(_aware_utc(item.scheduled_at) for item in items) - timedelta(
+            minutes=10
+        )
+        health_end = max(_aware_utc(item.scheduled_at) for item in items) + timedelta(minutes=30)
+        visits_by_trip: dict[str, list[tuple[object, ...]]] = {}
+        monitoring_refs = {item.first_monitoring_ref for item in items}
         with self._connect() as connection:
-            rows = connection.execute(
-                """
-                SELECT v.visit_hash, v.recorded_at, v.aimed_arrival, v.vehicle_at_stop
-                FROM visits v JOIN snapshots s ON s.id = v.snapshot_id
-                WHERE v.journey_ref = ? AND s.received_at >= ? AND s.received_at < ?
-                """,
-                (journey_ref, _iso(observation_start), _iso(observation_end)),
-            ).fetchall()
+            for chunk in _chunks(tuple(dict.fromkeys(item.trip_id for item in items))):
+                placeholders = ",".join("?" for _ in chunk)
+                rows = connection.execute(
+                    f"""
+                    SELECT v.journey_ref, v.visit_hash, v.recorded_at,
+                           v.aimed_arrival, v.vehicle_at_stop, s.received_at
+                    FROM visits v JOIN snapshots s ON s.id = v.snapshot_id
+                    WHERE v.journey_ref IN ({placeholders})
+                      AND s.received_at >= ? AND s.received_at < ?
+                    """,
+                    (*chunk, _iso(observation_start), _iso(observation_end)),
+                ).fetchall()
+                for row in rows:
+                    visits_by_trip.setdefault(row[0], []).append(row[1:])
             checks = connection.execute(
                 """
-                SELECT id, status FROM source_checks
+                SELECT id, checked_at, status, requested_refs FROM source_checks
                 WHERE checked_at >= ? AND checked_at < ?
-                  AND EXISTS (
-                    SELECT 1 FROM json_each(source_checks.requested_refs)
-                    WHERE json_each.value = ?
-                  )
                 """,
-                (_iso(health_start), _iso(health_end), monitoring_ref),
+                (_iso(health_start), _iso(health_end)),
             ).fetchall()
-        delays = []
-        for _, recorded_at, aimed_arrival, vehicle_at_stop in rows:
-            if vehicle_at_stop and recorded_at and aimed_arrival:
-                delays.append(
-                    round((_parse_iso(recorded_at) - _parse_iso(aimed_arrival)).total_seconds())
-                )
-        return OfficialJourneyEvidence(
-            observation_count=len(rows),
-            healthy_checks=sum(status == "healthy" for _, status in checks),
-            total_checks=len(checks),
-            actual_delay_seconds=tuple(delays),
-            observation_refs=tuple(row[0] for row in rows),
-            health_check_refs=tuple(str(row[0]) for row in checks),
-        )
+        checks_by_ref: dict[str, list[tuple[int, str, str]]] = {
+            ref: [] for ref in monitoring_refs
+        }
+        for check_id, checked_at, status, requested_refs in checks:
+            for monitoring_ref in set(json.loads(requested_refs)) & monitoring_refs:
+                checks_by_ref[monitoring_ref].append((check_id, checked_at, status))
+
+        evidence: dict[str, OfficialJourneyEvidence] = {}
+        for item in items:
+            scheduled = _aware_utc(item.scheduled_at)
+            visit_window_start = scheduled - timedelta(minutes=15)
+            visit_window_end = scheduled + timedelta(hours=6)
+            rows = [
+                row
+                for row in visits_by_trip.get(item.trip_id, [])
+                if visit_window_start <= _parse_iso(row[4]) < visit_window_end
+            ]
+            health_window_start = scheduled - timedelta(minutes=10)
+            health_window_end = scheduled + timedelta(minutes=30)
+            targeted_checks = [
+                row
+                for row in checks_by_ref.get(item.first_monitoring_ref, [])
+                if health_window_start <= _parse_iso(row[1]) < health_window_end
+            ]
+            delays = []
+            for _, recorded_at, aimed_arrival, vehicle_at_stop, _ in rows:
+                if vehicle_at_stop and recorded_at and aimed_arrival:
+                    delays.append(
+                        round(
+                            (
+                                _parse_iso(recorded_at) - _parse_iso(aimed_arrival)
+                            ).total_seconds()
+                        )
+                    )
+            evidence[item.journey_key] = OfficialJourneyEvidence(
+                observation_count=len(rows),
+                healthy_checks=sum(status == "healthy" for _, _, status in targeted_checks),
+                total_checks=len(targeted_checks),
+                actual_delay_seconds=tuple(delays),
+                observation_refs=tuple(row[0] for row in rows),
+                health_check_refs=tuple(str(row[0]) for row in targeted_checks),
+            )
+        return evidence
 
     def latest_health(self) -> dict[str, str | None] | None:
         with self._connect() as connection:
@@ -238,6 +301,8 @@ class SiriAuditStore:
                 );
                 CREATE INDEX IF NOT EXISTS visits_monitoring_time_idx
                   ON visits(monitoring_ref, expected_arrival);
+                CREATE INDEX IF NOT EXISTS visits_journey_snapshot_idx
+                  ON visits(journey_ref, snapshot_id);
                 CREATE TABLE IF NOT EXISTS source_checks(
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
                   checked_at TEXT NOT NULL,
@@ -245,6 +310,8 @@ class SiriAuditStore:
                   error_code TEXT,
                   requested_refs TEXT NOT NULL DEFAULT '[]'
                 );
+                CREATE INDEX IF NOT EXISTS source_checks_time_idx
+                  ON source_checks(checked_at);
                 """
             )
             columns = {
@@ -299,3 +366,8 @@ def _bool_int(value: bool | None) -> int | None:
 
 def _parse_iso(value: str) -> datetime:
     return _aware_utc(datetime.fromisoformat(value))
+
+
+def _chunks(values: tuple[str, ...], size: int = 500) -> Iterable[tuple[str, ...]]:
+    for start in range(0, len(values), size):
+        yield values[start : start + size]

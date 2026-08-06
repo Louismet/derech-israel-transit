@@ -18,6 +18,24 @@ services:
       - siri-runtime:/app/runtime
     restart: unless-stopped
 
+  accountability-worker:
+    profiles: ["accountability"]
+    build:
+      context: ../services/backend
+    command: ["python", "-m", "transit_backend.accountability_worker"]
+    env_file:
+      - ../services/backend/.env
+    environment:
+      ACCOUNTABILITY_ENABLED: "true"
+      SCHEDULE_INDEX_ENABLED: "true"
+      SIRI_AUDIT_PATH: /app/runtime/siri-audit.sqlite3
+      REPORT_STORE_PATH: /app/runtime/passenger-reports.sqlite3
+      OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
+    volumes:
+      - ../services/backend/data:/app/data:ro
+      - siri-runtime:/app/runtime
+    restart: unless-stopped
+
   otp:
     image: docker.io/opentripplanner/opentripplanner:2.9.0
     command: ["--load", "--serve"]

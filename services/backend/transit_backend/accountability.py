@@ -162,23 +162,23 @@ class AccountabilityPipeline:
             if _aware_utc(occurrence.scheduled_at)
             <= resolved_at - timedelta(minutes=self.evidence_close_minutes)
         ]
+        official_by_journey = (
+            self.siri_store.evidence_for_occurrences(closed) if self.siri_store else {}
+        )
+        reports_by_journey = (
+            self.report_store.evidence_for_journeys(
+                occurrence.journey_key for occurrence in closed
+            )
+            if self.report_store
+            else {}
+        )
         counts: Counter[str] = Counter()
         resolutions = []
         for occurrence in closed:
-            official = (
-                self.siri_store.evidence_for_journey(
-                    occurrence.trip_id,
-                    occurrence.first_monitoring_ref,
-                    occurrence.scheduled_at,
-                )
-                if self.siri_store
-                else OfficialJourneyEvidence()
+            official = official_by_journey.get(
+                occurrence.journey_key, OfficialJourneyEvidence()
             )
-            passenger = (
-                self.report_store.evidence_for_journey(occurrence.journey_key)
-                if self.report_store
-                else ()
-            )
+            passenger = reports_by_journey.get(occurrence.journey_key, ())
             resolution = resolve_journey(
                 JourneyEvidence(
                     journey_key=occurrence.journey_key,
