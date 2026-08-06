@@ -9,6 +9,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
+from .outcomes import OfficialJourneyEvidence
 from .siri import SiriSnapshot, SiriStopVisit
 
 SIRI_AUDIT_FILE = "siri-audit.sqlite3"
@@ -94,18 +95,79 @@ class SiriAuditStore:
                 ),
             )
             connection.execute(
-                "INSERT INTO source_checks(checked_at, status, error_code) VALUES (?, ?, NULL)",
-                (_iso(snapshot.received_at), health),
+                """
+                INSERT INTO source_checks(checked_at, status, error_code, requested_refs)
+                VALUES (?, ?, NULL, ?)
+                """,
+                (
+                    _iso(snapshot.received_at),
+                    health,
+                    json.dumps(snapshot.requested_refs, ensure_ascii=False),
+                ),
             )
             self._purge_raw_payloads(connection, snapshot.received_at)
 
-    def record_failure(self, error_code: str, checked_at: datetime) -> None:
+    def record_failure(
+        self,
+        error_code: str,
+        checked_at: datetime,
+        requested_refs: tuple[str, ...] = (),
+    ) -> None:
         sanitized = re.sub(r"[^A-Za-z0-9_.-]", "_", error_code)[:80] or "UnknownError"
         with self._connect() as connection:
             connection.execute(
-                "INSERT INTO source_checks(checked_at, status, error_code) VALUES (?, 'outage', ?)",
-                (_iso(checked_at), sanitized),
+                """
+                INSERT INTO source_checks(checked_at, status, error_code, requested_refs)
+                VALUES (?, 'outage', ?, ?)
+                """,
+                (_iso(checked_at), sanitized, json.dumps(requested_refs, ensure_ascii=False)),
             )
+
+    def evidence_for_journey(
+        self,
+        journey_ref: str,
+        monitoring_ref: str,
+        scheduled_at: datetime,
+    ) -> OfficialJourneyEvidence:
+        start = _aware_utc(scheduled_at)
+        observation_start = start - timedelta(minutes=15)
+        observation_end = start + timedelta(hours=6)
+        health_start = start - timedelta(minutes=10)
+        health_end = start + timedelta(minutes=30)
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT v.visit_hash, v.recorded_at, v.aimed_arrival, v.vehicle_at_stop
+                FROM visits v JOIN snapshots s ON s.id = v.snapshot_id
+                WHERE v.journey_ref = ? AND s.received_at >= ? AND s.received_at < ?
+                """,
+                (journey_ref, _iso(observation_start), _iso(observation_end)),
+            ).fetchall()
+            checks = connection.execute(
+                """
+                SELECT id, status FROM source_checks
+                WHERE checked_at >= ? AND checked_at < ?
+                  AND EXISTS (
+                    SELECT 1 FROM json_each(source_checks.requested_refs)
+                    WHERE json_each.value = ?
+                  )
+                """,
+                (_iso(health_start), _iso(health_end), monitoring_ref),
+            ).fetchall()
+        delays = []
+        for _, recorded_at, aimed_arrival, vehicle_at_stop in rows:
+            if vehicle_at_stop and recorded_at and aimed_arrival:
+                delays.append(
+                    round((_parse_iso(recorded_at) - _parse_iso(aimed_arrival)).total_seconds())
+                )
+        return OfficialJourneyEvidence(
+            observation_count=len(rows),
+            healthy_checks=sum(status == "healthy" for _, status in checks),
+            total_checks=len(checks),
+            actual_delay_seconds=tuple(delays),
+            observation_refs=tuple(row[0] for row in rows),
+            health_check_refs=tuple(str(row[0]) for row in checks),
+        )
 
     def latest_health(self) -> dict[str, str | None] | None:
         with self._connect() as connection:
@@ -180,10 +242,18 @@ class SiriAuditStore:
                   id INTEGER PRIMARY KEY AUTOINCREMENT,
                   checked_at TEXT NOT NULL,
                   status TEXT NOT NULL CHECK(status IN ('healthy', 'delayed', 'outage')),
-                  error_code TEXT
+                  error_code TEXT,
+                  requested_refs TEXT NOT NULL DEFAULT '[]'
                 );
                 """
             )
+            columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(source_checks)")
+            }
+            if "requested_refs" not in columns:
+                connection.execute(
+                    "ALTER TABLE source_checks ADD COLUMN requested_refs TEXT NOT NULL DEFAULT '[]'"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
@@ -225,3 +295,7 @@ def _aware_utc(value: datetime) -> datetime:
 
 def _bool_int(value: bool | None) -> int | None:
     return int(value) if value is not None else None
+
+
+def _parse_iso(value: str) -> datetime:
+    return _aware_utc(datetime.fromisoformat(value))

@@ -61,6 +61,23 @@ class JourneyPointContext:
     scheduled_at: datetime
 
 
+@dataclass(frozen=True)
+class ScheduledJourneyOccurrence:
+    journey_key: str
+    trip_id: str
+    service_date: date
+    route_id: str
+    route_label: str
+    operator_id: str
+    operator_name: str
+    mode: str
+    direction_id: int
+    headsign: str | None
+    first_stop_id: str
+    first_monitoring_ref: str
+    scheduled_at: datetime
+
+
 def build_schedule_index(source: str | Path, output_dir: str | Path) -> ScheduleIndexBuild:
     source_path = Path(source)
     directory = Path(output_dir)
@@ -263,9 +280,24 @@ def _import_archive(connection: sqlite3.Connection, archive: zipfile.ZipFile) ->
     )
     connection.executescript(
         """
+        CREATE TABLE trip_starts(
+          trip_id TEXT PRIMARY KEY,
+          stop_id TEXT NOT NULL,
+          stop_sequence INTEGER NOT NULL,
+          departure_seconds INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        INSERT INTO trip_starts(trip_id, stop_id, stop_sequence, departure_seconds)
+        SELECT st.trip_id, st.stop_id, st.stop_sequence, st.departure_seconds
+        FROM stop_times st
+        JOIN (
+          SELECT trip_id, MIN(stop_sequence) AS first_sequence
+          FROM stop_times GROUP BY trip_id
+        ) first
+          ON first.trip_id = st.trip_id AND first.first_sequence = st.stop_sequence;
         CREATE INDEX stops_coordinates_idx ON stops(latitude, longitude);
         CREATE INDEX stop_times_departure_idx ON stop_times(stop_id, departure_seconds);
         CREATE INDEX trips_service_idx ON trips(service_id, route_id);
+        CREATE INDEX trip_starts_departure_idx ON trip_starts(departure_seconds);
         """
     )
     return {"stops": stop_count, "trips": len(trip_rows), "stop_times": stop_time_count}
@@ -437,6 +469,118 @@ class ScheduleIndex:
             scheduled_at=scheduled,
         )
 
+    def journey_occurrences(
+        self,
+        start: datetime,
+        end: datetime,
+        *,
+        limit: int = 50_000,
+    ) -> list[ScheduledJourneyOccurrence]:
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        local_start = _israel_time(start)
+        local_end = _israel_time(end)
+        if local_end <= local_start:
+            raise ScheduleIndexError("Journey occurrence window end must be after start")
+        if local_end - local_start > timedelta(hours=24):
+            raise ScheduleIndexError("Journey occurrence windows may not exceed 24 hours")
+        occurrences: list[ScheduledJourneyOccurrence] = []
+        with self._connect() as connection:
+            if not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trip_starts'"
+            ).fetchone():
+                raise ScheduleIndexError("Schedule index must be rebuilt for accountability jobs")
+            service_date = local_start.date() - timedelta(days=1)
+            while service_date <= local_end.date():
+                midnight = datetime.combine(service_date, time.min, tzinfo=ISRAEL_TZ)
+                start_seconds = max(0, math.floor((local_start - midnight).total_seconds()))
+                end_seconds = math.ceil((local_end - midnight).total_seconds())
+                if end_seconds >= 0 and start_seconds <= 172_800:
+                    occurrences.extend(
+                        self._occurrences_for_service_date(
+                            connection,
+                            service_date,
+                            start_seconds,
+                            end_seconds,
+                            limit=max(0, limit - len(occurrences)),
+                        )
+                    )
+                if len(occurrences) >= limit:
+                    break
+                service_date += timedelta(days=1)
+        return sorted(occurrences, key=lambda item: item.scheduled_at)[:limit]
+
+    def _occurrences_for_service_date(
+        self,
+        connection: sqlite3.Connection,
+        service_date: date,
+        start_seconds: int,
+        end_seconds: int,
+        *,
+        limit: int,
+    ) -> list[ScheduledJourneyOccurrence]:
+        if limit <= 0 or end_seconds < start_seconds:
+            return []
+        day_column = WEEKDAY_COLUMNS[service_date.weekday()]
+        date_number = int(service_date.strftime("%Y%m%d"))
+        rows = connection.execute(
+            f"""
+            SELECT ts.trip_id, ts.stop_id, ts.stop_sequence, ts.departure_seconds,
+                   s.stop_code, t.headsign, t.direction_id, r.route_id,
+                   r.short_name, r.long_name, r.route_type,
+                   a.agency_id, a.name AS agency_name
+            FROM trip_starts ts
+            JOIN trips t ON t.trip_id = ts.trip_id
+            JOIN routes r ON r.route_id = t.route_id
+            JOIN agencies a ON a.agency_id = r.agency_id
+            JOIN stops s ON s.stop_id = ts.stop_id
+            LEFT JOIN services c ON c.service_id = t.service_id
+            WHERE ts.departure_seconds >= ? AND ts.departure_seconds < ?
+              AND (
+                (c.start_date <= ? AND c.end_date >= ? AND c.{day_column} = 1
+                 AND NOT EXISTS (
+                   SELECT 1 FROM service_exceptions x
+                   WHERE x.service_id = t.service_id AND x.service_date = ?
+                     AND x.exception_type = 2
+                 ))
+                OR EXISTS (
+                  SELECT 1 FROM service_exceptions x
+                  WHERE x.service_id = t.service_id AND x.service_date = ?
+                    AND x.exception_type = 1
+                )
+              )
+            ORDER BY ts.departure_seconds LIMIT ?
+            """,
+            (
+                start_seconds,
+                end_seconds,
+                date_number,
+                date_number,
+                date_number,
+                date_number,
+                limit,
+            ),
+        ).fetchall()
+        midnight = datetime.combine(service_date, time.min, tzinfo=ISRAEL_TZ)
+        return [
+            ScheduledJourneyOccurrence(
+                journey_key=f"jp:{service_date.isoformat()}:{row['trip_id']}",
+                trip_id=row["trip_id"],
+                service_date=service_date,
+                route_id=row["route_id"],
+                route_label=row["short_name"] or row["long_name"] or "—",
+                operator_id=row["agency_id"],
+                operator_name=row["agency_name"],
+                mode=_mode_for_route_type(row["route_type"]),
+                direction_id=row["direction_id"],
+                headsign=row["headsign"],
+                first_stop_id=row["stop_id"],
+                first_monitoring_ref=row["stop_code"] or row["stop_id"],
+                scheduled_at=midnight + timedelta(seconds=row["departure_seconds"]),
+            )
+            for row in rows
+        ]
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
         connection.row_factory = sqlite3.Row
@@ -478,7 +622,7 @@ class ScheduleIndex:
             date_number = int(service_date.strftime("%Y%m%d"))
             rows = connection.execute(
                 f"""
-                SELECT st.trip_id, st.stop_sequence, st.departure_seconds,
+                SELECT st.trip_id, st.stop_sequence, st.departure_seconds, r.route_id,
                        t.headsign, r.short_name, r.long_name, r.route_type, r.color,
                        s.description
                 FROM stop_times st
@@ -536,6 +680,7 @@ def _map_arrival(
         "id": journey_point,
         "journeyPointId": journey_point,
         "tripRef": row["trip_id"],
+        "routeId": row["route_id"],
         "mode": mode,
         "line": line,
         "destination": row["headsign"] or row["long_name"] or "יעד לא צוין",

@@ -134,6 +134,8 @@ class HealthResponse(BaseModel):
     scheduleIndexConfigured: bool
     reportsEnabled: bool
     reportsConfigured: bool
+    accountabilityEnabled: bool
+    accountabilityConfigured: bool
     generatedAt: datetime
 
 

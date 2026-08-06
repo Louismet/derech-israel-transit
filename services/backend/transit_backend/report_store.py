@@ -11,6 +11,7 @@ from .models import (
     ReportReceipt,
     ReportSubmission,
 )
+from .outcomes import PassengerReportEvidence
 from .reporting import ReportDecision
 
 
@@ -131,6 +132,33 @@ class ReportStore:
         if row is None:
             raise ReportNotFoundError("Passenger report was not found")
         return {"journeyPointId": row[0], "expiresAt": row[1]}
+
+    def evidence_for_journey(self, journey_key: str) -> tuple[PassengerReportEvidence, ...]:
+        prefix = f"{journey_key}:"
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT r.id, r.report_type,
+                       COALESCE(SUM(CASE WHEN c.agrees = 1 THEN 1 ELSE 0 END), 0),
+                       COALESCE(SUM(CASE WHEN c.agrees = 0 THEN 1 ELSE 0 END), 0)
+                FROM reports r
+                LEFT JOIN confirmations c ON c.report_id = r.id
+                WHERE substr(r.journey_point_id, 1, ?) = ?
+                  AND r.superseded_at IS NULL
+                  AND r.eligibility_strength IN ('eligible', 'strong')
+                GROUP BY r.id, r.report_type ORDER BY r.occurred_at
+                """,
+                (len(prefix), prefix),
+            ).fetchall()
+        return tuple(
+            PassengerReportEvidence(
+                report_id=row[0],
+                report_type=row[1],
+                agreeing_confirmations=row[2],
+                disagreeing_confirmations=row[3],
+            )
+            for row in rows
+        )
 
     def confirm(
         self,

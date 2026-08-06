@@ -10,6 +10,7 @@ services:
       SCHEDULE_INDEX_ENABLED: "true"
       SIRI_AUDIT_PATH: /app/runtime/siri-audit.sqlite3
       REPORT_STORE_PATH: /app/runtime/passenger-reports.sqlite3
+      OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
     ports:
       - "8000:8000"
     volumes:

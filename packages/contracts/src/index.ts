@@ -38,6 +38,7 @@ export interface Arrival {
   id: string;
   journeyPointId: string;
   tripRef?: string;
+  routeId?: string;
   mode: Exclude<TransitMode, 'walk'>;
   line: string;
   destination: string;
@@ -115,7 +116,7 @@ export interface NavigationPlanResponse {
 
 export interface ReliabilityMetric {
   label: string;
-  value: number;
+  value: number | null;
   unit: 'percent' | 'minutes' | 'count';
   trend?: number;
 }
@@ -128,8 +129,17 @@ export interface ReliabilitySummary {
   periodLabel: string;
   sampleSize: number;
   coveragePercent: number;
+  measurementStatus?: 'learning' | 'eligible';
+  unknownCount?: number;
+  conflictingCount?: number;
   metrics: ReliabilityMetric[];
-  byHour: Array<{ hour: number; observedPercent: number; medianDelayMinutes: number }>;
+  byHour: Array<{
+    hour: number;
+    observedPercent: number | null;
+    medianDelayMinutes: number | null;
+    coveragePercent?: number;
+    sampleSize?: number;
+  }>;
 }
 
 export interface ReportSubmission {

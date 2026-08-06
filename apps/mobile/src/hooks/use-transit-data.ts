@@ -20,10 +20,11 @@ export function usePlan(request: NavigationPlanRequest) {
   });
 }
 
-export function useReliability(lineId = '480') {
+export function useReliability(lineId?: string) {
   return useQuery({
     queryKey: ['reliability', lineId],
-    queryFn: ({ signal }) => api.reliability(lineId, signal),
+    queryFn: ({ signal }) => api.reliability(lineId!, signal),
+    enabled: Boolean(lineId),
     staleTime: 5 * 60_000,
   });
 }
@@ -31,4 +32,3 @@ export function useReliability(lineId = '480') {
 export function useSubmitReport() {
   return useMutation({ mutationFn: (report: ReportSubmission) => api.submitReport(report) });
 }
-

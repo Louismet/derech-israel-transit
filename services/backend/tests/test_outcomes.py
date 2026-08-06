@@ -121,6 +121,7 @@ def test_aggregates_keep_unknowns_in_coverage_denominator_and_gate_small_samples
 
     aggregate = aggregate_reliability(records)[0]
     assert aggregate.scheduled_count == 50
+    assert aggregate.hour == 11
     assert aggregate.resolved_count == 40
     assert aggregate.unknown_count == 10
     assert aggregate.evidence_coverage_percent == 80

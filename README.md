@@ -62,6 +62,18 @@ The report request carries the current coordinate only long enough for the serve
 
 One pseudonymous device can submit one report per journey point and cannot confirm its own report. Confirmations expire, are rate-limited, and stay below `strong` until real device attestation and contributor-history gates are implemented. Passenger evidence alone cannot create an official cancellation.
 
+## Accountability jobs
+
+Rebuild the schedule index after GTFS updates, then resolve closed evidence windows in batches:
+
+```powershell
+services/backend/.venv/Scripts/python.exe -m transit_backend.accountability_cli --start "2026-08-06T19:00:00+03:00" --end "2026-08-06T20:00:00+03:00"
+```
+
+The job enumerates every scheduled trip start, reads only stop-targeted SIRI health checks, joins exact trip observations and corroborated passenger reports, and appends an outcome revision with source record references. Re-running the same evidence is idempotent; later evidence creates a new revision instead of overwriting history. Set `ACCOUNTABILITY_ENABLED=true` to serve these guarded aggregates from `/v1/reliability/{gtfs_route_id}`.
+
+No-feed operation is intentionally useful for auditing: scheduled journeys are persisted as `insufficient_evidence`, coverage remains zero, and the API publishes no operation percentage. Schedule the resolver hourly only after the underlying GTFS index, SIRI audit volume, report volume, and outcome volume are persistent on the same backend host.
+
 ## Verification
 
 ```powershell

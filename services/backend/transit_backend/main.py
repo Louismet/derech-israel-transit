@@ -1,8 +1,10 @@
-from datetime import UTC, datetime
+import statistics
+from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
+from .accountability import OutcomeStore
 from .config import get_settings
 from .feed_sync import CURRENT_ARCHIVE, read_gtfs_metadata
 from .fixtures import capabilities, navigation_plan, nearby_points, reliability
@@ -19,6 +21,7 @@ from .models import (
     SourceCapability,
 )
 from .otp import OtpClient, OtpPlanError
+from .outcomes import aggregate_reliability
 from .report_store import (
     DuplicateConfirmationError,
     DuplicateReportError,
@@ -72,6 +75,7 @@ report_store = (
     if settings.reports_configured
     else None
 )
+outcome_store = OutcomeStore(settings.outcome_store_path) if settings.accountability_enabled else None
 app = FastAPI(
     title="Derech API",
     version="0.1.0",
@@ -103,6 +107,8 @@ def health() -> HealthResponse:
         reportsConfigured=bool(
             settings.reports_configured and schedule_index_available and report_store
         ),
+        accountabilityEnabled=settings.accountability_enabled,
+        accountabilityConfigured=bool(outcome_store and schedule_index_available),
         generatedAt=datetime.now(UTC),
     )
 
@@ -188,6 +194,65 @@ async def plan_route(request: NavigationPlanRequest) -> dict:
 
 @app.get("/v1/reliability/{line_id}")
 def line_reliability(line_id: str) -> dict:
+    if outcome_store is not None:
+        end = datetime.now(UTC)
+        start = end - timedelta(days=28)
+        records = outcome_store.latest(start, end, route_id=line_id)
+        if not records:
+            raise HTTPException(status_code=404, detail="אין עדיין מדגם אמינות לקו הזה")
+        hours = aggregate_reliability(records)
+        scheduled = sum(item.scheduled_count for item in hours)
+        resolved = sum(item.resolved_count for item in hours)
+        operated = sum(item.operated_count for item in hours)
+        ghost_candidates = sum(item.likely_not_operated_count for item in hours)
+        delay_samples = [
+            record.actual_delay_seconds
+            for record in records
+            if record.actual_delay_seconds is not None
+        ]
+        measurement_status = (
+            "eligible" if all(item.measurement_status == "eligible" for item in hours) else "learning"
+        )
+        return {
+            "lineId": line_id,
+            "lineLabel": records[0].route_label,
+            "operator": records[0].operator_name,
+            "mode": records[0].mode,
+            "periodLabel": "28 הימים האחרונים",
+            "sampleSize": scheduled,
+            "coveragePercent": round(resolved / scheduled * 100, 2) if scheduled else 0,
+            "measurementStatus": measurement_status,
+            "unknownCount": sum(item.unknown_count for item in hours),
+            "conflictingCount": sum(item.conflicting_count for item in hours),
+            "metrics": [
+                {
+                    "label": "נסיעות שפעלו מתוך המדגם שנפתר",
+                    "value": round(operated / resolved * 100, 2) if resolved else None,
+                    "unit": "percent",
+                },
+                {
+                    "label": "איחור חציוני שנצפה",
+                    "value": round(statistics.median(delay_samples) / 60, 1)
+                    if delay_samples
+                    else None,
+                    "unit": "minutes",
+                },
+                {"label": "מועמדות לאי-הפעלה", "value": ghost_candidates, "unit": "count"},
+                {"label": "נסיעות ללא מספיק ראיות", "value": scheduled - resolved, "unit": "count"},
+            ],
+            "byHour": [
+                {
+                    "hour": item.hour,
+                    "observedPercent": item.observed_operation_percent,
+                    "medianDelayMinutes": round(item.median_actual_delay_seconds / 60, 1)
+                    if item.median_actual_delay_seconds is not None
+                    else None,
+                    "coveragePercent": item.evidence_coverage_percent,
+                    "sampleSize": item.scheduled_count,
+                }
+                for item in hours
+            ],
+        }
     return reliability(line_id)
 
 

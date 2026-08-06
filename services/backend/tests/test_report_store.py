@@ -22,6 +22,7 @@ from transit_backend.reporting import evaluate_report
 NOW = datetime.now(UTC)
 ACTOR_A = "a" * 64
 ACTOR_B = "b" * 64
+ACTOR_C = "c" * 64
 
 
 def _submission(journey_point_id="jp:2026-08-07:trip-18:1", **overrides):
@@ -139,6 +140,17 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
     )
     assert accepted.independentConfirmations == 1
     assert accepted.reportStrength == "eligible"
+    store.confirm(
+        receipt.id,
+        confirmation,
+        actor_token=ACTOR_C,
+        proximity_bucket="0-50",
+        received_at=NOW,
+    )
+    evidence = store.evidence_for_journey("jp:2026-08-07:trip-18")
+    assert len(evidence) == 1
+    assert evidence[0].agreeing_confirmations == 2
+    assert evidence[0].independently_corroborated is True
     with pytest.raises(DuplicateConfirmationError):
         store.confirm(
             receipt.id,

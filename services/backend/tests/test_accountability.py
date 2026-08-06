@@ -1,0 +1,108 @@
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+
+from transit_backend.accountability import AccountabilityPipeline, OutcomeStore
+from transit_backend.outcomes import (
+    JourneyEvidence,
+    OfficialJourneyEvidence,
+    ResolvedOutcome,
+    resolve_journey,
+)
+from transit_backend.schedule_index import ScheduledJourneyOccurrence
+
+NOW = datetime(2026, 8, 7, 10, tzinfo=UTC)
+
+
+def _occurrence(*, trip_id="trip-18", scheduled_at=NOW - timedelta(hours=1)):
+    return ScheduledJourneyOccurrence(
+        journey_key=f"jp:2026-08-07:{trip_id}",
+        trip_id=trip_id,
+        service_date=date(2026, 8, 7),
+        route_id="route-18",
+        route_label="18",
+        operator_id="operator-1",
+        operator_name="מפעיל",
+        mode="bus",
+        direction_id=0,
+        headsign="מרכז",
+        first_stop_id="stop-1",
+        first_monitoring_ref="100",
+        scheduled_at=scheduled_at,
+    )
+
+
+def _resolution(observation_count=1):
+    occurrence = _occurrence()
+    return resolve_journey(
+        JourneyEvidence(
+            journey_key=occurrence.journey_key,
+            scheduled_at=occurrence.scheduled_at,
+            route_id=occurrence.route_id,
+            route_label=occurrence.route_label,
+            operator_id=occurrence.operator_id,
+            operator_name=occurrence.operator_name,
+            mode=occurrence.mode,
+            official=OfficialJourneyEvidence(
+                observation_count=observation_count,
+                observation_refs=("visit-1",) if observation_count else (),
+            ),
+        )
+    )
+
+
+def test_outcome_store_is_idempotent_but_preserves_evidence_revisions(tmp_path) -> None:
+    store = OutcomeStore(tmp_path / "outcomes.sqlite3")
+    first = _resolution()
+    assert store.save(first, resolved_at=NOW) is True
+    assert store.save(first, resolved_at=NOW + timedelta(minutes=1)) is False
+
+    revised = replace(
+        first,
+        evidence_summary={**first.evidence_summary, "officialObservations": 2},
+        evidence_references={"officialObservations": ("visit-1", "visit-2")},
+    )
+    assert store.save(revised, resolved_at=NOW + timedelta(minutes=2)) is True
+    assert store.revision_count(first.journey_key) == 2
+    latest = store.latest(NOW - timedelta(days=1), NOW + timedelta(days=1))[0]
+    assert latest.evidence_summary["officialObservations"] == 2
+    assert latest.evidence_references["officialObservations"] == ("visit-1", "visit-2")
+    assert store.latest(
+        NOW - timedelta(days=1), NOW + timedelta(days=1), route_id="missing"
+    ) == ()
+
+
+def test_pipeline_joins_sources_and_waits_until_the_evidence_window_closes(tmp_path) -> None:
+    past = _occurrence()
+    future = _occurrence(trip_id="future", scheduled_at=NOW)
+
+    class Schedule:
+        def journey_occurrences(self, start, end):
+            del start, end
+            return [past, future]
+
+    class Siri:
+        def evidence_for_journey(self, journey_ref, monitoring_ref, scheduled_at):
+            assert monitoring_ref == "100"
+            del scheduled_at
+            return OfficialJourneyEvidence(
+                observation_count=int(journey_ref == "trip-18"),
+                observation_refs=("visit-1",) if journey_ref == "trip-18" else (),
+            )
+
+    class Reports:
+        def evidence_for_journey(self, journey_key):
+            assert journey_key == past.journey_key
+            return ()
+
+    store = OutcomeStore(tmp_path / "outcomes.sqlite3")
+    pipeline = AccountabilityPipeline(
+        Schedule(), store, siri_store=Siri(), report_store=Reports()
+    )
+    run = pipeline.resolve_window(NOW - timedelta(hours=2), NOW + timedelta(hours=1), now=NOW)
+
+    assert run.scheduled_count == 2
+    assert run.closed_count == 1
+    assert run.revision_count == 1
+    assert run.outcome_counts == {"operated": 1}
+    saved = store.latest(NOW - timedelta(days=1), NOW + timedelta(days=1))
+    assert saved[0].outcome == ResolvedOutcome.OPERATED

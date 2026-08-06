@@ -1,7 +1,7 @@
 import json
 import sqlite3
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -93,6 +93,7 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
     assert points[0]["modes"] == ["bus", "light_rail"]
     assert points[0]["arrivals"][0]["line"] == "18"
     assert points[0]["arrivals"][0]["tripRef"] == "bus-trip"
+    assert points[0]["arrivals"][0]["routeId"] == "bus"
     assert points[0]["arrivals"][0]["minutes"] == 5
     assert points[0]["arrivals"][0]["platform"] == "2"
     assert points[0]["arrivals"][0]["status"] == "scheduled_only"
@@ -137,11 +138,44 @@ def test_overnight_service_exceptions_and_arrival_lookup(tmp_path):
         index.journey_point_context("fixture-journey")
 
 
+def test_enumerates_scheduled_journey_occurrences_without_boundary_duplicates(tmp_path):
+    source = tmp_path / "official.zip"
+    _write_source(source)
+    index = ScheduleIndex(build_schedule_index(source, tmp_path).path)
+
+    occurrences = index.journey_occurrences(
+        datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+        datetime.fromisoformat("2026-08-10T08:12:00+03:00"),
+    )
+
+    assert [item.trip_id for item in occurrences] == ["bus-trip"]
+    assert occurrences[0].journey_key == "jp:2026-08-10:bus-trip"
+    assert occurrences[0].route_label == "18"
+    assert occurrences[0].operator_name == "Operator"
+    assert occurrences[0].first_monitoring_ref == "100"
+    assert occurrences[0].scheduled_at.isoformat() == "2026-08-10T08:05:00+03:00"
+    with pytest.raises(ScheduleIndexError, match="after start"):
+        index.journey_occurrences(occurrences[0].scheduled_at, occurrences[0].scheduled_at)
+    with pytest.raises(ScheduleIndexError, match="24 hours"):
+        index.journey_occurrences(
+            occurrences[0].scheduled_at,
+            occurrences[0].scheduled_at + timedelta(hours=25),
+        )
+
+
 def test_monitoring_refs_require_an_available_index(tmp_path):
     index = ScheduleIndex(tmp_path / "missing.sqlite3")
     assert index.monitoring_refs([]) == {}
     with pytest.raises(ScheduleIndexError, match="not available"):
         index.monitoring_refs(["gtfs-stop-one"])
+
+    legacy = tmp_path / "legacy.sqlite3"
+    sqlite3.connect(legacy).close()
+    with pytest.raises(ScheduleIndexError, match="rebuilt"):
+        ScheduleIndex(legacy).journey_occurrences(
+            datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+            datetime.fromisoformat("2026-08-10T09:00:00+03:00"),
+        )
 
 
 def test_invalid_archives_times_and_cross_midnight_windows_are_rejected(tmp_path):

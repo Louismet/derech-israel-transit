@@ -4,9 +4,11 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 
 import transit_backend.main as main_module
+from transit_backend.accountability import OutcomeStore
 from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE
 from transit_backend.main import app
 from transit_backend.otp import OtpClient, OtpPlanError
+from transit_backend.outcomes import JourneyEvidence, OfficialJourneyEvidence, resolve_journey
 from transit_backend.report_store import ReportStore
 from transit_backend.schedule_index import INDEX_FILE, JourneyPointContext
 from transit_backend.siri import SiriLiveResult, SiriStopVisit
@@ -24,6 +26,8 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["siriRawAuditEncrypted"] is False
     assert response.json()["reportsEnabled"] is False
     assert response.json()["reportsConfigured"] is False
+    assert response.json()["accountabilityEnabled"] is False
+    assert response.json()["accountabilityConfigured"] is False
 
 
 def test_siri_feed_status_is_explicitly_unconfigured() -> None:
@@ -314,6 +318,41 @@ def test_reliability_is_available_but_unconfigured_reports_are_not_discarded() -
     )
     assert response.status_code == 503
     assert "טרם הוגדרה" in response.json()["detail"]
+
+
+def test_real_reliability_keeps_unknowns_and_coverage_receipts(tmp_path, monkeypatch) -> None:
+    store = OutcomeStore(tmp_path / "outcomes.sqlite3")
+    now = datetime.now(UTC)
+    for index in range(30):
+        resolution = resolve_journey(
+            JourneyEvidence(
+                journey_key=f"jp:{now.date().isoformat()}:trip-{index}",
+                scheduled_at=now - timedelta(days=1),
+                route_id="route-18",
+                route_label="18",
+                operator_id="operator-1",
+                operator_name="מפעיל",
+                mode="bus",
+                official=OfficialJourneyEvidence(
+                    observation_count=int(index < 20),
+                    actual_delay_seconds=(120,) if index < 20 else (),
+                    observation_refs=(f"visit-{index}",) if index < 20 else (),
+                ),
+            )
+        )
+        store.save(resolution, resolved_at=now)
+    monkeypatch.setattr(main_module, "outcome_store", store)
+
+    response = client.get("/v1/reliability/route-18")
+    body = response.json()
+    assert response.status_code == 200
+    assert body["sampleSize"] == 30
+    assert body["coveragePercent"] == 66.67
+    assert body["unknownCount"] == 10
+    assert body["metrics"][0]["value"] == 100
+    assert body["metrics"][1]["value"] == 2
+    assert body["measurementStatus"] == "eligible"
+    assert client.get("/v1/reliability/missing").status_code == 404
 
 
 def test_report_is_server_validated_persisted_and_independently_confirmed(

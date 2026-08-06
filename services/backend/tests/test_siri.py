@@ -219,8 +219,8 @@ def test_gateway_caches_per_stop_and_enforces_one_request_per_second() -> None:
         def save(self, snapshot, health):
             self.saved.append((snapshot, health))
 
-        def record_failure(self, error_code, checked_at):
-            raise AssertionError((error_code, checked_at))
+        def record_failure(self, error_code, checked_at, requested_refs):
+            raise AssertionError((error_code, checked_at, requested_refs))
 
     monotonic = [10.0]
     sleeps = []
@@ -271,8 +271,8 @@ def test_gateway_marks_stale_snapshot_delayed_and_transport_failure_outage() -> 
             del snapshot
             self.health.append(health)
 
-        def record_failure(self, error_code, checked_at):
-            self.failures.append((error_code, checked_at))
+        def record_failure(self, error_code, checked_at, requested_refs):
+            self.failures.append((error_code, checked_at, requested_refs))
 
     fake = FakeClient()
     sink = Sink()
@@ -298,6 +298,7 @@ def test_gateway_marks_stale_snapshot_delayed_and_transport_failure_outage() -> 
     assert outage.health == "outage"
     assert outage.error_code == "SiriTransportError"
     assert sink.failures[0][0] == "SiriTransportError"
+    assert sink.failures[0][2] == ("200",)
 
 
 def test_rejects_an_observation_for_a_stop_that_was_not_requested() -> None:

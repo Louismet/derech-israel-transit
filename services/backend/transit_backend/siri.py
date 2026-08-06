@@ -80,7 +80,9 @@ class SiriLiveResult:
 class SiriSnapshotSink(Protocol):
     def save(self, snapshot: SiriSnapshot, health: str) -> None: ...
 
-    def record_failure(self, error_code: str, checked_at: datetime) -> None: ...
+    def record_failure(
+        self, error_code: str, checked_at: datetime, requested_refs: tuple[str, ...]
+    ) -> None: ...
 
 
 class SiriClient:
@@ -191,7 +193,10 @@ class SiriGateway:
                 if self.sink:
                     try:
                         await asyncio.to_thread(
-                            self.sink.record_failure, code, _with_israel_timezone(self.clock())
+                            self.sink.record_failure,
+                            code,
+                            _with_israel_timezone(self.clock()),
+                            refs,
                         )
                     except Exception:  # pragma: no cover - defensive audit isolation
                         logger.exception("Could not persist SIRI source failure audit")

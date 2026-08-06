@@ -3,17 +3,20 @@ import { Platform, ScrollView, Text, View } from 'react-native';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { MetricCard } from '@/components/metric-card';
 import { SectionCard } from '@/components/section-card';
-import { useReliability } from '@/hooks/use-transit-data';
+import { useNearby, useReliability } from '@/hooks/use-transit-data';
 import { colors } from '@/theme/colors';
 
 export function ReliabilityScreen() {
-  const query = useReliability('480');
+  const nearby = useNearby();
+  const routeId = nearby.data?.flatMap((point) => point.arrivals).find((arrival) => arrival.routeId)?.routeId;
+  const query = useReliability(routeId);
   const data = query.data;
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ padding: 18, paddingTop: Platform.OS === 'web' ? 82 : 18, paddingBottom: 40, gap: 16 }}>
-      {query.isLoading ? <LoadingState label="מחשבים תמונת אמינות…" /> : null}
+      {nearby.isLoading || query.isLoading ? <LoadingState label="מחשבים תמונת אמינות…" /> : null}
+      {nearby.error ? <ErrorState message={nearby.error.message} retry={() => void nearby.refetch()} /> : null}
       {query.error ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
       {data ? (
         <>
@@ -38,8 +41,8 @@ export function ReliabilityScreen() {
             <View style={{ height: 160, flexDirection: 'row', alignItems: 'flex-end', gap: 9, paddingTop: 10 }}>
               {data.byHour.map((point) => (
                 <View key={point.hour} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
-                  <Text selectable style={{ color: colors.secondaryLabel, fontSize: 10 }}>{point.observedPercent}%</Text>
-                  <View style={{ width: '100%', height: Math.max(25, point.observedPercent * 1.1), backgroundColor: point.observedPercent < 92 ? colors.amber : colors.primary, borderRadius: 7, borderCurve: 'continuous' }} />
+                  <Text selectable style={{ color: colors.secondaryLabel, fontSize: 10 }}>{point.observedPercent === null ? '—' : `${point.observedPercent}%`}</Text>
+                  <View style={{ width: '100%', height: Math.max(25, (point.observedPercent ?? 0) * 1.1), backgroundColor: point.observedPercent === null ? colors.separator : point.observedPercent < 92 ? colors.amber : colors.primary, borderRadius: 7, borderCurve: 'continuous' }} />
                   <Text selectable style={{ color: colors.secondaryLabel, fontSize: 10, fontVariant: ['tabular-nums'] }}>{point.hour}:00</Text>
                 </View>
               ))}
@@ -50,6 +53,11 @@ export function ReliabilityScreen() {
             <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 21, textAlign: 'right' }}>
               “לא נצפה” אינו בהכרח “לא פעל”. רק נסיעות עם ראיות מספיקות נכנסות לתוויות חזקות. הכיסוי מוצג כדי שלא נסתיר חורים במידע.
             </Text>
+            {data.measurementStatus === 'learning' ? (
+              <Text selectable style={{ color: colors.amber, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>
+                המדגם עדיין בלמידה. אין להסיק ממנו ציון לקו עד שהכיסוי וגודל המדגם יגדלו.
+              </Text>
+            ) : null}
           </SectionCard>
         </>
       ) : null}

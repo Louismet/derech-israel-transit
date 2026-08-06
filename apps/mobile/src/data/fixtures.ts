@@ -18,14 +18,14 @@ export const fixtureNearby: NearbyPoint[] = [
     modes: ['bus'],
     arrivals: [
       {
-        id: 'arrival-480', journeyPointId: 'jp-480-01', mode: 'bus', line: '480',
+        id: 'arrival-480', journeyPointId: 'jp-480-01', routeId: 'route-480', mode: 'bus', line: '480',
         destination: 'ירושלים — התחנה המרכזית', scheduledAt: at(4), expectedAt: at(6),
         minutes: 6, status: 'live', feedHealth: 'healthy',
         sourceLabel: 'מיקום רכב ממשרד התחבורה', observedAt: at(0), crowding: 'standing',
         confidence: 0.94,
       },
       {
-        id: 'arrival-66', journeyPointId: 'jp-66-02', mode: 'bus', line: '66',
+        id: 'arrival-66', journeyPointId: 'jp-66-02', routeId: 'route-66', mode: 'bus', line: '66',
         destination: 'פתח תקווה', scheduledAt: at(12), expectedAt: at(12), minutes: 12,
         status: 'scheduled_only', feedHealth: 'healthy', sourceLabel: 'לוח זמנים — אין אות חי',
         crowding: 'unknown',
@@ -42,7 +42,7 @@ export const fixtureNearby: NearbyPoint[] = [
     modes: ['rail'],
     arrivals: [
       {
-        id: 'arrival-rail-haifa', journeyPointId: 'jp-rail-31', mode: 'rail', line: 'רכבת',
+        id: 'arrival-rail-haifa', journeyPointId: 'jp-rail-31', routeId: 'route-rail-haifa', mode: 'rail', line: 'רכבת',
         destination: 'נהריה', scheduledAt: at(9), expectedAt: at(11), minutes: 11,
         status: 'live', feedHealth: 'healthy', sourceLabel: 'עדכון רכבת ישראל',
         observedAt: at(-1), platform: '2', confidence: 0.97,
@@ -59,7 +59,7 @@ export const fixtureNearby: NearbyPoint[] = [
     modes: ['light_rail'],
     arrivals: [
       {
-        id: 'arrival-red-line', journeyPointId: 'jp-red-11', mode: 'light_rail', line: 'R1',
+        id: 'arrival-red-line', journeyPointId: 'jp-red-11', routeId: 'route-red-line', mode: 'light_rail', line: 'R1',
         destination: 'פתח תקווה מרכז', scheduledAt: at(5), expectedAt: at(5), minutes: 5,
         status: 'data_unavailable', feedHealth: 'unsupported',
         sourceLabel: 'לוח זמנים — מקור חי אינו זמין',
@@ -133,4 +133,3 @@ export const fixtureReliability: ReliabilitySummary = {
     { hour: 18, observedPercent: 90, medianDelayMinutes: 7.7 },
   ],
 };
-

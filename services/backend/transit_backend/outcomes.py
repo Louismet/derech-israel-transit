@@ -4,6 +4,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from zoneinfo import ZoneInfo
+
+ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
 
 
 class ResolvedOutcome(StrEnum):
@@ -21,6 +24,8 @@ class OfficialJourneyEvidence:
     healthy_checks: int = 0
     total_checks: int = 0
     actual_delay_seconds: tuple[int, ...] = ()
+    observation_refs: tuple[str, ...] = ()
+    health_check_refs: tuple[str, ...] = ()
 
     @property
     def healthy_coverage(self) -> float:
@@ -66,6 +71,7 @@ class JourneyResolution:
     actual_delay_seconds: int | None
     reason_code: str
     evidence_summary: dict[str, int | float]
+    evidence_references: dict[str, tuple[str, ...]]
 
 
 @dataclass(frozen=True)
@@ -160,6 +166,11 @@ def resolve_journey(
             "corroboratedArrivals": int(corroborated_arrival),
             "corroboratedAbsences": int(corroborated_absence),
         },
+        evidence_references={
+            "officialObservations": official.observation_refs,
+            "sourceHealthChecks": official.health_check_refs,
+            "passengerReports": tuple(report.report_id for report in evidence.passenger_reports),
+        },
     )
 
 
@@ -177,7 +188,7 @@ def aggregate_reliability(
             resolution.operator_id,
             resolution.operator_name,
             resolution.mode,
-            resolution.scheduled_at.hour,
+            resolution.scheduled_at.astimezone(ISRAEL_TZ).hour,
         )
         groups[key].append(resolution)
 

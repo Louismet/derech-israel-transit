@@ -115,3 +115,43 @@ def test_naive_audit_times_are_treated_as_utc(tmp_path) -> None:
     naive = NOW.replace(tzinfo=None)
     store.record_failure("timeout", naive)
     assert store.latest_health()["checkedAt"].endswith("+00:00")
+
+
+def test_builds_targeted_official_evidence_from_visits_and_stop_health(tmp_path) -> None:
+    store = SiriAuditStore(tmp_path / "audit.sqlite3")
+    visit = replace(
+        _visit(),
+        vehicle_at_stop=True,
+        aimed_arrival=NOW - timedelta(minutes=2),
+        expected_arrival=NOW,
+    )
+    snapshot = replace(_snapshot(), visits=(visit,))
+    store.save(snapshot, "healthy")
+    store.record_failure("timeout", NOW + timedelta(minutes=1), ("100",))
+    store.record_failure("timeout", NOW + timedelta(minutes=1), ("different-stop",))
+
+    evidence = store.evidence_for_journey("trip-18", "100", NOW)
+
+    assert evidence.observation_count == 1
+    assert evidence.healthy_checks == 1
+    assert evidence.total_checks == 2
+    assert evidence.actual_delay_seconds == (120,)
+
+
+def test_existing_health_store_is_migrated_to_targeted_refs(tmp_path) -> None:
+    path = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE source_checks(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              checked_at TEXT NOT NULL,
+              status TEXT NOT NULL,
+              error_code TEXT
+            )
+            """
+        )
+    SiriAuditStore(path)
+    with sqlite3.connect(path) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(source_checks)")}
+    assert "requested_refs" in columns

@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     report_actor_hash_key: str | None = Field(default=None, repr=False)
     report_store_path: Path = DEFAULT_DATA_DIR / "passenger-reports.sqlite3"
     report_maximum_attempts: int = Field(default=12, ge=3, le=100)
+    accountability_enabled: bool = False
+    outcome_store_path: Path = DEFAULT_DATA_DIR / "journey-outcomes.sqlite3"
     otp_graphql_url: str = "http://localhost:8080/otp/gtfs/v1"
     otp_enabled: bool = False
     schedule_index_enabled: bool = False
