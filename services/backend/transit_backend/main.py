@@ -8,6 +8,7 @@ from .accountability import OutcomeStore
 from .config import get_settings
 from .feed_sync import CURRENT_ARCHIVE, read_gtfs_metadata
 from .fixtures import capabilities, navigation_plan, nearby_points, reliability
+from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
 from .live_overlay import apply_siri_overlay
 from .models import (
     GtfsFeedStatus,
@@ -256,6 +257,64 @@ def line_reliability(line_id: str) -> dict:
     return reliability(line_id)
 
 
+@app.get("/v1/accountability/issues")
+def accountability_issues(
+    route_id: str | None = Query(default=None, alias="routeId", max_length=128),
+    days: int = Query(default=28, ge=7, le=90),
+    limit: int = Query(default=30, ge=1, le=100),
+) -> dict:
+    store = report_store
+    end = datetime.now(UTC)
+    start = end - timedelta(days=days)
+    evidence = store.issue_evidence(start, end, route_id=route_id) if store else ()
+    return {
+        "generatedAt": end,
+        "periodLabel": f"{days} הימים האחרונים",
+        "routeId": route_id,
+        "available": store is not None,
+        "measurementNote": (
+            "דפוס מאומת דורש אירועים נפרדים עם לפחות שני אישורים עצמאיים לכל אירוע"
+        ),
+        "patterns": [
+            {
+                "id": item.id,
+                "reportType": item.report_type,
+                "routeId": item.route_id,
+                "routeLabel": item.route_label,
+                "operatorId": item.operator_id,
+                "operatorName": item.operator_name,
+                "mode": item.mode,
+                "stopId": item.stop_id,
+                "stopName": item.stop_name,
+                "latitude": item.latitude,
+                "longitude": item.longitude,
+                "reportCount": item.report_count,
+                "affectedJourneys": item.affected_journeys,
+                "corroboratedIncidents": item.corroborated_incidents,
+                "independentConfirmations": item.independent_confirmations,
+                "peakHour": item.peak_hour,
+                "measurementStatus": item.measurement_status,
+            }
+            for item in aggregate_issue_patterns(evidence)[:limit]
+        ],
+        "areas": [
+            {
+                "id": item.id,
+                "reportType": item.report_type,
+                "latitude": item.latitude,
+                "longitude": item.longitude,
+                "stopCount": item.stop_count,
+                "routeCount": item.route_count,
+                "reportCount": item.report_count,
+                "affectedJourneys": item.affected_journeys,
+                "corroboratedIncidents": item.corroborated_incidents,
+                "measurementStatus": item.measurement_status,
+            }
+            for item in aggregate_area_patterns(evidence)[:limit]
+        ],
+    }
+
+
 @app.post("/v1/reports", response_model=ReportReceipt)
 def submit_report(
     report: ReportSubmission,
@@ -282,6 +341,7 @@ def submit_report(
             decision,
             actor_token=actor_token,
             received_at=received_at,
+            context=context,
         )
     except DuplicateReportError as error:
         raise HTTPException(status_code=409, detail="כבר התקבל דיווח מהמכשיר הזה לנסיעה") from error

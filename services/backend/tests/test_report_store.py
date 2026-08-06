@@ -18,6 +18,7 @@ from transit_backend.report_store import (
     ReportStore,
 )
 from transit_backend.reporting import evaluate_report
+from transit_backend.schedule_index import JourneyPointContext
 
 NOW = datetime.now(UTC)
 ACTOR_A = "a" * 64
@@ -213,3 +214,84 @@ def test_existing_report_store_backfills_journey_key(tmp_path) -> None:
 
     migrated = ReportStore(path, actor_hash_key="server-secret-" * 4)
     assert migrated.evidence_for_journey("jp:2026-08-07:trip-18")[0].report_id == receipt.id
+
+
+def test_issue_evidence_keeps_public_stop_context_and_independent_counts(tmp_path) -> None:
+    store = ReportStore(tmp_path / "reports.sqlite3", actor_hash_key="server-secret-" * 4)
+    report = _submission(type=ReportType.COMPLETELY_FULL)
+    context = JourneyPointContext(
+        journey_point_id=report.journeyPointId,
+        trip_id="trip-18",
+        service_date=NOW.date(),
+        stop_sequence=1,
+        stop_id="stop-1",
+        stop_code="100",
+        latitude=32.08,
+        longitude=34.78,
+        scheduled_at=NOW,
+        stop_name="תחנת מרכז",
+        route_id="route-18",
+        route_label="18",
+        operator_id="operator-1",
+        operator_name="מפעיל",
+        mode="bus",
+    )
+    receipt = store.submit(
+        report,
+        _decision(report),
+        actor_token=ACTOR_A,
+        received_at=NOW,
+        context=context,
+    )
+    for actor in (ACTOR_B, ACTOR_C):
+        store.confirm(
+            receipt.id,
+            _confirmation(),
+            actor_token=actor,
+            proximity_bucket="0-50",
+            received_at=NOW,
+        )
+
+    evidence = store.issue_evidence(
+        NOW - timedelta(minutes=1), NOW + timedelta(minutes=1), route_id="route-18"
+    )
+
+    assert len(evidence) == 1
+    assert evidence[0].stop_name == "תחנת מרכז"
+    assert evidence[0].agreeing_confirmations == 2
+    assert evidence[0].independently_corroborated is True
+    assert store.issue_evidence(
+        NOW - timedelta(minutes=1), NOW + timedelta(minutes=1), route_id="missing"
+    ) == ()
+
+
+def test_previous_report_schema_is_migrated_for_public_stop_context(tmp_path) -> None:
+    path = tmp_path / "previous.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE reports(
+              id TEXT PRIMARY KEY,
+              journey_point_id TEXT NOT NULL,
+              journey_key TEXT,
+              actor_hash TEXT NOT NULL,
+              report_type TEXT NOT NULL,
+              occurred_at TEXT NOT NULL,
+              received_at TEXT NOT NULL,
+              expected_at TEXT NOT NULL,
+              horizontal_accuracy_meters REAL NOT NULL,
+              proximity_bucket TEXT NOT NULL,
+              eligibility_strength TEXT NOT NULL,
+              expires_at TEXT NOT NULL,
+              device_attested INTEGER NOT NULL DEFAULT 0,
+              superseded_at TEXT,
+              UNIQUE(journey_point_id, actor_hash)
+            )
+            """
+        )
+
+    ReportStore(path, actor_hash_key="server-secret-" * 4)
+
+    with sqlite3.connect(path) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(reports)")}
+    assert {"stop_id", "route_id", "mode", "stop_latitude", "stop_longitude"} <= columns

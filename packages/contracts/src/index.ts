@@ -142,6 +142,49 @@ export interface ReliabilitySummary {
   }>;
 }
 
+export interface IssuePattern {
+  id: string;
+  reportType: Exclude<ReportType, 'arrived' | 'did_not_arrive'>;
+  routeId: string;
+  routeLabel: string;
+  operatorId: string;
+  operatorName: string;
+  mode: Exclude<TransitMode, 'walk'>;
+  stopId: string;
+  stopName: string;
+  latitude: number;
+  longitude: number;
+  reportCount: number;
+  affectedJourneys: number;
+  corroboratedIncidents: number;
+  independentConfirmations: number;
+  peakHour: number | null;
+  measurementStatus: 'learning' | 'eligible';
+}
+
+export interface AreaIssuePattern {
+  id: string;
+  reportType: Exclude<ReportType, 'arrived' | 'did_not_arrive'>;
+  latitude: number;
+  longitude: number;
+  stopCount: number;
+  routeCount: number;
+  reportCount: number;
+  affectedJourneys: number;
+  corroboratedIncidents: number;
+  measurementStatus: 'learning' | 'eligible';
+}
+
+export interface IssuePatternSummary {
+  generatedAt: string;
+  periodLabel: string;
+  routeId: string | null;
+  available: boolean;
+  measurementNote: string;
+  patterns: IssuePattern[];
+  areas: AreaIssuePattern[];
+}
+
 export interface ReportSubmission {
   journeyPointId: string;
   type: ReportType;

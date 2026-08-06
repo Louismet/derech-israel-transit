@@ -9,7 +9,7 @@ from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE
 from transit_backend.main import app
 from transit_backend.otp import OtpClient, OtpPlanError
 from transit_backend.outcomes import JourneyEvidence, OfficialJourneyEvidence, resolve_journey
-from transit_backend.report_store import ReportStore
+from transit_backend.report_store import ReportIssueEvidence, ReportStore
 from transit_backend.schedule_index import INDEX_FILE, JourneyPointContext
 from transit_backend.siri import SiriLiveResult, SiriStopVisit
 
@@ -353,6 +353,59 @@ def test_real_reliability_keeps_unknowns_and_coverage_receipts(tmp_path, monkeyp
     assert body["metrics"][1]["value"] == 2
     assert body["measurementStatus"] == "eligible"
     assert client.get("/v1/reliability/missing").status_code == 404
+
+
+def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeypatch) -> None:
+    now = datetime.now(UTC)
+
+    class IssueStore:
+        def issue_evidence(self, start, end, *, route_id):
+            assert start < end
+            assert route_id == "route-18"
+            return tuple(
+                ReportIssueEvidence(
+                    report_id=f"report-{index}",
+                    journey_point_id=f"jp:{now.date().isoformat()}:trip-{index}:1",
+                    journey_key=f"jp:{now.date().isoformat()}:trip-{index}",
+                    report_type="passed_without_stopping",
+                    occurred_at=now,
+                    stop_id="stop-1",
+                    stop_name="תחנת מרכז",
+                    route_id="route-18",
+                    route_label="18",
+                    operator_id="operator-1",
+                    operator_name="מפעיל",
+                    mode="bus",
+                    latitude=32.08,
+                    longitude=34.78,
+                    agreeing_confirmations=2,
+                    disagreeing_confirmations=0,
+                )
+                for index in range(3)
+            )
+
+    monkeypatch.setattr(main_module, "report_store", IssueStore())
+
+    response = client.get("/v1/accountability/issues?routeId=route-18&days=28")
+    body = response.json()
+
+    assert response.status_code == 200
+    assert body["routeId"] == "route-18"
+    assert body["available"] is True
+    assert body["patterns"][0]["reportType"] == "passed_without_stopping"
+    assert body["patterns"][0]["corroboratedIncidents"] == 3
+    assert body["patterns"][0]["measurementStatus"] == "eligible"
+    assert body["areas"][0]["measurementStatus"] == "learning"
+
+
+def test_accountability_issues_is_optional_when_reporting_is_not_configured(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(main_module, "report_store", None)
+    body = client.get("/v1/accountability/issues?routeId=route-18").json()
+    assert body["available"] is False
+    assert body["patterns"] == []
+    assert body["areas"] == []
 
 
 def test_report_is_server_validated_persisted_and_independently_confirmed(

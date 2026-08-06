@@ -3,21 +3,24 @@ import { Platform, ScrollView, Text, View } from 'react-native';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { MetricCard } from '@/components/metric-card';
 import { SectionCard } from '@/components/section-card';
-import { useNearby, useReliability } from '@/hooks/use-transit-data';
+import { reportCopy } from '@/content/he';
+import { useIssuePatterns, useNearby, useReliability } from '@/hooks/use-transit-data';
 import { colors } from '@/theme/colors';
 
 export function ReliabilityScreen() {
   const nearby = useNearby();
   const routeId = nearby.data?.flatMap((point) => point.arrivals).find((arrival) => arrival.routeId)?.routeId;
   const query = useReliability(routeId);
+  const issues = useIssuePatterns(routeId);
   const data = query.data;
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ padding: 18, paddingTop: Platform.OS === 'web' ? 82 : 18, paddingBottom: 40, gap: 16 }}>
-      {nearby.isLoading || query.isLoading ? <LoadingState label="מחשבים תמונת אמינות…" /> : null}
+      {nearby.isLoading || query.isLoading || issues.isLoading ? <LoadingState label="מחשבים תמונת אמינות…" /> : null}
       {nearby.error ? <ErrorState message={nearby.error.message} retry={() => void nearby.refetch()} /> : null}
       {query.error ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
+      {issues.error ? <ErrorState message={issues.error.message} retry={() => void issues.refetch()} /> : null}
       {data ? (
         <>
           <SectionCard eyebrow={`${data.operator} · ${data.periodLabel}`}>
@@ -59,6 +62,48 @@ export function ReliabilityScreen() {
               </Text>
             ) : null}
           </SectionCard>
+
+          {issues.data?.patterns.length ? (
+            <SectionCard
+              title="דפוסים שנוסעים תיעדו"
+              eyebrow={`${issues.data.periodLabel} · לפי תחנה ונסיעה`}
+            >
+              {issues.data.patterns.slice(0, 5).map((pattern) => (
+                <View
+                  key={pattern.id}
+                  style={{
+                    borderTopWidth: 1,
+                    borderTopColor: colors.separator,
+                    paddingTop: 12,
+                    gap: 5,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 12 }}>
+                    <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right', flex: 1 }}>
+                      {reportCopy[pattern.reportType].label} · {pattern.stopName}
+                    </Text>
+                    <Text
+                      selectable
+                      style={{
+                        color: pattern.measurementStatus === 'eligible' ? colors.primary : colors.amber,
+                        fontWeight: '800',
+                        fontSize: 12,
+                      }}
+                    >
+                      {pattern.measurementStatus === 'eligible' ? 'דפוס מאומת' : 'עדיין בלמידה'}
+                    </Text>
+                  </View>
+                  <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
+                    {pattern.corroboratedIncidents} {pattern.corroboratedIncidents === 1 ? 'אירוע' : 'אירועים'} עם אישורים עצמאיים מתוך {pattern.affectedJourneys} נסיעות שונות
+                    {pattern.peakHour === null ? '' : ` · שכיח יותר סביב ${pattern.peakHour}:00`}
+                  </Text>
+                </View>
+              ))}
+              <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+                דיווח יחיד לעולם לא יוצר דפוס. אירועים חוזרים נספרים רק פעם אחת לכל רכב ותחנה.
+              </Text>
+            </SectionCard>
+          ) : null}
         </>
       ) : null}
     </ScrollView>

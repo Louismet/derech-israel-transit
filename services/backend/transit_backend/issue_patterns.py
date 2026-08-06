@@ -1,0 +1,162 @@
+import hashlib
+from collections import defaultdict
+from dataclasses import dataclass
+from zoneinfo import ZoneInfo
+
+from .report_store import ReportIssueEvidence
+
+ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
+
+
+@dataclass(frozen=True)
+class IssuePattern:
+    id: str
+    report_type: str
+    route_id: str
+    route_label: str
+    operator_id: str
+    operator_name: str
+    mode: str
+    stop_id: str
+    stop_name: str
+    latitude: float
+    longitude: float
+    report_count: int
+    affected_journeys: int
+    corroborated_incidents: int
+    independent_confirmations: int
+    peak_hour: int | None
+    measurement_status: str
+
+
+@dataclass(frozen=True)
+class AreaIssuePattern:
+    id: str
+    report_type: str
+    latitude: float
+    longitude: float
+    stop_count: int
+    route_count: int
+    report_count: int
+    affected_journeys: int
+    corroborated_incidents: int
+    measurement_status: str
+
+
+def aggregate_issue_patterns(
+    records: tuple[ReportIssueEvidence, ...],
+    *,
+    minimum_corroborated_incidents: int = 3,
+) -> tuple[IssuePattern, ...]:
+    grouped: dict[tuple[str, str, str], list[ReportIssueEvidence]] = defaultdict(list)
+    for record in records:
+        grouped[(record.route_id, record.stop_id, record.report_type)].append(record)
+    patterns = []
+    for key, items in grouped.items():
+        representative = items[0]
+        incidents = _incidents(items)
+        corroborated = [incident for incident in incidents if _incident_corroborated(incident)]
+        hour_counts: dict[int, int] = defaultdict(int)
+        for incident in corroborated:
+            hour_counts[incident[0].occurred_at.astimezone(ISRAEL_TZ).hour] += 1
+        peak_hour = max(hour_counts, key=lambda hour: (hour_counts[hour], -hour)) if hour_counts else None
+        patterns.append(
+            IssuePattern(
+                id=_stable_id("stop", *key),
+                report_type=representative.report_type,
+                route_id=representative.route_id,
+                route_label=representative.route_label,
+                operator_id=representative.operator_id,
+                operator_name=representative.operator_name,
+                mode=representative.mode,
+                stop_id=representative.stop_id,
+                stop_name=representative.stop_name,
+                latitude=representative.latitude,
+                longitude=representative.longitude,
+                report_count=len(items),
+                affected_journeys=len(incidents),
+                corroborated_incidents=len(corroborated),
+                independent_confirmations=sum(
+                    item.agreeing_confirmations for item in items
+                ),
+                peak_hour=peak_hour,
+                measurement_status=(
+                    "eligible"
+                    if len(corroborated) >= minimum_corroborated_incidents
+                    else "learning"
+                ),
+            )
+        )
+    return tuple(
+        sorted(
+            patterns,
+            key=lambda item: (
+                item.measurement_status != "eligible",
+                -item.corroborated_incidents,
+                -item.affected_journeys,
+                item.stop_name,
+            ),
+        )
+    )
+
+
+def aggregate_area_patterns(
+    records: tuple[ReportIssueEvidence, ...],
+    *,
+    minimum_corroborated_incidents: int = 5,
+) -> tuple[AreaIssuePattern, ...]:
+    grouped: dict[tuple[float, float, str], list[ReportIssueEvidence]] = defaultdict(list)
+    for record in records:
+        grouped[(round(record.latitude, 2), round(record.longitude, 2), record.report_type)].append(
+            record
+        )
+    patterns = []
+    for key, items in grouped.items():
+        incidents = _incidents(items)
+        corroborated = [incident for incident in incidents if _incident_corroborated(incident)]
+        patterns.append(
+            AreaIssuePattern(
+                id=_stable_id("area", *(str(value) for value in key)),
+                report_type=key[2],
+                latitude=key[0],
+                longitude=key[1],
+                stop_count=len({item.stop_id for item in items}),
+                route_count=len({item.route_id for item in items}),
+                report_count=len(items),
+                affected_journeys=len(incidents),
+                corroborated_incidents=len(corroborated),
+                measurement_status=(
+                    "eligible"
+                    if len(corroborated) >= minimum_corroborated_incidents
+                    else "learning"
+                ),
+            )
+        )
+    return tuple(
+        sorted(
+            patterns,
+            key=lambda item: (
+                item.measurement_status != "eligible",
+                -item.corroborated_incidents,
+                -item.affected_journeys,
+            ),
+        )
+    )
+
+
+def _incidents(
+    items: list[ReportIssueEvidence],
+) -> tuple[tuple[ReportIssueEvidence, ...], ...]:
+    grouped: dict[str, list[ReportIssueEvidence]] = defaultdict(list)
+    for item in items:
+        grouped[item.journey_point_id].append(item)
+    return tuple(tuple(incident) for incident in grouped.values())
+
+
+def _incident_corroborated(incident: tuple[ReportIssueEvidence, ...]) -> bool:
+    return any(item.independently_corroborated for item in incident)
+
+
+def _stable_id(scope: str, *parts: str) -> str:
+    digest = hashlib.sha256("\x1f".join((scope, *parts)).encode()).hexdigest()[:16]
+    return f"{scope}:{digest}"

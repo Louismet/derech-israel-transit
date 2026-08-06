@@ -1,5 +1,6 @@
 import type {
   Coordinate,
+  IssuePatternSummary,
   NearbyPoint,
   NavigationPlanRequest,
   NavigationPlanResponse,
@@ -9,7 +10,12 @@ import type {
 } from '@derech/contracts';
 import { fetch } from 'expo/fetch';
 
-import { fixtureNearby, fixturePlan, fixtureReliability } from '@/data/fixtures';
+import {
+  fixtureIssuePatterns,
+  fixtureNearby,
+  fixturePlan,
+  fixtureReliability,
+} from '@/data/fixtures';
 import { getReportActorToken } from '@/privacy/report-actor';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '');
@@ -66,6 +72,12 @@ export const api = {
   async reliability(lineId: string, signal?: AbortSignal): Promise<ReliabilitySummary> {
     if (!API_URL) return fixtureReliability;
     return request<ReliabilitySummary>(`/v1/reliability/${encodeURIComponent(lineId)}`, { signal });
+  },
+
+  async issuePatterns(routeId: string, signal?: AbortSignal): Promise<IssuePatternSummary> {
+    if (!API_URL) return { ...fixtureIssuePatterns, routeId };
+    const params = new URLSearchParams({ routeId });
+    return request<IssuePatternSummary>(`/v1/accountability/issues?${params}`, { signal });
   },
 
   async submitReport(body: ReportSubmission): Promise<ReportReceipt> {

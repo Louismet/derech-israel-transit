@@ -107,6 +107,11 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
     context = index.journey_point_context(points[0]["arrivals"][0]["journeyPointId"])
     assert context.stop_id == "near"
     assert context.stop_code == "100"
+    assert context.stop_name == "Near stop"
+    assert context.route_id == "bus"
+    assert context.route_label == "18"
+    assert context.operator_name == "Operator"
+    assert context.mode == "bus"
     assert context.scheduled_at.isoformat() == "2026-08-10T08:05:00+03:00"
     assert index.journey_point_context("jp:2026-08-17:bus-trip:1") is None
 

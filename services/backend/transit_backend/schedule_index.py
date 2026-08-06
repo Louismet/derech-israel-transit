@@ -59,6 +59,12 @@ class JourneyPointContext:
     latitude: float
     longitude: float
     scheduled_at: datetime
+    stop_name: str | None = None
+    route_id: str | None = None
+    route_label: str | None = None
+    operator_id: str | None = None
+    operator_name: str | None = None
+    mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -423,10 +429,14 @@ class ScheduleIndex:
             row = connection.execute(
                 f"""
                 SELECT st.stop_id, st.departure_seconds, s.stop_code,
-                       s.latitude, s.longitude
+                       s.latitude, s.longitude, s.name AS stop_name,
+                       r.route_id, r.short_name, r.long_name, r.route_type,
+                       a.agency_id, a.name AS agency_name
                 FROM stop_times st
                 JOIN stops s ON s.stop_id = st.stop_id
                 JOIN trips t ON t.trip_id = st.trip_id
+                JOIN routes r ON r.route_id = t.route_id
+                JOIN agencies a ON a.agency_id = r.agency_id
                 LEFT JOIN services c ON c.service_id = t.service_id
                 WHERE st.trip_id = ? AND st.stop_sequence = ?
                   AND (
@@ -467,6 +477,12 @@ class ScheduleIndex:
             latitude=row["latitude"],
             longitude=row["longitude"],
             scheduled_at=scheduled,
+            stop_name=row["stop_name"],
+            route_id=row["route_id"],
+            route_label=row["short_name"] or row["long_name"] or "—",
+            operator_id=row["agency_id"],
+            operator_name=row["agency_name"],
+            mode=_mode_for_route_type(row["route_type"]),
         )
 
     def journey_occurrences(

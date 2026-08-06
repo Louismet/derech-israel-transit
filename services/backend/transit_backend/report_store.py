@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import sqlite3
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -14,6 +15,7 @@ from .models import (
 )
 from .outcomes import PassengerReportEvidence
 from .reporting import ReportDecision
+from .schedule_index import JourneyPointContext
 
 
 class ReportStoreError(RuntimeError):
@@ -44,6 +46,30 @@ class ExpiredReportError(ReportStoreError):
     pass
 
 
+@dataclass(frozen=True)
+class ReportIssueEvidence:
+    report_id: str
+    journey_point_id: str
+    journey_key: str
+    report_type: str
+    occurred_at: datetime
+    stop_id: str
+    stop_name: str
+    route_id: str
+    route_label: str
+    operator_id: str
+    operator_name: str
+    mode: str
+    latitude: float
+    longitude: float
+    agreeing_confirmations: int
+    disagreeing_confirmations: int
+
+    @property
+    def independently_corroborated(self) -> bool:
+        return self.agreeing_confirmations >= 2 and self.disagreeing_confirmations == 0
+
+
 class ReportStore:
     def __init__(
         self,
@@ -70,6 +96,7 @@ class ReportStore:
         actor_token: str,
         received_at: datetime,
         device_attested: bool = False,
+        context: JourneyPointContext | None = None,
     ) -> ReportReceipt:
         actor_hash = self.hash_actor_token(actor_token)
         report_id = str(uuid4())
@@ -98,8 +125,10 @@ class ReportStore:
                 INSERT INTO reports(
                   id, journey_point_id, journey_key, actor_hash, report_type, occurred_at, received_at,
                   expected_at, horizontal_accuracy_meters, proximity_bucket,
-                  eligibility_strength, expires_at, device_attested
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  eligibility_strength, expires_at, device_attested, stop_id, stop_name,
+                  route_id, route_label, operator_id, operator_name, mode,
+                  stop_latitude, stop_longitude
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     report_id,
@@ -115,6 +144,15 @@ class ReportStore:
                     decision.strength,
                     _iso(decision.expires_at),
                     int(device_attested),
+                    context.stop_id if context else None,
+                    context.stop_name if context else None,
+                    context.route_id if context else None,
+                    context.route_label if context else None,
+                    context.operator_id if context else None,
+                    context.operator_name if context else None,
+                    context.mode if context else None,
+                    context.latitude if context else None,
+                    context.longitude if context else None,
                 ),
             )
         return ReportReceipt(
@@ -172,6 +210,69 @@ class ReportStore:
                         )
                     )
         return {key: tuple(values) for key, values in grouped.items()}
+
+    def issue_evidence(
+        self,
+        start: datetime,
+        end: datetime,
+        *,
+        route_id: str | None = None,
+    ) -> tuple[ReportIssueEvidence, ...]:
+        issue_types = (
+            "passed_without_stopping",
+            "completely_full",
+            "wrong_prediction",
+            "wrong_stop_or_platform",
+            "route_changed",
+            "accessibility_problem",
+        )
+        placeholders = ",".join("?" for _ in issue_types)
+        route_filter = ""
+        parameters: list[object] = [*issue_types, _iso(start), _iso(end)]
+        if route_id is not None:
+            route_filter = "AND r.route_id = ?"
+            parameters.append(route_id)
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT r.id, r.journey_point_id, r.journey_key, r.report_type,
+                       r.occurred_at, r.stop_id, r.stop_name, r.route_id, r.route_label,
+                       r.operator_id, r.operator_name, r.mode,
+                       r.stop_latitude, r.stop_longitude,
+                       COALESCE(SUM(CASE WHEN c.agrees = 1 THEN 1 ELSE 0 END), 0),
+                       COALESCE(SUM(CASE WHEN c.agrees = 0 THEN 1 ELSE 0 END), 0)
+                FROM reports r LEFT JOIN confirmations c ON c.report_id = r.id
+                WHERE r.report_type IN ({placeholders})
+                  AND r.occurred_at >= ? AND r.occurred_at < ?
+                  AND r.superseded_at IS NULL
+                  AND r.eligibility_strength IN ('eligible', 'strong')
+                  AND r.stop_id IS NOT NULL AND r.route_id IS NOT NULL
+                  {route_filter}
+                GROUP BY r.id ORDER BY r.occurred_at
+                """,
+                parameters,
+            ).fetchall()
+        return tuple(
+            ReportIssueEvidence(
+                report_id=row[0],
+                journey_point_id=row[1],
+                journey_key=row[2],
+                report_type=row[3],
+                occurred_at=_parse_iso(row[4]),
+                stop_id=row[5],
+                stop_name=row[6] or row[5],
+                route_id=row[7],
+                route_label=row[8] or "—",
+                operator_id=row[9] or "unknown",
+                operator_name=row[10] or "unknown",
+                mode=row[11] or "bus",
+                latitude=row[12],
+                longitude=row[13],
+                agreeing_confirmations=row[14],
+                disagreeing_confirmations=row[15],
+            )
+            for row in rows
+        )
 
     def confirm(
         self,
@@ -274,6 +375,15 @@ class ReportStore:
                   eligibility_strength TEXT NOT NULL CHECK(eligibility_strength IN ('weak','eligible','strong')),
                   expires_at TEXT NOT NULL,
                   device_attested INTEGER NOT NULL DEFAULT 0,
+                  stop_id TEXT,
+                  stop_name TEXT,
+                  route_id TEXT,
+                  route_label TEXT,
+                  operator_id TEXT,
+                  operator_name TEXT,
+                  mode TEXT,
+                  stop_latitude REAL,
+                  stop_longitude REAL,
                   superseded_at TEXT,
                   UNIQUE(journey_point_id, actor_hash)
                 );
@@ -302,6 +412,20 @@ class ReportStore:
             columns = {row[1] for row in connection.execute("PRAGMA table_info(reports)")}
             if "journey_key" not in columns:
                 connection.execute("ALTER TABLE reports ADD COLUMN journey_key TEXT")
+            context_columns = {
+                "stop_id": "TEXT",
+                "stop_name": "TEXT",
+                "route_id": "TEXT",
+                "route_label": "TEXT",
+                "operator_id": "TEXT",
+                "operator_name": "TEXT",
+                "mode": "TEXT",
+                "stop_latitude": "REAL",
+                "stop_longitude": "REAL",
+            }
+            for name, column_type in context_columns.items():
+                if name not in columns:
+                    connection.execute(f"ALTER TABLE reports ADD COLUMN {name} {column_type}")
             rows = connection.execute(
                 "SELECT id, journey_point_id FROM reports WHERE journey_key IS NULL"
             ).fetchall()
@@ -311,6 +435,10 @@ class ReportStore:
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS reports_journey_key_idx ON reports(journey_key)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS reports_issue_time_idx "
+                "ON reports(report_type, occurred_at, route_id, stop_id)"
             )
 
     def _connect(self) -> sqlite3.Connection:

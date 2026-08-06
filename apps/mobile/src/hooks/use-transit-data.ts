@@ -29,6 +29,15 @@ export function useReliability(lineId?: string) {
   });
 }
 
+export function useIssuePatterns(routeId?: string) {
+  return useQuery({
+    queryKey: ['issue-patterns', routeId],
+    queryFn: ({ signal }) => api.issuePatterns(routeId!, signal),
+    enabled: Boolean(routeId),
+    staleTime: 5 * 60_000,
+  });
+}
+
 export function useSubmitReport() {
   return useMutation({ mutationFn: (report: ReportSubmission) => api.submitReport(report) });
 }
