@@ -9,7 +9,7 @@ export type EvidenceStatus =
   | 'data_unavailable'
   | 'learning';
 
-export type FeedHealth = 'healthy' | 'delayed' | 'outage' | 'unsupported';
+export type FeedHealth = 'healthy' | 'delayed' | 'outage' | 'unsupported' | 'unconfigured';
 
 export type ReportType =
   | 'arrived'
@@ -37,6 +37,7 @@ export interface PlaceSummary {
 export interface Arrival {
   id: string;
   journeyPointId: string;
+  tripRef?: string;
   mode: Exclude<TransitMode, 'walk'>;
   line: string;
   destination: string;

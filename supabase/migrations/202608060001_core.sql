@@ -6,7 +6,9 @@ create type public.evidence_status as enum (
   'live', 'confirmed', 'scheduled_only', 'higher_risk',
   'likely_not_arriving', 'data_unavailable', 'learning'
 );
-create type public.feed_health as enum ('healthy', 'delayed', 'outage', 'unsupported');
+create type public.feed_health as enum (
+  'healthy', 'delayed', 'outage', 'unsupported', 'unconfigured'
+);
 create type public.report_type as enum (
   'arrived', 'did_not_arrive', 'passed_without_stopping', 'completely_full',
   'wrong_prediction', 'wrong_stop_or_platform', 'route_changed', 'accessibility_problem'
@@ -279,4 +281,3 @@ create policy "users manage own favorites" on public.user_favorites
 
 comment on table public.passenger_reports is
   'Intentionally excludes exact latitude/longitude. Proximity is validated before insert.';
-

@@ -35,7 +35,24 @@ docker compose -f infra/docker-compose.yml up
 
 The GTFS and OSM synchronizers use conditional requests, verify the official artifacts, hash them, archive the previous valid versions, and only then replace the active copies. The normalization command leaves the Ministry file byte-for-byte unchanged and writes an audited OTP-compatible derivative. The schedule-index command materializes fast national nearby-stop and departure queries, including after-midnight service. OpenTripPlanner builds the walking and transit graph from the audited derivative.
 
-Set `OTP_ENABLED=true` only when the OTP service is available. When it is false, the API exposes fixture navigation explicitly; it never silently substitutes fixture routes after a live routing failure. Ministry SIRI ingestion remains off until a fixed-IP credential is supplied.
+Set `OTP_ENABLED=true` only when the OTP service is available. When it is false, the API exposes fixture navigation explicitly; it never silently substitutes fixture routes after a live routing failure.
+
+## Ministry SIRI live data
+
+The live gateway implements the Ministry's SIRI-SM 2.7 SOAP/XML contract for buses and Israel Railways. It batches nearby stops, caches each stop briefly, enforces the Ministry's one-request-per-second limit, records source health separately, and only upgrades a scheduled journey to `live` when a fresh observation can be conservatively matched. A stale, missing, disabled, or failed feed becomes `data_unavailable`; it never becomes a cancellation.
+
+Production activation requires the Ministry-issued `RequestorRef`, the authorized endpoint, and a registered static public IP. Put these only in backend secrets:
+
+```dotenv
+SIRI_ENABLED=true
+MOT_SIRI_URL=https://authorized-ministry-endpoint.example
+MOT_SIRI_ACCESS_KEY=issued-requestor-ref
+SIRI_RAW_ENCRYPTION_KEY=replace-with-a-fernet-key
+```
+
+Generate the encryption key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and store it in the deployment secret manager. Without this key, normalized non-passenger observations and health checks are retained, but raw XML is not written. With it, raw XML is compressed, authenticated-encrypted, and deleted after `RAW_RETENTION_DAYS`; normalized official observations remain available for reliability work. The API exposes non-secret status at `/v1/meta/feeds/siri`.
+
+Until a cross-replica rate limiter is added, run exactly one API replica when SIRI is enabled. The included container starts one worker. The Ministry's [developer information](https://www.gov.il/he/Departments/Topics/developer_information) and [Hebrew SIRI FAQ](https://www.gov.il/BlobFolder/generalpage/real_time_information_siri/he/siri-faq_1.pdf) are the protocol sources used by this implementation.
 
 ## Verification
 

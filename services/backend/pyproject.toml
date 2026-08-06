@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Evidence-aware Israeli public transport API, ingestion, and prediction foundation"
 requires-python = ">=3.11"
 dependencies = [
+  "cryptography>=49,<50",
   "fastapi>=0.116,<1",
   "httpx>=0.28,<1",
   "pydantic>=2.11,<3",

@@ -1,0 +1,117 @@
+import sqlite3
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from cryptography.fernet import Fernet
+
+from transit_backend.siri import SiriSnapshot, SiriStopVisit
+from transit_backend.siri_store import SiriAuditStore
+
+NOW = datetime(2026, 8, 7, 9, tzinfo=UTC)
+
+
+def _visit() -> SiriStopVisit:
+    return SiriStopVisit(
+        monitoring_ref="100",
+        line_ref="18",
+        direction_ref="1",
+        journey_ref="trip-18",
+        vehicle_ref="vehicle-7",
+        operator_ref="operator-1",
+        destination_name="מרכז העיר",
+        recorded_at=NOW,
+        aimed_arrival=NOW + timedelta(minutes=5),
+        expected_arrival=NOW + timedelta(minutes=7),
+        aimed_departure=None,
+        expected_departure=None,
+        vehicle_at_stop=False,
+        latitude=31.78,
+        longitude=35.22,
+        bearing=90,
+    )
+
+
+def _snapshot(*, payload=b"official xml", payload_hash="a" * 64) -> SiriSnapshot:
+    return SiriSnapshot(
+        request_message_identifier="derech:test",
+        requested_refs=("100",),
+        response_timestamp=NOW,
+        received_at=NOW,
+        visits=(_visit(),),
+        payload_hash=payload_hash,
+        raw_xml=payload,
+    )
+
+
+def _count(path, table):
+    with sqlite3.connect(path) as connection:
+        return connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+
+def test_encrypts_raw_payload_and_preserves_repeated_normalized_observations(tmp_path) -> None:
+    path = tmp_path / "audit.sqlite3"
+    key = Fernet.generate_key().decode()
+    store = SiriAuditStore(path, raw_encryption_key=key)
+    first = _snapshot()
+    second = replace(
+        first,
+        request_message_identifier="derech:second",
+        payload_hash="b" * 64,
+        raw_xml=b"second official xml",
+    )
+
+    store.save(first, "healthy")
+    store.save(first, "healthy")
+    store.save(second, "delayed")
+
+    assert _count(path, "snapshots") == 2
+    assert _count(path, "visits") == 2
+    assert _count(path, "source_checks") == 3
+    assert store.decrypt_raw_payload(first.payload_hash) == b"official xml"
+    assert store.latest_health()["status"] == "delayed"
+
+
+def test_raw_payload_expires_but_normalized_history_remains(tmp_path) -> None:
+    path = tmp_path / "audit.sqlite3"
+    store = SiriAuditStore(path, raw_encryption_key=Fernet.generate_key().decode())
+    snapshot = _snapshot()
+    store.save(snapshot, "healthy")
+
+    assert store.purge_raw_payloads(now=NOW + timedelta(days=31)) == 1
+    assert store.decrypt_raw_payload(snapshot.payload_hash) is None
+    assert _count(path, "snapshots") == 1
+    assert _count(path, "visits") == 1
+
+
+def test_failure_codes_are_sanitized_and_no_key_means_no_raw_storage(tmp_path) -> None:
+    path = tmp_path / "audit.sqlite3"
+    store = SiriAuditStore(path)
+    snapshot = _snapshot()
+    store.save(snapshot, "healthy")
+    store.record_failure("HTTP 503: https://secret", NOW)
+
+    assert store.decrypt_raw_payload(snapshot.payload_hash) is None
+    assert store.latest_health() == {
+        "checkedAt": NOW.isoformat(),
+        "status": "outage",
+        "errorCode": "HTTP_503__https___secret",
+    }
+
+
+def test_store_validates_retention_key_and_success_health(tmp_path) -> None:
+    with pytest.raises(ValueError, match="retention"):
+        SiriAuditStore(tmp_path / "bad.sqlite3", raw_retention_days=366)
+    with pytest.raises(ValueError):
+        SiriAuditStore(tmp_path / "bad-key.sqlite3", raw_encryption_key="not-a-key")
+
+    store = SiriAuditStore(tmp_path / "audit.sqlite3")
+    with pytest.raises(ValueError, match="healthy or delayed"):
+        store.save(_snapshot(), "outage")
+
+
+def test_naive_audit_times_are_treated_as_utc(tmp_path) -> None:
+    store = SiriAuditStore(tmp_path / "audit.sqlite3")
+    naive = NOW.replace(tzinfo=None)
+    store.record_failure("timeout", naive)
+    assert store.latest_health()["checkedAt"].endswith("+00:00")

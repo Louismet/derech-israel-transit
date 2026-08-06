@@ -25,10 +25,16 @@ class Settings(BaseSettings):
     osm_data_dir: Path = DEFAULT_DATA_DIR
     mot_siri_url: str | None = None
     mot_siri_access_key: str | None = Field(default=None, repr=False)
+    siri_enabled: bool = False
+    siri_timeout_seconds: float = Field(default=20, gt=0, le=60)
+    siri_cache_seconds: float = Field(default=20, ge=5, le=60)
+    siri_max_source_age_seconds: float = Field(default=90, ge=30, le=300)
+    siri_raw_encryption_key: str | None = Field(default=None, repr=False)
+    siri_audit_path: Path = DEFAULT_DATA_DIR / "siri-audit.sqlite3"
     otp_graphql_url: str = "http://localhost:8080/otp/gtfs/v1"
     otp_enabled: bool = False
     schedule_index_enabled: bool = False
-    raw_retention_days: int = 30
+    raw_retention_days: int = Field(default=30, ge=0, le=365)
 
     @property
     def allowed_origins(self) -> list[str]:

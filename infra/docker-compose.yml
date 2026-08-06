@@ -8,10 +8,12 @@ services:
       OTP_GRAPHQL_URL: http://otp:8080/otp/gtfs/v1
       OTP_ENABLED: "true"
       SCHEDULE_INDEX_ENABLED: "true"
+      SIRI_AUDIT_PATH: /app/runtime/siri-audit.sqlite3
     ports:
       - "8000:8000"
     volumes:
       - ../services/backend/data:/app/data:ro
+      - siri-runtime:/app/runtime
     restart: unless-stopped
 
   otp:
@@ -37,3 +39,6 @@ services:
       - ./otp:/var/opentripplanner
       - ../services/backend/data/otp-israel-mot-gtfs.zip:/var/opentripplanner/israel-mot-gtfs.zip:ro
       - ../services/backend/data/israel-and-palestine.osm.pbf:/var/opentripplanner/israel-and-palestine.osm.pbf:ro
+
+volumes:
+  siri-runtime:

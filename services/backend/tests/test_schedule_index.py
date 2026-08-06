@@ -92,12 +92,17 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
     assert points[0]["secondaryName"] == "ירושלים · רציף 2"
     assert points[0]["modes"] == ["bus", "light_rail"]
     assert points[0]["arrivals"][0]["line"] == "18"
+    assert points[0]["arrivals"][0]["tripRef"] == "bus-trip"
     assert points[0]["arrivals"][0]["minutes"] == 5
     assert points[0]["arrivals"][0]["platform"] == "2"
     assert points[0]["arrivals"][0]["status"] == "scheduled_only"
     assert points[0]["arrivals"][1]["mode"] == "light_rail"
     assert points[1]["kind"] == "station"
     assert points[1]["arrivals"][0]["mode"] == "rail"
+    assert index.monitoring_refs([points[0]["id"], points[1]["id"], "gtfs-stop-missing"]) == {
+        points[0]["id"]: "100",
+        points[1]["id"]: "200",
+    }
 
 
 def test_overnight_service_exceptions_and_arrival_lookup(tmp_path):
@@ -121,6 +126,15 @@ def test_overnight_service_exceptions_and_arrival_lookup(tmp_path):
     ) == []
     with pytest.raises(ScheduleIndexError, match="Unknown"):
         index.arrivals("fixture-stop")
+    with pytest.raises(ScheduleIndexError, match="Unknown"):
+        index.monitoring_refs(["fixture-stop"])
+
+
+def test_monitoring_refs_require_an_available_index(tmp_path):
+    index = ScheduleIndex(tmp_path / "missing.sqlite3")
+    assert index.monitoring_refs([]) == {}
+    with pytest.raises(ScheduleIndexError, match="not available"):
+        index.monitoring_refs(["gtfs-stop-one"])
 
 
 def test_invalid_archives_times_and_cross_midnight_windows_are_rejected(tmp_path):

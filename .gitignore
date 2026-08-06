@@ -19,6 +19,7 @@ __pycache__/
 .venv/
 .DS_Store
 Thumbs.db
+tmp/
 services/backend/data/
 services/backend/models/*.cbm
 infra/otp/graph.obj

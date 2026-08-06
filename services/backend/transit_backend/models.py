@@ -26,6 +26,7 @@ class FeedHealth(StrEnum):
     DELAYED = "delayed"
     OUTAGE = "outage"
     UNSUPPORTED = "unsupported"
+    UNCONFIGURED = "unconfigured"
 
 
 class ReportType(StrEnum):
@@ -97,6 +98,8 @@ class HealthResponse(BaseModel):
     fixtureMode: bool
     gtfsConfigured: bool
     siriConfigured: bool
+    siriEnabled: bool
+    siriRawAuditEncrypted: bool
     otpConfigured: bool
     scheduleIndexConfigured: bool
     generatedAt: datetime
@@ -114,3 +117,16 @@ class GtfsFeedStatus(BaseModel):
     trips: int | None = None
     stopTimes: int | None = None
     routeTypes: dict[str, int] = Field(default_factory=dict)
+
+
+class SiriFeedStatus(BaseModel):
+    enabled: bool
+    configured: bool
+    health: FeedHealth
+    checkedAt: datetime | None = None
+    errorCode: str | None = None
+    rawAuditEncrypted: bool
+    rawRetentionDays: int
+    cacheSeconds: float
+    maxSourceAgeSeconds: float
+    minimumRequestIntervalSeconds: float = 1

@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
@@ -7,6 +7,7 @@ import transit_backend.main as main_module
 from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE
 from transit_backend.main import app
 from transit_backend.otp import OtpClient, OtpPlanError
+from transit_backend.siri import SiriLiveResult, SiriStopVisit
 
 client = TestClient(app)
 
@@ -17,6 +18,47 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["fixtureMode"] is True
     assert response.json()["otpConfigured"] is False
     assert response.json()["scheduleIndexConfigured"] is False
+    assert response.json()["siriEnabled"] is False
+    assert response.json()["siriRawAuditEncrypted"] is False
+
+
+def test_siri_feed_status_is_explicitly_unconfigured() -> None:
+    assert client.get("/v1/meta/feeds/siri").json() == {
+        "enabled": False,
+        "configured": False,
+        "health": "unconfigured",
+        "checkedAt": None,
+        "errorCode": None,
+        "rawAuditEncrypted": False,
+        "rawRetentionDays": 30,
+        "cacheSeconds": 20.0,
+        "maxSourceAgeSeconds": 90.0,
+        "minimumRequestIntervalSeconds": 1.0,
+    }
+
+
+def test_siri_feed_status_exposes_health_without_secrets(monkeypatch) -> None:
+    class FakeAuditStore:
+        def latest_health(self):
+            return {
+                "checkedAt": "2026-08-07T09:00:00+00:00",
+                "status": "outage",
+                "errorCode": "SiriTransportError",
+            }
+
+    monkeypatch.setattr(main_module.settings, "siri_enabled", True)
+    monkeypatch.setattr(main_module.settings, "mot_siri_url", "https://secret.example.test")
+    monkeypatch.setattr(main_module.settings, "mot_siri_access_key", "private-key")
+    monkeypatch.setattr(main_module.settings, "siri_raw_encryption_key", "configured")
+    monkeypatch.setattr(main_module, "siri_audit_store", FakeAuditStore())
+
+    status = client.get("/v1/meta/feeds/siri").json()
+    assert status["health"] == "outage"
+    assert status["checkedAt"] == "2026-08-07T09:00:00Z"
+    assert status["errorCode"] == "SiriTransportError"
+    assert status["rawAuditEncrypted"] is True
+    assert "private-key" not in json.dumps(status)
+    assert "secret.example" not in json.dumps(status)
 
 
 def test_gtfs_feed_status_discloses_version_without_local_path(tmp_path, monkeypatch) -> None:
@@ -129,6 +171,125 @@ def test_arrivals_and_capabilities_are_exposed() -> None:
     assert capabilities.status_code == 200
     jerusalem = next(item for item in capabilities.json() if item["sourceId"] == "jerusalem-lrt")
     assert jerusalem["feedHealth"] == "unsupported"
+    bus = next(item for item in capabilities.json() if item["sourceId"] == "mot-bus")
+    assert bus["feedHealth"] == "unconfigured"
+    assert "טרם הוגדר" in bus["note"]
+
+
+def test_enabled_but_unconfigured_siri_never_fakes_live_data(monkeypatch) -> None:
+    class FakeIndex:
+        def __init__(self, path):
+            del path
+
+        def nearby(self, latitude, longitude, radius):
+            del latitude, longitude, radius
+            scheduled = datetime.now(UTC) + timedelta(minutes=5)
+            return [
+                {
+                    "id": "gtfs-stop-near",
+                    "arrivals": [
+                        {
+                            "id": "jp-1",
+                            "journeyPointId": "jp-1",
+                            "tripRef": "trip-18",
+                            "mode": "bus",
+                            "line": "18",
+                            "destination": "מרכז",
+                            "scheduledAt": scheduled.isoformat(),
+                            "expectedAt": scheduled.isoformat(),
+                            "minutes": 5,
+                            "status": "scheduled_only",
+                            "feedHealth": "healthy",
+                            "sourceLabel": "לוח זמנים רשמי",
+                            "crowding": "unknown",
+                        }
+                    ],
+                }
+            ]
+
+        def monitoring_refs(self, point_ids):
+            assert tuple(point_ids) == ("gtfs-stop-near",)
+            return {"gtfs-stop-near": "100"}
+
+    monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "siri_enabled", True)
+    monkeypatch.setattr(main_module.settings, "mot_siri_url", None)
+    monkeypatch.setattr(main_module.settings, "mot_siri_access_key", None)
+    monkeypatch.setattr(main_module, "siri_gateway", None)
+
+    response = client.get("/v1/nearby", params={"latitude": 31.78, "longitude": 35.22})
+    arrival = response.json()[0]["arrivals"][0]
+    assert arrival["status"] == "data_unavailable"
+    assert arrival["feedHealth"] == "unconfigured"
+
+
+def test_fresh_siri_observation_overlays_the_real_schedule(monkeypatch) -> None:
+    scheduled = datetime.now(UTC) + timedelta(minutes=5)
+
+    class FakeIndex:
+        def __init__(self, path):
+            del path
+
+        def arrivals(self, point_id):
+            assert point_id == "gtfs-stop-near"
+            return [
+                {
+                    "id": "jp-1",
+                    "journeyPointId": "jp-1",
+                    "tripRef": "trip-18",
+                    "mode": "bus",
+                    "line": "18",
+                    "destination": "מרכז",
+                    "scheduledAt": scheduled.isoformat(),
+                    "expectedAt": scheduled.isoformat(),
+                    "minutes": 5,
+                    "status": "scheduled_only",
+                    "feedHealth": "healthy",
+                    "sourceLabel": "לוח זמנים רשמי",
+                    "crowding": "unknown",
+                }
+            ]
+
+        def monitoring_refs(self, point_ids):
+            assert tuple(point_ids) == ("gtfs-stop-near",)
+            return {"gtfs-stop-near": "100"}
+
+    class FakeGateway:
+        async def get(self, refs):
+            assert tuple(refs) == ("100",)
+            now = datetime.now(UTC)
+            visit = SiriStopVisit(
+                monitoring_ref="100",
+                line_ref="18",
+                direction_ref="1",
+                journey_ref="trip-18",
+                vehicle_ref="vehicle-7",
+                operator_ref="operator-1",
+                destination_name="מרכז",
+                recorded_at=now,
+                aimed_arrival=scheduled,
+                expected_arrival=scheduled + timedelta(minutes=2),
+                aimed_departure=None,
+                expected_departure=None,
+                vehicle_at_stop=False,
+                latitude=31.78,
+                longitude=35.22,
+                bearing=90,
+            )
+            return SiriLiveResult("healthy", (visit,), now, "a" * 64, False)
+
+    monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "siri_enabled", True)
+    monkeypatch.setattr(main_module.settings, "mot_siri_url", "https://example.test")
+    monkeypatch.setattr(main_module.settings, "mot_siri_access_key", "secret")
+    monkeypatch.setattr(main_module, "siri_gateway", FakeGateway())
+
+    response = client.get("/v1/arrivals/gtfs-stop-near")
+    arrival = response.json()[0]
+    assert arrival["status"] == "live"
+    assert arrival["sourceLabel"] == "SIRI — משרד התחבורה"
 
 
 def test_reliability_and_report_receipt_are_available() -> None:

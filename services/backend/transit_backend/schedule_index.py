@@ -346,6 +346,28 @@ class ScheduleIndex:
                 return []
             return self._departures(connection, stop_id, _israel_time(at))
 
+    def monitoring_refs(self, point_ids: Iterable[str]) -> dict[str, str]:
+        parsed = {
+            point_id: _stop_id_from_point(point_id)
+            for point_id in dict.fromkeys(point_ids)
+        }
+        if not parsed:
+            return {}
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        placeholders = ",".join("?" for _ in parsed)
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT stop_id, stop_code FROM stops WHERE stop_id IN ({placeholders})",
+                tuple(parsed.values()),
+            ).fetchall()
+        by_stop = {row["stop_id"]: row["stop_code"] or row["stop_id"] for row in rows}
+        return {
+            point_id: by_stop[stop_id]
+            for point_id, stop_id in parsed.items()
+            if stop_id in by_stop
+        }
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
         connection.row_factory = sqlite3.Row
@@ -444,6 +466,7 @@ def _map_arrival(
     arrival: dict[str, Any] = {
         "id": journey_point,
         "journeyPointId": journey_point,
+        "tripRef": row["trip_id"],
         "mode": mode,
         "line": line,
         "destination": row["headsign"] or row["long_name"] or "יעד לא צוין",
