@@ -1,0 +1,270 @@
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from .accountability import OutcomeRevisionExport, OutcomeStore
+from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
+from .outcomes import aggregate_reliability
+from .report_store import ReportStore
+
+ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
+OUTCOME_CHECKPOINT = "supabase_outcome_revision"
+
+
+class SupabaseExportError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class SupabaseExportRun:
+    outcome_revisions: int
+    checkpoint: int
+    daily_aggregates: int
+    issue_patterns: int
+    remaining_revisions: bool
+
+
+class SupabaseRestClient:
+    def __init__(
+        self,
+        url: str,
+        service_role_key: str,
+        *,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        if not url.startswith("https://"):
+            raise ValueError("Supabase URL must use HTTPS")
+        if len(service_role_key) < 20:
+            raise ValueError("Supabase service role key is missing or invalid")
+        self.client = httpx.Client(
+            base_url=f"{url.rstrip('/')}/rest/v1",
+            headers={
+                "apikey": service_role_key,
+                "Authorization": f"Bearer {service_role_key}",
+            },
+            timeout=30,
+            transport=transport,
+        )
+
+    def upsert(self, table: str, rows: list[dict[str, Any]], *, conflict: str) -> None:
+        if not rows:
+            return
+        response = self.client.post(
+            f"/{quote(table, safe='')}",
+            params={"on_conflict": conflict},
+            headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+            json=rows,
+        )
+        self._raise_for_status(response)
+
+    def delete_snapshot(self, table: str, snapshot_date: date) -> None:
+        response = self.client.delete(
+            f"/{quote(table, safe='')}",
+            params={"snapshot_date": f"eq.{snapshot_date.isoformat()}"},
+            headers={"Prefer": "return=minimal"},
+        )
+        self._raise_for_status(response)
+
+    @staticmethod
+    def _raise_for_status(response: httpx.Response) -> None:
+        if response.is_success:
+            return
+        raise SupabaseExportError(
+            f"Supabase accountability export failed with HTTP {response.status_code}"
+        )
+
+
+def export_accountability(
+    outcome_store: OutcomeStore,
+    client: SupabaseRestClient,
+    *,
+    report_store: ReportStore | None = None,
+    now: datetime | None = None,
+    batch_size: int = 1000,
+    maximum_rows: int = 20_000,
+    issue_period_days: int = 28,
+) -> SupabaseExportRun:
+    if batch_size not in range(1, 5001):
+        raise ValueError("Supabase export batch size must be between 1 and 5000")
+    if maximum_rows < 1:
+        raise ValueError("Supabase export maximum rows must be positive")
+    if issue_period_days not in range(7, 91):
+        raise ValueError("Supabase issue period must be between 7 and 90 days")
+    instant = _aware_utc(now or datetime.now(UTC))
+    checkpoint = outcome_store.checkpoint(OUTCOME_CHECKPOINT)
+    exported = 0
+    dirty_dates: set[date] = set()
+    while exported < maximum_rows:
+        limit = min(batch_size, maximum_rows - exported)
+        revisions = outcome_store.revisions_after(checkpoint, limit=limit)
+        if not revisions:
+            break
+        client.upsert(
+            "accountability_outcome_revisions",
+            [_revision_payload(item) for item in revisions],
+            conflict="journey_key,evidence_hash,resolver_version",
+        )
+        checkpoint = revisions[-1].local_id
+        exported += len(revisions)
+        dirty_dates.update(item.scheduled_at.astimezone(ISRAEL_TZ).date() for item in revisions)
+        if len(revisions) < limit:
+            break
+
+    aggregate_rows = []
+    for service_date in sorted(dirty_dates):
+        aggregate_rows.extend(
+            _daily_aggregate_payloads(outcome_store, service_date, checkpoint, instant)
+        )
+    client.upsert(
+        "accountability_route_hourly",
+        aggregate_rows,
+        conflict="service_date,route_id,hour",
+    )
+
+    issue_rows: list[dict[str, Any]] = []
+    if report_store is not None:
+        issue_start = instant - timedelta(days=issue_period_days)
+        issue_evidence = report_store.issue_evidence(issue_start, instant)
+        issue_rows = [
+            _stop_pattern_payload(item, issue_start, instant)
+            for item in aggregate_issue_patterns(issue_evidence)
+        ] + [
+            _area_pattern_payload(item, issue_start, instant)
+            for item in aggregate_area_patterns(issue_evidence)
+        ]
+        snapshot_date = instant.astimezone(ISRAEL_TZ).date()
+        client.delete_snapshot("accountability_issue_patterns", snapshot_date)
+        client.upsert(
+            "accountability_issue_patterns",
+            issue_rows,
+            conflict="snapshot_date,scope,pattern_id",
+        )
+
+    remaining = bool(outcome_store.revisions_after(checkpoint, limit=1))
+    if exported:
+        outcome_store.save_checkpoint(OUTCOME_CHECKPOINT, checkpoint)
+    return SupabaseExportRun(
+        outcome_revisions=exported,
+        checkpoint=checkpoint,
+        daily_aggregates=len(aggregate_rows),
+        issue_patterns=len(issue_rows),
+        remaining_revisions=remaining,
+    )
+
+
+def _revision_payload(item: OutcomeRevisionExport) -> dict[str, Any]:
+    return {
+        "journey_key": item.journey_key,
+        "scheduled_at": item.scheduled_at.isoformat(),
+        "service_date": item.scheduled_at.astimezone(ISRAEL_TZ).date().isoformat(),
+        "route_id": item.route_id,
+        "route_label": item.route_label,
+        "operator_id": item.operator_id,
+        "operator_name": item.operator_name,
+        "mode": item.mode,
+        "outcome": item.outcome,
+        "confidence": item.confidence,
+        "actual_delay_seconds": item.actual_delay_seconds,
+        "reason_code": item.reason_code,
+        "evidence_summary": item.evidence_summary,
+        "evidence_references": item.evidence_references,
+        "evidence_hash": item.evidence_hash,
+        "resolver_version": item.resolver_version,
+        "resolved_at": item.resolved_at.isoformat(),
+    }
+
+
+def _daily_aggregate_payloads(
+    store: OutcomeStore,
+    service_date: date,
+    source_max_revision_id: int,
+    exported_at: datetime,
+) -> list[dict[str, Any]]:
+    start = datetime.combine(service_date, time.min, tzinfo=ISRAEL_TZ)
+    end = start + timedelta(days=1)
+    aggregates = aggregate_reliability(
+        store.latest(start, end, through_local_id=source_max_revision_id)
+    )
+    return [
+        {
+            "service_date": service_date.isoformat(),
+            "route_id": item.route_id,
+            "route_label": item.route_label,
+            "operator_id": item.operator_id,
+            "operator_name": item.operator_name,
+            "mode": item.mode,
+            "hour": item.hour,
+            "scheduled_count": item.scheduled_count,
+            "resolved_count": item.resolved_count,
+            "unknown_count": item.unknown_count,
+            "conflicting_count": item.conflicting_count,
+            "operated_count": item.operated_count,
+            "official_cancelled_count": item.official_cancelled_count,
+            "likely_not_operated_count": item.likely_not_operated_count,
+            "evidence_coverage_percent": item.evidence_coverage_percent,
+            "observed_operation_percent": item.observed_operation_percent,
+            "median_actual_delay_seconds": item.median_actual_delay_seconds,
+            "delay_sample_count": item.delay_sample_count,
+            "measurement_status": item.measurement_status,
+            "source_max_revision_id": source_max_revision_id,
+            "exported_at": exported_at.isoformat(),
+        }
+        for item in aggregates
+    ]
+
+
+def _stop_pattern_payload(item: Any, start: datetime, end: datetime) -> dict[str, Any]:
+    return {
+        "snapshot_date": end.astimezone(ISRAEL_TZ).date().isoformat(),
+        "period_start": start.isoformat(),
+        "period_end": end.isoformat(),
+        "scope": "stop",
+        "pattern_id": item.id,
+        "report_type": item.report_type,
+        "route_id": item.route_id,
+        "route_label": item.route_label,
+        "operator_id": item.operator_id,
+        "operator_name": item.operator_name,
+        "mode": item.mode,
+        "stop_id": item.stop_id,
+        "stop_name": item.stop_name,
+        "latitude": item.latitude,
+        "longitude": item.longitude,
+        "report_count": item.report_count,
+        "affected_journeys": item.affected_journeys,
+        "corroborated_incidents": item.corroborated_incidents,
+        "independent_confirmations": item.independent_confirmations,
+        "peak_hour": item.peak_hour,
+        "measurement_status": item.measurement_status,
+        "exported_at": end.isoformat(),
+    }
+
+
+def _area_pattern_payload(item: Any, start: datetime, end: datetime) -> dict[str, Any]:
+    return {
+        "snapshot_date": end.astimezone(ISRAEL_TZ).date().isoformat(),
+        "period_start": start.isoformat(),
+        "period_end": end.isoformat(),
+        "scope": "area",
+        "pattern_id": item.id,
+        "report_type": item.report_type,
+        "latitude": item.latitude,
+        "longitude": item.longitude,
+        "stop_count": item.stop_count,
+        "route_count": item.route_count,
+        "report_count": item.report_count,
+        "affected_journeys": item.affected_journeys,
+        "corroborated_incidents": item.corroborated_incidents,
+        "measurement_status": item.measurement_status,
+        "exported_at": end.isoformat(),
+    }
+
+
+def _aware_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)

@@ -31,6 +31,7 @@ derech-normalize-gtfs = "transit_backend.gtfs_normalize:main"
 derech-build-schedule-index = "transit_backend.schedule_index:main"
 derech-resolve-outcomes = "transit_backend.accountability_cli:main"
 derech-accountability-worker = "transit_backend.accountability_worker:main"
+derech-supabase-export-worker = "transit_backend.supabase_export_worker:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

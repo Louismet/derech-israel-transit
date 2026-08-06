@@ -30,6 +30,27 @@ class AccountabilityRun:
     outcome_counts: dict[str, int]
 
 
+@dataclass(frozen=True)
+class OutcomeRevisionExport:
+    local_id: int
+    journey_key: str
+    scheduled_at: datetime
+    route_id: str
+    route_label: str
+    operator_id: str
+    operator_name: str
+    mode: str
+    outcome: str
+    confidence: float
+    actual_delay_seconds: int | None
+    reason_code: str
+    evidence_summary: dict[str, int | float]
+    evidence_references: dict[str, tuple[str, ...]]
+    evidence_hash: str
+    resolver_version: str
+    resolved_at: datetime
+
+
 class OutcomeStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -64,21 +85,32 @@ class OutcomeStore:
         end: datetime,
         *,
         route_id: str | None = None,
+        through_local_id: int | None = None,
     ) -> tuple[JourneyResolution, ...]:
         parameters: list[object] = [_iso(start), _iso(end)]
         route_filter = ""
         if route_id is not None:
             route_filter = "AND current.route_id = ?"
             parameters.append(route_id)
+        outer_checkpoint_filter = ""
+        inner_checkpoint_filter = ""
+        if through_local_id is not None:
+            if through_local_id < 0:
+                raise ValueError("Revision checkpoint cannot be negative")
+            outer_checkpoint_filter = "AND current.id <= ?"
+            inner_checkpoint_filter = "AND newer.id <= ?"
+            parameters.extend((through_local_id, through_local_id))
         with self._connect() as connection:
             rows = connection.execute(
                 f"""
                 SELECT current.* FROM outcome_revisions current
                 WHERE current.scheduled_at >= ? AND current.scheduled_at < ?
                   {route_filter}
+                  {outer_checkpoint_filter}
                   AND current.id = (
                     SELECT newer.id FROM outcome_revisions newer
                     WHERE newer.journey_key = current.journey_key
+                      {inner_checkpoint_filter}
                     ORDER BY newer.id DESC LIMIT 1
                   )
                 ORDER BY current.scheduled_at
@@ -93,6 +125,67 @@ class OutcomeStore:
                 "SELECT COUNT(*) FROM outcome_revisions WHERE journey_key = ?",
                 (journey_key,),
             ).fetchone()[0]
+
+    def revisions_after(
+        self, local_id: int, *, limit: int = 1000
+    ) -> tuple[OutcomeRevisionExport, ...]:
+        if limit not in range(1, 5001):
+            raise ValueError("Revision export limit must be between 1 and 5000")
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM outcome_revisions WHERE id > ? ORDER BY id LIMIT ?
+                """,
+                (local_id, limit),
+            ).fetchall()
+        exports = []
+        for row in rows:
+            evidence = json.loads(row["evidence_json"])
+            exports.append(
+                OutcomeRevisionExport(
+                    local_id=row["id"],
+                    journey_key=row["journey_key"],
+                    scheduled_at=datetime.fromisoformat(row["scheduled_at"]),
+                    route_id=row["route_id"],
+                    route_label=row["route_label"],
+                    operator_id=row["operator_id"],
+                    operator_name=row["operator_name"],
+                    mode=row["mode"],
+                    outcome=row["outcome"],
+                    confidence=row["confidence"],
+                    actual_delay_seconds=row["actual_delay_seconds"],
+                    reason_code=row["reason_code"],
+                    evidence_summary=evidence["summary"],
+                    evidence_references={
+                        key: tuple(values) for key, values in evidence["references"].items()
+                    },
+                    evidence_hash=row["evidence_hash"],
+                    resolver_version=row["resolver_version"],
+                    resolved_at=datetime.fromisoformat(row["resolved_at"]),
+                )
+            )
+        return tuple(exports)
+
+    def checkpoint(self, name: str) -> int:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT value FROM export_checkpoints WHERE name = ?", (name,)
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    def save_checkpoint(self, name: str, value: int) -> None:
+        if value < 0:
+            raise ValueError("Export checkpoint cannot be negative")
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO export_checkpoints(name, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET value = excluded.value,
+                                                updated_at = excluded.updated_at
+                """,
+                (name, value, _iso(datetime.now(UTC))),
+            )
 
     def _initialize(self) -> None:
         with self._connect() as connection:
@@ -126,6 +219,11 @@ class OutcomeStore:
                   ON outcome_revisions(route_id, scheduled_at);
                 CREATE INDEX IF NOT EXISTS outcome_journey_latest_idx
                   ON outcome_revisions(journey_key, id DESC);
+                CREATE TABLE IF NOT EXISTS export_checkpoints(
+                  name TEXT PRIMARY KEY,
+                  value INTEGER NOT NULL CHECK(value >= 0),
+                  updated_at TEXT NOT NULL
+                );
                 """
             )
 

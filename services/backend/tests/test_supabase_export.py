@@ -1,0 +1,178 @@
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+
+from transit_backend.accountability import OutcomeStore
+from transit_backend.outcomes import JourneyEvidence, OfficialJourneyEvidence, resolve_journey
+from transit_backend.report_store import ReportIssueEvidence
+from transit_backend.supabase_export import (
+    SupabaseExportError,
+    SupabaseRestClient,
+    export_accountability,
+)
+
+NOW = datetime(2026, 8, 7, 10, tzinfo=UTC)
+
+
+def _resolution(index: int):
+    return resolve_journey(
+        JourneyEvidence(
+            journey_key=f"jp:2026-08-07:trip-{index}",
+            scheduled_at=NOW + timedelta(minutes=index),
+            route_id="route-18",
+            route_label="18",
+            operator_id="operator-1",
+            operator_name="מפעיל",
+            mode="bus",
+            official=OfficialJourneyEvidence(
+                observation_count=1,
+                actual_delay_seconds=(120,),
+                observation_refs=(f"visit-{index}",),
+            ),
+        )
+    )
+
+
+def _issue(index: int) -> ReportIssueEvidence:
+    return ReportIssueEvidence(
+        report_id=f"report-{index}",
+        journey_point_id=f"jp:2026-08-07:trip-{index}:1",
+        journey_key=f"jp:2026-08-07:trip-{index}",
+        report_type="completely_full",
+        occurred_at=NOW,
+        stop_id="stop-1",
+        stop_name="תחנת מרכז",
+        route_id="route-18",
+        route_label="18",
+        operator_id="operator-1",
+        operator_name="מפעיל",
+        mode="bus",
+        latitude=32.08,
+        longitude=34.78,
+        agreeing_confirmations=2,
+        disagreeing_confirmations=0,
+    )
+
+
+def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggregates(
+    tmp_path,
+) -> None:
+    store = OutcomeStore(tmp_path / "outcomes.sqlite3")
+    store.save_many(tuple(_resolution(index) for index in range(3)), resolved_at=NOW)
+
+    class Client:
+        def __init__(self):
+            self.upserts = []
+            self.deletes = []
+
+        def upsert(self, table, rows, *, conflict):
+            self.upserts.append((table, rows, conflict))
+
+        def delete_snapshot(self, table, snapshot_date):
+            self.deletes.append((table, snapshot_date))
+
+    class Reports:
+        def issue_evidence(self, start, end):
+            assert start < end
+            return tuple(_issue(index) for index in range(3))
+
+    client = Client()
+    first = export_accountability(
+        store,
+        client,
+        report_store=Reports(),
+        now=NOW,
+        batch_size=1,
+        maximum_rows=2,
+    )
+
+    assert first.outcome_revisions == 2
+    assert first.checkpoint == 2
+    assert first.remaining_revisions is True
+    assert first.daily_aggregates == 1
+    hourly = [call for call in client.upserts if call[0] == "accountability_route_hourly"][-1]
+    assert hourly[1][0]["scheduled_count"] == 2
+    assert hourly[1][0]["source_max_revision_id"] == 2
+    outcomes = [call for call in client.upserts if call[0] == "accountability_outcome_revisions"]
+    assert sum(len(call[1]) for call in outcomes) == 2
+    assert "local_id" not in outcomes[0][1][0]
+    assert outcomes[0][1][0]["service_date"] == "2026-08-07"
+    assert first.issue_patterns == 2
+    assert client.deletes[0][0] == "accountability_issue_patterns"
+
+    second = export_accountability(
+        store,
+        client,
+        now=NOW + timedelta(minutes=1),
+        batch_size=10,
+    )
+    assert second.outcome_revisions == 1
+    assert second.checkpoint == 3
+    assert second.remaining_revisions is False
+    final_hourly = [
+        call for call in client.upserts if call[0] == "accountability_route_hourly"
+    ][-1]
+    assert final_hourly[1][0]["scheduled_count"] == 3
+    assert second.issue_patterns == 0
+
+    empty = export_accountability(store, client, now=NOW + timedelta(minutes=2))
+    assert empty.outcome_revisions == 0
+    assert empty.daily_aggregates == 0
+    with pytest.raises(ValueError, match="batch size"):
+        export_accountability(store, client, batch_size=0)
+
+
+def test_supabase_rest_client_uses_service_role_and_never_echoes_response_body() -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(201)
+
+    secret = "service-role-secret-value-123456"
+    client = SupabaseRestClient(
+        "https://project.supabase.co",
+        secret,
+        transport=httpx.MockTransport(handler),
+    )
+    client.upsert("accountability_route_hourly", [], conflict="route_id")
+    client.upsert(
+        "accountability_route_hourly",
+        [{"route_id": "18"}],
+        conflict="service_date,route_id,hour",
+    )
+    client.delete_snapshot("accountability_issue_patterns", NOW.date())
+
+    assert len(requests) == 2
+    assert requests[0].headers["authorization"] == f"Bearer {secret}"
+    assert "on_conflict=service_date%2Croute_id%2Chour" in str(requests[0].url)
+    assert "snapshot_date=eq.2026-08-07" in str(requests[1].url)
+
+    failing = SupabaseRestClient(
+        "https://project.supabase.co",
+        secret,
+        transport=httpx.MockTransport(lambda request: httpx.Response(500, text=secret)),
+    )
+    with pytest.raises(SupabaseExportError) as captured:
+        failing.upsert("accountability_route_hourly", [{"route_id": "18"}], conflict="route_id")
+    assert secret not in str(captured.value)
+    with pytest.raises(ValueError, match="HTTPS"):
+        SupabaseRestClient("http://project.supabase.co", secret)
+    with pytest.raises(ValueError, match="missing"):
+        SupabaseRestClient("https://project.supabase.co", "short")
+
+
+def test_checkpoint_does_not_advance_when_a_derived_export_fails(tmp_path) -> None:
+    store = OutcomeStore(tmp_path / "outcomes.sqlite3")
+    store.save(_resolution(1), resolved_at=NOW)
+
+    class FailingClient:
+        def upsert(self, table, rows, *, conflict):
+            del rows, conflict
+            if table == "accountability_route_hourly":
+                raise SupabaseExportError("derived export failed")
+
+    with pytest.raises(SupabaseExportError, match="derived"):
+        export_accountability(store, FailingClient(), now=NOW)
+    assert store.checkpoint("supabase_outcome_revision") == 0

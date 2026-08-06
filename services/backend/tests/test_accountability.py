@@ -1,6 +1,8 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
+
 from transit_backend.accountability import AccountabilityPipeline, OutcomeStore
 from transit_backend.outcomes import (
     JourneyEvidence,
@@ -69,6 +71,24 @@ def test_outcome_store_is_idempotent_but_preserves_evidence_revisions(tmp_path) 
     assert store.latest(
         NOW - timedelta(days=1), NOW + timedelta(days=1), route_id="missing"
     ) == ()
+    first_export = store.revisions_after(0, limit=1)
+    assert first_export[0].local_id == 1
+    assert first_export[0].evidence_references["officialObservations"] == ("visit-1",)
+    assert store.latest(
+        NOW - timedelta(days=1), NOW + timedelta(days=1), through_local_id=1
+    )[0].evidence_summary["officialObservations"] == 1
+    with pytest.raises(ValueError, match="checkpoint"):
+        store.latest(
+            NOW - timedelta(days=1), NOW + timedelta(days=1), through_local_id=-1
+        )
+    with pytest.raises(ValueError, match="limit"):
+        store.revisions_after(0, limit=0)
+
+    assert store.checkpoint("supabase") == 0
+    store.save_checkpoint("supabase", 2)
+    assert store.checkpoint("supabase") == 2
+    with pytest.raises(ValueError, match="negative"):
+        store.save_checkpoint("supabase", -1)
 
 
 def test_pipeline_joins_sources_and_waits_until_the_evidence_window_closes(tmp_path) -> None:

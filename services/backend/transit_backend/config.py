@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     database_url: str | None = None
     supabase_url: str | None = None
     supabase_service_role_key: str | None = Field(default=None, repr=False)
+    supabase_export_enabled: bool = False
+    supabase_export_interval_seconds: int = Field(default=900, ge=60, le=3600)
+    supabase_export_batch_size: int = Field(default=1000, ge=1, le=5000)
+    supabase_export_maximum_rows: int = Field(default=20_000, ge=1, le=100_000)
+    supabase_issue_period_days: int = Field(default=28, ge=7, le=90)
     mot_gtfs_url: str = (
         "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip"
     )
@@ -59,6 +64,16 @@ class Settings(BaseSettings):
             and self.report_actor_hash_key
             and len(self.report_actor_hash_key) >= 32
             and self.schedule_index_enabled
+        )
+
+    @property
+    def supabase_export_configured(self) -> bool:
+        return bool(
+            self.supabase_export_enabled
+            and self.supabase_url
+            and self.supabase_url.startswith("https://")
+            and self.supabase_service_role_key
+            and len(self.supabase_service_role_key) >= 20
         )
 
 

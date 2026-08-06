@@ -76,6 +76,8 @@ The job enumerates every scheduled trip start, reads only stop-targeted SIRI hea
 
 No-feed operation is intentionally useful for auditing: scheduled journeys are persisted as `insufficient_evidence`, coverage remains zero, and the API publishes no operation percentage. Once the GTFS index and evidence volumes are persistent, start the idempotent worker with `docker compose -f infra/docker-compose.yml --profile accountability up`. It revisits the previous six hours every 15 minutes so late official observations or corroborated reports create a new evidence revision without duplicating unchanged outcomes. Evidence is loaded in bounded batches rather than one database query per scheduled journey.
 
+After applying the Supabase migrations, set `SUPABASE_EXPORT_ENABLED=true`, `SUPABASE_URL`, and the backend-only `SUPABASE_SERVICE_ROLE_KEY`, then start `docker compose -f infra/docker-compose.yml --profile supabase-export up`. The exporter advances a local checkpoint only after each successful idempotent upsert. It mirrors immutable outcome revisions, recomputed route/hour aggregates, and daily privacy-safe issue snapshots. Failed or repeated runs do not duplicate revisions, and no passenger coordinate or device identifier is exported.
+
 ## Verification
 
 ```powershell

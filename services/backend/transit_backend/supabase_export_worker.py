@@ -1,0 +1,57 @@
+import json
+import logging
+import time
+from dataclasses import asdict
+
+from .accountability import OutcomeStore
+from .config import get_settings
+from .report_store import ReportStore
+from .supabase_export import SupabaseRestClient, export_accountability
+
+LOGGER = logging.getLogger("derech.supabase-export")
+
+
+def main() -> None:  # pragma: no cover - long-running operations entry point
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    settings = get_settings()
+    if not settings.supabase_export_configured:
+        raise SystemExit(
+            "SUPABASE_EXPORT_ENABLED, SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required"
+        )
+    if not settings.outcome_store_path.exists():
+        raise SystemExit("The local accountability outcome store does not exist")
+    outcome_store = OutcomeStore(settings.outcome_store_path)
+    report_store = (
+        ReportStore(
+            settings.report_store_path,
+            actor_hash_key=settings.report_actor_hash_key,
+            maximum_attempts=settings.report_maximum_attempts,
+        )
+        if settings.report_store_path.exists() and settings.report_actor_hash_key
+        else None
+    )
+    client = SupabaseRestClient(
+        settings.supabase_url or "",
+        settings.supabase_service_role_key or "",
+    )
+    while True:
+        try:
+            run = export_accountability(
+                outcome_store,
+                client,
+                report_store=report_store,
+                batch_size=settings.supabase_export_batch_size,
+                maximum_rows=settings.supabase_export_maximum_rows,
+                issue_period_days=settings.supabase_issue_period_days,
+            )
+            LOGGER.info(
+                "supabase_export %s",
+                json.dumps(asdict(run), ensure_ascii=False),
+            )
+        except Exception:
+            LOGGER.exception("supabase_export_failed")
+        time.sleep(settings.supabase_export_interval_seconds)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()

@@ -36,6 +36,21 @@ services:
       - siri-runtime:/app/runtime
     restart: unless-stopped
 
+  supabase-export-worker:
+    profiles: ["supabase-export"]
+    build:
+      context: ../services/backend
+    command: ["python", "-m", "transit_backend.supabase_export_worker"]
+    env_file:
+      - ../services/backend/.env
+    environment:
+      SUPABASE_EXPORT_ENABLED: "true"
+      REPORT_STORE_PATH: /app/runtime/passenger-reports.sqlite3
+      OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
+    volumes:
+      - siri-runtime:/app/runtime
+    restart: unless-stopped
+
   otp:
     image: docker.io/opentripplanner/opentripplanner:2.9.0
     command: ["--load", "--serve"]
