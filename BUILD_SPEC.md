@@ -62,6 +62,16 @@ The first model is a smoothed Beta-Binomial baseline grouped by operator, route,
 
 Activation requires at least 500 resolved occurrences, 95% usable source coverage, 90% label coverage, at least 95% no-show precision, under 0.5% false-positive rate, useful recall, calibrated probabilities, and at least 10% ETA improvement over the official baseline. A model never sets `CANCELLED`.
 
+## Accountability metric contract
+
+- `scheduled_count` contains every scheduled journey in the selected line/operator/hour group.
+- `resolved_count` contains only operated, explicitly officially cancelled, and conservatively likely-not-operated outcomes. Unknown and conflicting journeys never enter the operated-rate denominator.
+- `evidence_coverage_percent = resolved_count / scheduled_count`. It must appear beside every operation percentage so weak feed coverage cannot make a line look artificially good or bad.
+- `observed_operation_percent = operated_count / resolved_count`. It is null when nothing was resolved.
+- `likely_not_operated` requires a healthy official-feed window and one nearby non-arrival report corroborated by at least two independent devices. A feed outage, a model, or one passenger can never create it.
+- Actual delay uses only at-stop official observations. Predictions are measured separately and never relabelled as observed delay.
+- A group stays `learning` below 30 scheduled journeys or 30% evidence coverage. Public surfaces still show the raw sample and unknown count.
+
 ## Privacy and abuse resistance
 
 - Report eligibility: estimated distance within 250 metres and horizontal accuracy no worse than 100 metres.
@@ -93,7 +103,7 @@ Each phase is isolated by shared versioned contracts and feature flags. A later 
 | 2. Navigator | In progress | Real national door-to-door routing verified for bus, Israel Railways, Jerusalem light rail, Tel Aviv light rail, and walking; national nearby-stop and scheduled-departure index; conservative SIRI overlay behind a feature flag; arrive-by, walking limit, wheelchair preference | Verify live SIRI matching against the authorized endpoint, native map and on-device route QA |
 | 3. Journey companion | Prototype | Active-journey UI and step contracts | Background location policy, push delivery, live rerouting, offline production cache |
 | 4. Passenger verification | In progress | Server-verified GTFS journey and stop proximity, ephemeral exact location, durable bucket-only report store, HMAC-pseudonymous device identity, duplicate/conflict blocking, rate limits, independent confirmations and expiry | Production authentication/device attestation, contributor reputation, scheduled expiry/resolution jobs and Supabase deployment |
-| 5. Accountability | Prototype | Reliability UI, schema and sample metrics | Resolved-outcome pipeline and production aggregates from observed journeys |
+| 5. Accountability | In progress | Conservative journey resolver, fixed KPI denominators and publication guardrails, reliability UI and schema | Connect retained SIRI/report evidence to durable outcome revisions and production aggregates |
 | 6. Prediction shadow | Foundation | Conservative Beta-Binomial baseline and activation policy | Eight or more weeks of usable labels, feature jobs, time-split backtests and calibration |
 | 7. Controlled activation | Not started | Quality gates are specified | Sufficient shadow evidence and automatic rollback |
 | 8. Expansion | Not started | Scope is defined | Begin only after earlier release gates pass |
