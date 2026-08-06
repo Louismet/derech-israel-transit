@@ -5,6 +5,7 @@ from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .accountability import OutcomeStore
+from .alert_store import AlertLimitError, AlertStore, AlertStoreError
 from .config import get_settings
 from .feed_sync import CURRENT_ARCHIVE, read_gtfs_metadata
 from .fixtures import capabilities, navigation_plan, nearby_points, reliability
@@ -13,6 +14,8 @@ from .live_overlay import apply_siri_overlay
 from .models import (
     GtfsFeedStatus,
     HealthResponse,
+    JourneyAlertReceipt,
+    JourneyAlertSubmission,
     NavigationPlanRequest,
     ReportConfirmationReceipt,
     ReportConfirmationSubmission,
@@ -77,6 +80,16 @@ report_store = (
     else None
 )
 outcome_store = OutcomeStore(settings.outcome_store_path) if settings.accountability_enabled else None
+alert_store = (
+    AlertStore(
+        settings.alert_store_path,
+        actor_hash_key=settings.alert_actor_hash_key or "",
+        push_token_encryption_key=settings.push_token_encryption_key or "",
+        maximum_active_alerts=settings.alert_maximum_active_per_device,
+    )
+    if settings.alerts_configured
+    else None
+)
 app = FastAPI(
     title="Derech API",
     version="0.1.0",
@@ -87,7 +100,12 @@ app.add_middleware(
     allow_origins=settings.allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Device-Attestation"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Device-Attestation",
+        "X-Report-Actor",
+    ],
 )
 
 
@@ -110,6 +128,8 @@ def health() -> HealthResponse:
         ),
         accountabilityEnabled=settings.accountability_enabled,
         accountabilityConfigured=bool(outcome_store and schedule_index_available),
+        alertsEnabled=settings.alerts_enabled,
+        alertsConfigured=bool(alert_store and schedule_index_available),
         generatedAt=datetime.now(UTC),
     )
 
@@ -313,6 +333,27 @@ def accountability_issues(
             for item in aggregate_area_patterns(evidence)[:limit]
         ],
     }
+
+
+@app.post("/v1/alerts/journeys", response_model=JourneyAlertReceipt)
+def create_journey_alert(
+    alert: JourneyAlertSubmission,
+    actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
+) -> JourneyAlertReceipt:
+    if alert_store is None:
+        raise HTTPException(status_code=503, detail="התראות לנסיעות עדיין אינן מוגדרות בשרת")
+    context = _report_context(alert.journeyPointId)
+    try:
+        return alert_store.subscribe(
+            alert,
+            context,
+            actor_token=actor_token,
+            received_at=datetime.now(UTC),
+        )
+    except AlertLimitError as error:
+        raise HTTPException(status_code=429, detail="נשמרו יותר מדי התראות פעילות") from error
+    except AlertStoreError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.post("/v1/reports", response_model=ReportReceipt)

@@ -218,3 +218,24 @@ export interface ReportConfirmationReceipt {
   independentConfirmations: number;
   reportStrength: 'weak' | 'eligible' | 'strong';
 }
+
+export interface JourneyAlertSubmission {
+  journeyPointId: string;
+  pushToken: string;
+  leadMinutes: number;
+}
+
+export interface JourneyAlertReceipt {
+  id: string;
+  accepted: boolean;
+  scheduledFor: string;
+  message: string;
+}
+
+export interface FavoriteStop {
+  id: string;
+  name: string;
+  secondaryName?: string;
+  modes: Exclude<TransitMode, 'walk'>[];
+  savedAt: string;
+}

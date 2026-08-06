@@ -65,6 +65,7 @@ class JourneyPointContext:
     operator_id: str | None = None
     operator_name: str | None = None
     mode: str | None = None
+    headsign: str | None = None
 
 
 @dataclass(frozen=True)
@@ -431,7 +432,7 @@ class ScheduleIndex:
                 SELECT st.stop_id, st.departure_seconds, s.stop_code,
                        s.latitude, s.longitude, s.name AS stop_name,
                        r.route_id, r.short_name, r.long_name, r.route_type,
-                       a.agency_id, a.name AS agency_name
+                       a.agency_id, a.name AS agency_name, t.headsign
                 FROM stop_times st
                 JOIN stops s ON s.stop_id = st.stop_id
                 JOIN trips t ON t.trip_id = st.trip_id
@@ -483,6 +484,7 @@ class ScheduleIndex:
             operator_id=row["agency_id"],
             operator_name=row["agency_name"],
             mode=_mode_for_route_type(row["route_type"]),
+            headsign=row["headsign"],
         )
 
     def journey_occurrences(

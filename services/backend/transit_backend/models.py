@@ -108,6 +108,26 @@ class ReportConfirmationReceipt(BaseModel):
     reportStrength: str
 
 
+class JourneyAlertSubmission(BaseModel):
+    journeyPointId: str = Field(min_length=3, max_length=128)
+    pushToken: str = Field(min_length=20, max_length=256)
+    leadMinutes: int = Field(default=5, ge=1, le=60)
+
+    @model_validator(mode="after")
+    def valid_expo_token(self) -> "JourneyAlertSubmission":
+        prefixes = ("ExponentPushToken[", "ExpoPushToken[")
+        if not self.pushToken.startswith(prefixes) or not self.pushToken.endswith("]"):
+            raise ValueError("A valid Expo push token is required")
+        return self
+
+
+class JourneyAlertReceipt(BaseModel):
+    id: str
+    accepted: bool
+    scheduledFor: datetime
+    message: str
+
+
 class SourceCapability(BaseModel):
     sourceId: str
     label: str
@@ -136,6 +156,8 @@ class HealthResponse(BaseModel):
     reportsConfigured: bool
     accountabilityEnabled: bool
     accountabilityConfigured: bool
+    alertsEnabled: bool
+    alertsConfigured: bool
     generatedAt: datetime
 
 

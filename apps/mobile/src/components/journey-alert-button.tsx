@@ -1,0 +1,44 @@
+import type { Arrival } from '@derech/contracts';
+import { useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+
+import { createJourneyAlert } from '@/notifications/journey-alerts';
+import { colors } from '@/theme/colors';
+
+export function JourneyAlertButton({ arrival }: { arrival: Arrival }) {
+  const [message, setMessage] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  async function onPress() {
+    setBusy(true);
+    try {
+      const result = await createJourneyAlert(arrival);
+      setMessage(result.message);
+    } catch {
+      setMessage('לא ניתן היה לשמור את ההתראה כרגע');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View style={{ alignItems: 'flex-end', gap: 4, paddingBottom: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`התראה חמש דקות לפני קו ${arrival.line}`}
+        disabled={busy}
+        onPress={() => void onPress()}
+        style={{ paddingVertical: 6, paddingHorizontal: 9 }}
+      >
+        <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
+          {busy ? 'שומרים…' : 'התראה 5 דקות לפני'}
+        </Text>
+      </Pressable>
+      {message ? (
+        <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, textAlign: 'right' }}>
+          {message}
+        </Text>
+      ) : null}
+    </View>
+  );
+}

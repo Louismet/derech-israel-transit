@@ -45,6 +45,13 @@ class Settings(BaseSettings):
     accountability_worker_interval_seconds: int = Field(default=900, ge=60, le=3600)
     accountability_revisit_hours: int = Field(default=6, ge=2, le=24)
     prediction_audit_path: Path = DEFAULT_DATA_DIR / "prediction-audit.sqlite3"
+    alerts_enabled: bool = False
+    alert_store_path: Path = DEFAULT_DATA_DIR / "journey-alerts.sqlite3"
+    alert_actor_hash_key: str | None = Field(default=None, repr=False)
+    push_token_encryption_key: str | None = Field(default=None, repr=False)
+    expo_access_token: str | None = Field(default=None, repr=False)
+    alert_worker_interval_seconds: int = Field(default=15, ge=5, le=60)
+    alert_maximum_active_per_device: int = Field(default=20, ge=1, le=100)
     otp_graphql_url: str = "http://localhost:8080/otp/gtfs/v1"
     otp_enabled: bool = False
     schedule_index_enabled: bool = False
@@ -75,6 +82,17 @@ class Settings(BaseSettings):
             and self.supabase_url.startswith("https://")
             and self.supabase_service_role_key
             and len(self.supabase_service_role_key) >= 20
+        )
+
+    @property
+    def alerts_configured(self) -> bool:
+        return bool(
+            self.alerts_enabled
+            and self.schedule_index_enabled
+            and self.alert_actor_hash_key
+            and len(self.alert_actor_hash_key) >= 32
+            and self.push_token_encryption_key
+            and len(self.push_token_encryption_key) == 44
         )
 
 

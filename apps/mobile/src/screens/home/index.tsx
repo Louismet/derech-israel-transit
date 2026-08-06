@@ -6,12 +6,14 @@ import { ArrivalRow } from '@/components/arrival-row';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
 import { useNearby } from '@/hooks/use-transit-data';
+import { useFavoriteStops } from '@/hooks/use-favorite-stops';
 import { colors } from '@/theme/colors';
 
 export function HomeScreen() {
   const [origin, setOrigin] = useState('המיקום שלי');
   const [destination, setDestination] = useState('יפו העתיקה');
   const nearby = useNearby();
+  const { favorites } = useFavoriteStops();
   const firstArrival = nearby.data?.[0]?.arrivals[0];
 
   return (
@@ -89,6 +91,31 @@ export function HomeScreen() {
           <ArrivalRow arrival={firstArrival} />
           <Link href="/(tabs)/(nearby)" asChild>
             <Pressable><Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>כל התחנות בסביבה ←</Text></Pressable>
+          </Link>
+        </SectionCard>
+      ) : null}
+
+      {favorites.length ? (
+        <SectionCard title="תחנות שמורות" eyebrow="נשמרות רק במכשיר שלך">
+          {favorites.slice(0, 4).map((favorite, index) => (
+            <View key={favorite.id} style={{ gap: 4 }}>
+              {index ? <View style={{ height: 1, backgroundColor: colors.separator }} /> : null}
+              <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right' }}>
+                {favorite.name}
+              </Text>
+              {favorite.secondaryName ? (
+                <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+                  {favorite.secondaryName}
+                </Text>
+              ) : null}
+            </View>
+          ))}
+          <Link href="/(tabs)/(nearby)" asChild>
+            <Pressable>
+              <Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+                פתיחת התחנות בסביבה
+              </Text>
+            </Pressable>
           </Link>
         </SectionCard>
       ) : null}

@@ -1,4 +1,3 @@
-import * as Notifications from 'expo-notifications';
 import { Link, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
@@ -9,19 +8,9 @@ import { SectionCard } from '@/components/section-card';
 import { defaultCoordinate, usePlan } from '@/hooks/use-transit-data';
 import { colors, modeColors } from '@/theme/colors';
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: false,
-    shouldSetBadge: false,
-  }),
-});
-
 export function ActiveTripScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
   const [step, setStep] = useState(0);
-  const [notificationMessage, setNotificationMessage] = useState<string>();
   const query = usePlan({
     origin: defaultCoordinate,
     destination: { latitude: 32.0542, longitude: 34.7519 },
@@ -31,19 +20,6 @@ export function ActiveTripScreen() {
     [params.id, query.data],
   );
   const currentLeg = itinerary?.legs[Math.min(step, (itinerary?.legs.length ?? 1) - 1)];
-
-  async function scheduleReminder() {
-    const permission = await Notifications.requestPermissionsAsync();
-    if (!permission.granted) {
-      setNotificationMessage('ההתראות חסומות בהגדרות המכשיר');
-      return;
-    }
-    await Notifications.scheduleNotificationAsync({
-      content: { title: 'דרך · מתקרבים ליעד', body: 'התחילו להתכונן לירידה בתחנה הבאה.' },
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 10 },
-    });
-    setNotificationMessage('התראת הדגמה תופיע בעוד 10 שניות');
-  }
 
   if (!itinerary || !currentLeg) return null;
 
@@ -77,8 +53,13 @@ export function ActiveTripScreen() {
         <PrimaryButton disabled={step >= itinerary.legs.length - 1} onPress={() => setStep((value) => Math.min(value + 1, itinerary.legs.length - 1))}>
           סימון השלב כהושלם
         </PrimaryButton>
-        <PrimaryButton secondary onPress={() => void scheduleReminder()}>בדיקת התראת ירידה</PrimaryButton>
-        {notificationMessage ? <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>{notificationMessage}</Text> : null}
+        <Link href="/(tabs)/(nearby)" asChild>
+          <Pressable style={{ paddingVertical: 8 }}>
+            <Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+              שמירת התראה לנסיעה הבאה נעשית מרשימת התחנות
+            </Text>
+          </Pressable>
+        </Link>
       </SectionCard>
 
       <SectionCard title="כל הנסיעה">

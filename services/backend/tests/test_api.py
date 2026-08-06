@@ -1,10 +1,12 @@
 import json
 from datetime import UTC, datetime, timedelta
 
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 import transit_backend.main as main_module
 from transit_backend.accountability import OutcomeStore
+from transit_backend.alert_store import AlertStore
 from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE
 from transit_backend.main import app
 from transit_backend.otp import OtpClient, OtpPlanError
@@ -28,6 +30,8 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["reportsConfigured"] is False
     assert response.json()["accountabilityEnabled"] is False
     assert response.json()["accountabilityConfigured"] is False
+    assert response.json()["alertsEnabled"] is False
+    assert response.json()["alertsConfigured"] is False
 
 
 def test_siri_feed_status_is_explicitly_unconfigured() -> None:
@@ -406,6 +410,61 @@ def test_accountability_issues_is_optional_when_reporting_is_not_configured(
     assert body["available"] is False
     assert body["patterns"] == []
     assert body["areas"] == []
+
+
+def test_journey_alert_is_server_validated_and_optional(tmp_path, monkeypatch) -> None:
+    now = datetime.now(UTC)
+    context = JourneyPointContext(
+        journey_point_id=f"jp:{now.date().isoformat()}:trip-18:1",
+        trip_id="trip-18",
+        service_date=now.date(),
+        stop_sequence=1,
+        stop_id="stop-1",
+        stop_code="100",
+        latitude=32.08,
+        longitude=34.78,
+        scheduled_at=now + timedelta(minutes=30),
+        stop_name="תחנת מרכז",
+        route_id="route-18",
+        route_label="18",
+        operator_id="operator-1",
+        operator_name="מפעיל",
+        mode="bus",
+        headsign="מרכז",
+    )
+    store = AlertStore(
+        tmp_path / "alerts.sqlite3",
+        actor_hash_key="alert-actor-secret-" * 3,
+        push_token_encryption_key=Fernet.generate_key().decode(),
+    )
+    monkeypatch.setattr(main_module, "alert_store", store)
+    monkeypatch.setattr(main_module, "_report_context", lambda journey_point_id: context)
+    body = {
+        "journeyPointId": context.journey_point_id,
+        "pushToken": "ExpoPushToken[example-device-token-123456]",
+        "leadMinutes": 5,
+    }
+
+    response = client.post(
+        "/v1/alerts/journeys",
+        json=body,
+        headers={"X-Report-Actor": "a" * 64},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["accepted"] is True
+    assert client.post(
+        "/v1/alerts/journeys",
+        json={**body, "pushToken": "invalid-token-value-long-enough"},
+        headers={"X-Report-Actor": "a" * 64},
+    ).status_code == 422
+
+    monkeypatch.setattr(main_module, "alert_store", None)
+    assert client.post(
+        "/v1/alerts/journeys",
+        json=body,
+        headers={"X-Report-Actor": "a" * 64},
+    ).status_code == 503
 
 
 def test_report_is_server_validated_persisted_and_independently_confirmed(

@@ -1,6 +1,8 @@
 import type {
   Coordinate,
   IssuePatternSummary,
+  JourneyAlertReceipt,
+  JourneyAlertSubmission,
   NearbyPoint,
   NavigationPlanRequest,
   NavigationPlanResponse,
@@ -78,6 +80,15 @@ export const api = {
     if (!API_URL) return { ...fixtureIssuePatterns, routeId };
     const params = new URLSearchParams({ routeId });
     return request<IssuePatternSummary>(`/v1/accountability/issues?${params}`, { signal });
+  },
+
+  async createJourneyAlert(body: JourneyAlertSubmission): Promise<JourneyAlertReceipt> {
+    const actorToken = await getReportActorToken();
+    return request<JourneyAlertReceipt>('/v1/alerts/journeys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
+      body: JSON.stringify(body),
+    });
   },
 
   async submitReport(body: ReportSubmission): Promise<ReportReceipt> {
