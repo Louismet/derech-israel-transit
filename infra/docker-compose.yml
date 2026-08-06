@@ -11,6 +11,7 @@ services:
       SIRI_AUDIT_PATH: /app/runtime/siri-audit.sqlite3
       REPORT_STORE_PATH: /app/runtime/passenger-reports.sqlite3
       OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
+      PREDICTION_AUDIT_PATH: /app/runtime/prediction-audit.sqlite3
     ports:
       - "8000:8000"
     volumes:
@@ -47,6 +48,7 @@ services:
       SUPABASE_EXPORT_ENABLED: "true"
       REPORT_STORE_PATH: /app/runtime/passenger-reports.sqlite3
       OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
+      PREDICTION_AUDIT_PATH: /app/runtime/prediction-audit.sqlite3
     volumes:
       - siri-runtime:/app/runtime
     restart: unless-stopped

@@ -78,6 +78,20 @@ No-feed operation is intentionally useful for auditing: scheduled journeys are p
 
 After applying the Supabase migrations, set `SUPABASE_EXPORT_ENABLED=true`, `SUPABASE_URL`, and the backend-only `SUPABASE_SERVICE_ROLE_KEY`, then start `docker compose -f infra/docker-compose.yml --profile supabase-export up`. The exporter advances a local checkpoint only after each successful idempotent upsert. It mirrors immutable outcome revisions, recomputed route/hour aggregates, and daily privacy-safe issue snapshots. Failed or repeated runs do not duplicate revisions, and no passenger coordinate or device identifier is exported.
 
+## Prediction shadow
+
+The first operation-risk model is deliberately conservative and runs only as an audit. It groups prior resolved journeys by mode, operator, route, direction, Israeli weekday, and 30-minute time bucket; older evidence decays with a 56-day half-life and sparse groups shrink toward broader baselines. A miss in the same slot last week therefore moves the probability only slightly. Unknown and conflicting outcomes are excluded from labels but remain in the label-coverage denominator.
+
+Run a strict future-only backtest with:
+
+```powershell
+services/backend/.venv/Scripts/python.exe -m transit_backend.prediction_shadow_cli --start "2026-01-01T00:00:00+02:00" --end "2026-08-01T00:00:00+03:00"
+```
+
+Each test week is predicted only from earlier weeks. The audit records Brier score, calibration error, label coverage, high-risk precision/recall, false-positive rate, eligible prediction coverage, folds, model version, and feature schema. Fewer than 500 resolved test occurrences or four future folds is automatically `insufficient_data`. A candidate still fails unless no-show precision is at least 95%, false positives are at most 0.5%, label coverage is at least 90%, calibration error is at most 5%, and it beats the base-rate Brier score. Even a passing model can only add `higher_risk`; it cannot mark a journey cancelled or likely not arriving without current corroborated evidence.
+
+After a model audit, generate saved but non-public forecasts for a maximum 24-hour scheduled window with `python -m transit_backend.prediction_forecast_cli --history-start <timestamp> --cutoff <timestamp> --target-start <timestamp> --target-end <timestamp>`. Every row stores the source cutoff, model version, probability, uncertainty, evidence counts, and exact feature snapshot. Re-running the same model/cutoff/journey is idempotent. These shadow rows are exported to Supabase for evaluation but are not read by the passenger API.
+
 ## Verification
 
 ```powershell

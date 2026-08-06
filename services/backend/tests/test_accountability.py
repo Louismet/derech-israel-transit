@@ -44,6 +44,7 @@ def _resolution(observation_count=1):
             operator_id=occurrence.operator_id,
             operator_name=occurrence.operator_name,
             mode=occurrence.mode,
+            direction_id=1,
             official=OfficialJourneyEvidence(
                 observation_count=observation_count,
                 observation_refs=("visit-1",) if observation_count else (),
@@ -67,12 +68,14 @@ def test_outcome_store_is_idempotent_but_preserves_evidence_revisions(tmp_path) 
     assert store.revision_count(first.journey_key) == 2
     latest = store.latest(NOW - timedelta(days=1), NOW + timedelta(days=1))[0]
     assert latest.evidence_summary["officialObservations"] == 2
+    assert latest.direction_id == 1
     assert latest.evidence_references["officialObservations"] == ("visit-1", "visit-2")
     assert store.latest(
         NOW - timedelta(days=1), NOW + timedelta(days=1), route_id="missing"
     ) == ()
     first_export = store.revisions_after(0, limit=1)
     assert first_export[0].local_id == 1
+    assert first_export[0].direction_id == 1
     assert first_export[0].evidence_references["officialObservations"] == ("visit-1",)
     assert store.latest(
         NOW - timedelta(days=1), NOW + timedelta(days=1), through_local_id=1

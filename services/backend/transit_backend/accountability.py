@@ -17,7 +17,7 @@ from .report_store import ReportStore
 from .schedule_index import ScheduleIndex
 from .siri_store import SiriAuditStore
 
-RESOLVER_VERSION = "journey-resolver-v1"
+RESOLVER_VERSION = "journey-resolver-v2"
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,7 @@ class OutcomeRevisionExport:
     operator_id: str
     operator_name: str
     mode: str
+    direction_id: int | None
     outcome: str
     confidence: float
     actual_delay_seconds: int | None
@@ -71,9 +72,9 @@ class OutcomeStore:
                 """
                 INSERT OR IGNORE INTO outcome_revisions(
                   journey_key, scheduled_at, route_id, route_label, operator_id,
-                  operator_name, mode, outcome, confidence, actual_delay_seconds,
+                  operator_name, mode, direction_id, outcome, confidence, actual_delay_seconds,
                   reason_code, evidence_json, evidence_hash, resolver_version, resolved_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 values,
             )
@@ -151,6 +152,7 @@ class OutcomeStore:
                     operator_id=row["operator_id"],
                     operator_name=row["operator_name"],
                     mode=row["mode"],
+                    direction_id=row["direction_id"],
                     outcome=row["outcome"],
                     confidence=row["confidence"],
                     actual_delay_seconds=row["actual_delay_seconds"],
@@ -202,6 +204,7 @@ class OutcomeStore:
                   operator_id TEXT NOT NULL,
                   operator_name TEXT NOT NULL,
                   mode TEXT NOT NULL,
+                  direction_id INTEGER,
                   outcome TEXT NOT NULL CHECK(outcome IN (
                     'operated','official_cancelled','likely_not_operated',
                     'insufficient_evidence','conflicting'
@@ -226,6 +229,13 @@ class OutcomeStore:
                 );
                 """
             )
+            columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(outcome_revisions)")
+            }
+            if "direction_id" not in columns:
+                connection.execute(
+                    "ALTER TABLE outcome_revisions ADD COLUMN direction_id INTEGER"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
@@ -286,6 +296,7 @@ class AccountabilityPipeline:
                     operator_id=occurrence.operator_id,
                     operator_name=occurrence.operator_name,
                     mode=occurrence.mode,
+                    direction_id=occurrence.direction_id,
                     official=official,
                     passenger_reports=passenger,
                 )
@@ -321,6 +332,7 @@ def _row_to_resolution(row: sqlite3.Row) -> JourneyResolution:
         evidence_references={
             key: tuple(values) for key, values in evidence["references"].items()
         },
+        direction_id=row["direction_id"],
     )
 
 
@@ -345,6 +357,7 @@ def _resolution_values(
         resolution.operator_id,
         resolution.operator_name,
         resolution.mode,
+        resolution.direction_id,
         resolution.outcome.value,
         resolution.confidence,
         resolution.actual_delay_seconds,

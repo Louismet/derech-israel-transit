@@ -5,6 +5,7 @@ import pytest
 
 from transit_backend.accountability import OutcomeStore
 from transit_backend.outcomes import JourneyEvidence, OfficialJourneyEvidence, resolve_journey
+from transit_backend.prediction_shadow import PredictionAuditStore, time_split_backtest
 from transit_backend.report_store import ReportIssueEvidence
 from transit_backend.supabase_export import (
     SupabaseExportError,
@@ -25,6 +26,7 @@ def _resolution(index: int):
             operator_id="operator-1",
             operator_name="מפעיל",
             mode="bus",
+            direction_id=1,
             official=OfficialJourneyEvidence(
                 observation_count=1,
                 actual_delay_seconds=(120,),
@@ -78,10 +80,13 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
             return tuple(_issue(index) for index in range(3))
 
     client = Client()
+    prediction_audits = PredictionAuditStore(tmp_path / "prediction.sqlite3")
+    prediction_audits.save(time_split_backtest(()), created_at=NOW)
     first = export_accountability(
         store,
         client,
         report_store=Reports(),
+        prediction_audit_store=prediction_audits,
         now=NOW,
         batch_size=1,
         maximum_rows=2,
@@ -98,7 +103,11 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
     assert sum(len(call[1]) for call in outcomes) == 2
     assert "local_id" not in outcomes[0][1][0]
     assert outcomes[0][1][0]["service_date"] == "2026-08-07"
+    assert outcomes[0][1][0]["direction_id"] == 1
     assert first.issue_patterns == 2
+    assert first.model_backtests == 1
+    model_call = [call for call in client.upserts if call[0] == "operation_model_backtests"]
+    assert model_call[0][1][0]["model_version"] == "1.0.0"
     assert client.deletes[0][0] == "accountability_issue_patterns"
 
     second = export_accountability(

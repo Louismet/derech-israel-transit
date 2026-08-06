@@ -54,6 +54,7 @@ class JourneyEvidence:
     operator_name: str
     mode: str
     official: OfficialJourneyEvidence
+    direction_id: int | None = None
     passenger_reports: tuple[PassengerReportEvidence, ...] = ()
 
 
@@ -72,6 +73,7 @@ class JourneyResolution:
     reason_code: str
     evidence_summary: dict[str, int | float]
     evidence_references: dict[str, tuple[str, ...]]
+    direction_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -171,6 +173,7 @@ def resolve_journey(
             "sourceHealthChecks": official.health_check_refs,
             "passengerReports": tuple(report.report_id for report in evidence.passenger_reports),
         },
+        direction_id=evidence.direction_id,
     )
 
 

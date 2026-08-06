@@ -9,6 +9,7 @@ import httpx
 from .accountability import OutcomeRevisionExport, OutcomeStore
 from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
 from .outcomes import aggregate_reliability
+from .prediction_shadow import PredictionAuditStore
 from .report_store import ReportStore
 
 ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
@@ -25,6 +26,8 @@ class SupabaseExportRun:
     checkpoint: int
     daily_aggregates: int
     issue_patterns: int
+    model_backtests: int
+    shadow_predictions: int
     remaining_revisions: bool
 
 
@@ -83,6 +86,7 @@ def export_accountability(
     client: SupabaseRestClient,
     *,
     report_store: ReportStore | None = None,
+    prediction_audit_store: PredictionAuditStore | None = None,
     now: datetime | None = None,
     batch_size: int = 1000,
     maximum_rows: int = 20_000,
@@ -144,6 +148,17 @@ def export_accountability(
             conflict="snapshot_date,scope,pattern_id",
         )
 
+    model_rows = prediction_audit_store.export_rows() if prediction_audit_store else []
+    prediction_rows = (
+        prediction_audit_store.export_prediction_rows() if prediction_audit_store else []
+    )
+    client.upsert("operation_model_backtests", model_rows, conflict="id")
+    client.upsert(
+        "operation_shadow_predictions",
+        prediction_rows,
+        conflict="journey_key,model_version,source_cutoff_at",
+    )
+
     remaining = bool(outcome_store.revisions_after(checkpoint, limit=1))
     if exported:
         outcome_store.save_checkpoint(OUTCOME_CHECKPOINT, checkpoint)
@@ -152,6 +167,8 @@ def export_accountability(
         checkpoint=checkpoint,
         daily_aggregates=len(aggregate_rows),
         issue_patterns=len(issue_rows),
+        model_backtests=len(model_rows),
+        shadow_predictions=len(prediction_rows),
         remaining_revisions=remaining,
     )
 
@@ -166,6 +183,7 @@ def _revision_payload(item: OutcomeRevisionExport) -> dict[str, Any]:
         "operator_id": item.operator_id,
         "operator_name": item.operator_name,
         "mode": item.mode,
+        "direction_id": item.direction_id,
         "outcome": item.outcome,
         "confidence": item.confidence,
         "actual_delay_seconds": item.actual_delay_seconds,
