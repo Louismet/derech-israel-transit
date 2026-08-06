@@ -104,6 +104,12 @@ Successful nearby, route, reliability and issue-pattern queries are cached only 
 
 The cache can include the recent route request and therefore remains device-local; it is never uploaded as an account history. The passenger can delete all cached transit queries from Settings without removing favourites or preferences. Static Web rendering creates no server-side cache and activates persistence only in the browser.
 
+## Journey recovery
+
+An active itinerary stores only its itinerary identifier, current step and timestamps on the device, so the passenger can return after the app closes. Finishing the journey explicitly deletes that progress. Foreground location companionship is opt-in and requests `when in use` permission only after a tap. Coordinates and accuracy remain in memory, are never written to the offline cache, and are discarded when companionship stops or the screen unmounts.
+
+Where OTP supplies leg geometry, two consecutive readings with at most 100-metre reported accuracy and more than 250 metres from the current leg produce a deviation warning. The app never reroutes from one noisy reading: the passenger must confirm recalculation, which sends the current origin to the normal routing endpoint and restarts progress on the returned itinerary. Legs without geometry are disclosed as unsupported for automatic deviation detection while manual recalculation remains available.
+
 ## Verification
 
 ```powershell

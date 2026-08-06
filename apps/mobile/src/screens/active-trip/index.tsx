@@ -1,4 +1,4 @@
-import { Link, useLocalSearchParams } from 'expo-router';
+import { Link, router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
@@ -7,23 +7,58 @@ import { PrimaryButton } from '@/components/primary-button';
 import { RouteLeg } from '@/components/route-leg';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
+import { useActiveJourney } from '@/hooks/use-active-journey';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
+import { useJourneyCompanion } from '@/hooks/use-journey-companion';
 import { defaultCoordinate, usePlan } from '@/hooks/use-transit-data';
 import { colors, modeColors } from '@/theme/colors';
 
+const destinationCoordinate = { latitude: 32.0542, longitude: 34.7519 };
+
 export function ActiveTripScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
-  const [step, setStep] = useState(0);
   const online = useOnlineStatus();
+  const [origin, setOrigin] = useState(defaultCoordinate);
+  const [rerouteRequested, setRerouteRequested] = useState(false);
+  const [rerouteMessage, setRerouteMessage] = useState<string>();
   const query = usePlan({
-    origin: defaultCoordinate,
-    destination: { latitude: 32.0542, longitude: 34.7519 },
+    origin,
+    destination: destinationCoordinate,
   });
   const itinerary = useMemo(
     () => query.data?.itineraries.find((item) => item.id === params.id) ?? query.data?.itineraries[0],
     [params.id, query.data],
   );
-  const currentLeg = itinerary?.legs[Math.min(step, (itinerary?.legs.length ?? 1) - 1)];
+  const progress = useActiveJourney(itinerary?.id);
+  const step = Math.min(progress.currentStep, (itinerary?.legs.length ?? 1) - 1);
+  const currentLeg = itinerary?.legs[Math.max(0, step)];
+  const companion = useJourneyCompanion(currentLeg?.geometry);
+  const displayedRerouteMessage = rerouteRequested
+    ? query.isFetching
+      ? 'מחשבים מסלול חלופי…'
+      : query.error?.message ?? (query.data ? 'המסלול חושב מחדש מהמיקום הנוכחי' : rerouteMessage)
+    : rerouteMessage;
+
+  function rerouteFromCurrentPosition() {
+    if (!online) {
+      setRerouteMessage('צריך חיבור לרשת כדי לחשב מסלול חדש');
+      return;
+    }
+    if (!companion.position) {
+      setRerouteMessage('הפעילו קודם ליווי מיקום כדי לחשב מסלול מהמקום הנוכחי');
+      return;
+    }
+    setRerouteMessage('מחשבים מסלול חלופי…');
+    setRerouteRequested(true);
+    setOrigin(companion.position.coordinate);
+    progress.setCurrentStep(0);
+  }
+
+  function finishJourney() {
+    progress.clear();
+    companion.stop();
+    router.replace('/(tabs)/(home)');
+  }
 
   if (!itinerary || !currentLeg) {
     return (
@@ -63,9 +98,12 @@ export function ActiveTripScreen() {
 
       <SectionCard eyebrow={`שלב ${step + 1} מתוך ${itinerary.legs.length}`} title="ההנחיה הבאה">
         <RouteLeg leg={currentLeg} isLast />
-        <PrimaryButton disabled={step >= itinerary.legs.length - 1} onPress={() => setStep((value) => Math.min(value + 1, itinerary.legs.length - 1))}>
+        <PrimaryButton disabled={step >= itinerary.legs.length - 1} onPress={() => progress.setCurrentStep(Math.min(step + 1, itinerary.legs.length - 1))}>
           סימון השלב כהושלם
         </PrimaryButton>
+        <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+          ההתקדמות נשמרת רק במכשיר, כדי לחזור לנסיעה לאחר סגירת האפליקציה.
+        </Text>
         <Link href="/(tabs)/(nearby)" asChild>
           <Pressable style={{ paddingVertical: 8 }}>
             <Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
@@ -75,6 +113,48 @@ export function ActiveTripScreen() {
         </Link>
       </SectionCard>
 
+      <SectionCard title="ליווי והצלת נסיעה" eyebrow="מיקום בזמן השימוש בלבד">
+        <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 21, textAlign: 'right' }}>
+          בהפעלה יזומה נבדוק אם התרחקתם מתוואי השלב. הקואורדינטה נשארת בזיכרון ולא נכתבת למטמון או לשרת.
+        </Text>
+        {companion.status === 'watching' ? (
+          <PrimaryButton secondary onPress={companion.stop}>הפסקת ליווי המיקום</PrimaryButton>
+        ) : (
+          <PrimaryButton secondary onPress={() => void companion.start()} disabled={companion.status === 'requesting'}>
+            {companion.status === 'requesting' ? 'מאתרים את המיקום…' : 'הפעלת ליווי מיקום'}
+          </PrimaryButton>
+        )}
+        {companion.message ? (
+          <Text accessibilityRole="alert" selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
+            {companion.message}
+          </Text>
+        ) : null}
+        {companion.status === 'watching' && !currentLeg.geometry?.length ? (
+          <Text selectable style={{ color: colors.amber, fontWeight: '800', textAlign: 'right', lineHeight: 20 }}>
+            לשלב הזה אין עדיין תוואי מפה מספיק לזיהוי סטייה אוטומטי. עדיין אפשר לחשב מסלול מחדש ידנית.
+          </Text>
+        ) : null}
+        {companion.deviated ? (
+          <View style={{ backgroundColor: colors.amberSoft, borderRadius: 16, padding: 13, gap: 4 }}>
+            <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>ייתכן שסטיתם מהמסלול</Text>
+            <Text selectable style={{ color: colors.label, textAlign: 'right', lineHeight: 20 }}>
+              התקבלו שתי מדידות מדויקות במרחק של יותר מ־250 מטר מתוואי השלב. לא שינינו את המסלול בלי אישורכם.
+            </Text>
+          </View>
+        ) : null}
+        <PrimaryButton
+          disabled={!online || !companion.position || query.isFetching}
+          onPress={rerouteFromCurrentPosition}
+        >
+          {query.isFetching && rerouteRequested ? 'מחשבים מסלול חדש…' : 'חישוב מסלול מחדש מהמיקום שלי'}
+        </PrimaryButton>
+        {displayedRerouteMessage ? (
+          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+            {displayedRerouteMessage}
+          </Text>
+        ) : null}
+      </SectionCard>
+
       <SectionCard title="כל הנסיעה">
         {itinerary.legs.map((leg, index) => <RouteLeg key={leg.id} leg={leg} isLast={index === itinerary.legs.length - 1} />)}
       </SectionCard>
@@ -82,6 +162,7 @@ export function ActiveTripScreen() {
       <Link href="/(tabs)/(report)" asChild>
         <Pressable style={{ padding: 14 }}><Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'center' }}>דיווח על בעיה בנסיעה</Text></Pressable>
       </Link>
+      <PrimaryButton secondary onPress={finishJourney}>סיום הנסיעה ומחיקת ההתקדמות</PrimaryButton>
     </ScrollView>
   );
 }

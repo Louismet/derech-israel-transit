@@ -82,16 +82,28 @@ export const fixturePlan: NavigationPlanResponse = {
           id: 'leg-walk-1', mode: 'walk', from: 'המיקום שלך', to: 'תחנת יהודית',
           departureAt: at(3), arrivalAt: at(9), durationMinutes: 6, walkingMeters: 430,
           status: 'live', instruction: 'לכו 430 מטר לכניסה B של תחנת יהודית',
+          geometry: [
+            { latitude: 32.0835, longitude: 34.7970 },
+            { latitude: 32.0768, longitude: 34.7921 },
+          ],
         },
         {
           id: 'leg-red-1', mode: 'light_rail', line: 'R1', color: '#D32F2F', from: 'יהודית',
           to: 'אליפלט', direction: 'בת ים', departureAt: at(11), arrivalAt: at(23),
           durationMinutes: 12, status: 'scheduled_only', instruction: 'עלו על הקו האדום לכיוון בת ים',
+          geometry: [
+            { latitude: 32.0768, longitude: 34.7921 },
+            { latitude: 32.0618, longitude: 34.7680 },
+          ],
         },
         {
           id: 'leg-bus-1', mode: 'bus', line: '44', color: '#2878C8', from: 'אליפלט',
           to: 'יפו העתיקה', direction: 'מסוף כרמלית', departureAt: at(25), arrivalAt: at(31),
           durationMinutes: 6, status: 'live', instruction: 'עלו על קו 44 ורדו אחרי 4 תחנות',
+          geometry: [
+            { latitude: 32.0618, longitude: 34.7680 },
+            { latitude: 32.0542, longitude: 34.7519 },
+          ],
         },
       ],
     },
@@ -104,12 +116,20 @@ export const fixturePlan: NavigationPlanResponse = {
           id: 'leg-walk-2', mode: 'walk', from: 'המיקום שלך', to: 'דרך בגין / החשמונאים',
           departureAt: at(7), arrivalAt: at(16), durationMinutes: 9, walkingMeters: 650,
           status: 'live', instruction: 'לכו 650 מטר לתחנה בדרך בגין',
+          geometry: [
+            { latitude: 32.0835, longitude: 34.7970 },
+            { latitude: 32.0709, longitude: 34.7863 },
+          ],
         },
         {
           id: 'leg-bus-2', mode: 'bus', line: '18', color: '#2878C8',
           from: 'דרך בגין / החשמונאים', to: 'יפו העתיקה', direction: 'מסוף וולפסון',
           departureAt: at(18), arrivalAt: at(42), durationMinutes: 24, status: 'confirmed',
           instruction: 'עלו על קו 18; נוסעים אישרו שהגיע',
+          geometry: [
+            { latitude: 32.0709, longitude: 34.7863 },
+            { latitude: 32.0542, longitude: 34.7519 },
+          ],
         },
       ],
     },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { distanceMeters } from './geo';
+import { distanceMeters, distanceToPathMeters } from './geo';
 
 describe('distanceMeters', () => {
   it('returns zero for identical coordinates', () => {
@@ -18,3 +18,19 @@ describe('distanceMeters', () => {
   });
 });
 
+describe('distanceToPathMeters', () => {
+  const path = [
+    { latitude: 32.08, longitude: 34.79 },
+    { latitude: 32.08, longitude: 34.80 },
+  ];
+
+  it('measures the nearest point on a route segment', () => {
+    const distance = distanceToPathMeters({ latitude: 32.081, longitude: 34.795 }, path);
+    expect(distance).toBeGreaterThan(105);
+    expect(distance).toBeLessThan(120);
+  });
+
+  it('returns undefined when a route has no geometry', () => {
+    expect(distanceToPathMeters({ latitude: 32.08, longitude: 34.79 }, undefined)).toBeUndefined();
+  });
+});
