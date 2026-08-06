@@ -23,6 +23,8 @@ def inspect_gtfs(path: str | Path) -> GtfsSummary:
         missing = REQUIRED_FILES - names
         if missing:
             raise ValueError(f"GTFS archive missing required files: {sorted(missing)}")
+        if corrupt_member := archive.testzip():
+            raise ValueError(f"GTFS archive contains a corrupt file: {corrupt_member}")
         route_rows = _read_rows(archive, "routes.txt")
         return GtfsSummary(
             agencies=_row_count(archive, "agency.txt"),
@@ -40,7 +42,10 @@ def _read_rows(archive: zipfile.ZipFile, name: str) -> list[dict[str, str]]:
 
 
 def _row_count(archive: zipfile.ZipFile, name: str) -> int:
-    return len(_read_rows(archive, name))
+    with archive.open(name) as raw, io.TextIOWrapper(raw, encoding="utf-8-sig", newline="") as text:
+        rows = csv.reader(text)
+        next(rows, None)
+        return sum(1 for _ in rows)
 
 
 def _count_values(rows: list[dict[str, str]], key: str) -> dict[str, int]:
@@ -49,4 +54,3 @@ def _count_values(rows: list[dict[str, str]], key: str) -> dict[str, int]:
         value = row.get(key, "")
         counts[value] = counts.get(value, 0) + 1
     return counts
-

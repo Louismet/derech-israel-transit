@@ -4,8 +4,13 @@ services:
       context: ../services/backend
     env_file:
       - ../services/backend/.env
+    environment:
+      OTP_GRAPHQL_URL: http://otp:8080/otp/gtfs/v1
+      OTP_ENABLED: "true"
     ports:
       - "8000:8000"
+    volumes:
+      - ../services/backend/data:/app/data:ro
     restart: unless-stopped
 
   otp:
@@ -15,7 +20,19 @@ services:
       JAVA_TOOL_OPTIONS: -Xmx10g
     volumes:
       - ./otp:/var/opentripplanner
+      - ../services/backend/data/otp-israel-mot-gtfs.zip:/var/opentripplanner/israel-mot-gtfs.zip:ro
+      - ../services/backend/data/israel-and-palestine.osm.pbf:/var/opentripplanner/israel-and-palestine.osm.pbf:ro
     ports:
       - "8080:8080"
     restart: unless-stopped
 
+  otp-build:
+    profiles: ["build"]
+    image: docker.io/opentripplanner/opentripplanner:2.9.0
+    command: ["--build", "--save"]
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx10g
+    volumes:
+      - ./otp:/var/opentripplanner
+      - ../services/backend/data/otp-israel-mot-gtfs.zip:/var/opentripplanner/israel-mot-gtfs.zip:ro
+      - ../services/backend/data/israel-and-palestine.osm.pbf:/var/opentripplanner/israel-and-palestine.osm.pbf:ro

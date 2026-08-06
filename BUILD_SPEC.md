@@ -85,6 +85,21 @@ Activation requires at least 500 resolved occurrences, 95% usable source coverag
 
 Each phase is isolated by shared versioned contracts and feature flags. A later phase cannot weaken an earlier phase's evidence guarantees.
 
+## Current implementation status
+
+| Phase | State | Verified now | Still required before phase completion |
+| --- | --- | --- | --- |
+| 1. Foundation | In progress | Versioned national GTFS and OSM sync, audited OTP derivative, shared contracts, PostGIS schema, source-health rules, fixtures | Ministry SIRI credential and fixed IPv4; deploy and verify Supabase ingestion |
+| 2. Navigator | In progress | Real national door-to-door routing verified for bus, Israel Railways, Jerusalem light rail, Tel Aviv light rail, and walking; arrive-by, walking limit, wheelchair preference | Real nearby-departure index, live SIRI overlay, native map and on-device route QA |
+| 3. Journey companion | Prototype | Active-journey UI and step contracts | Background location policy, push delivery, live rerouting, offline production cache |
+| 4. Passenger verification | Foundation | On-device eligibility, server time/proximity rules, privacy-safe report contract and schema | Authentication/attestation, persistence, rate limits, independent confirmations and expiry jobs |
+| 5. Accountability | Prototype | Reliability UI, schema and sample metrics | Resolved-outcome pipeline and production aggregates from observed journeys |
+| 6. Prediction shadow | Foundation | Conservative Beta-Binomial baseline and activation policy | Eight or more weeks of usable labels, feature jobs, time-split backtests and calibration |
+| 7. Controlled activation | Not started | Quality gates are specified | Sufficient shadow evidence and automatic rollback |
+| 8. Expansion | Not started | Scope is defined | Begin only after earlier release gates pass |
+
+Work is accepted only against the release gate for its own phase. Prototype screens never count as proof that their production data pipeline is complete.
+
 ## External requirements
 
 - Ministry SIRI developer credential tied to the production server's fixed IPv4.
@@ -94,4 +109,3 @@ Each phase is isolated by shared versioned contracts and feature flags. A later 
 - Privacy/legal review before public collection of reports or background location.
 
 Fare payment, QR validation, and Rav-Kav replacement are permanently out of scope.
-

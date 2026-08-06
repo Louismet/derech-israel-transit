@@ -95,6 +95,21 @@ class HealthResponse(BaseModel):
     status: str
     environment: str
     fixtureMode: bool
+    gtfsConfigured: bool
     siriConfigured: bool
+    otpConfigured: bool
     generatedAt: datetime
 
+
+class GtfsFeedStatus(BaseModel):
+    available: bool
+    fetchedAt: datetime | None = None
+    sha256: str | None = None
+    sizeBytes: int | None = None
+    sourceLastModified: str | None = None
+    agencies: int | None = None
+    routes: int | None = None
+    stops: int | None = None
+    trips: int | None = None
+    stopTimes: int | None = None
+    routeTypes: dict[str, int] = Field(default_factory=dict)

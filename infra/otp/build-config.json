@@ -1,9 +1,13 @@
 {
   "areaVisibility": true,
   "platformEntriesLinking": true,
-  "parentStopLinking": true,
-  "includeStopsUsedRealTimeInTransfers": true,
   "maxTransferDuration": "PT30M",
+  "osm": [
+    {
+      "source": "israel-and-palestine.osm.pbf",
+      "timeZone": "Asia/Jerusalem"
+    }
+  ],
   "transitFeeds": [
     {
       "type": "gtfs",
@@ -12,4 +16,3 @@
     }
   ]
 }
-

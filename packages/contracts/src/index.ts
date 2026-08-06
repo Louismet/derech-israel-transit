@@ -74,6 +74,13 @@ export interface NavigationLeg {
   status: EvidenceStatus;
   instruction: string;
   geometry?: Coordinate[];
+  steps?: NavigationStep[];
+}
+
+export interface NavigationStep {
+  instruction: string;
+  distanceMeters: number;
+  coordinate?: Coordinate;
 }
 
 export interface Itinerary {

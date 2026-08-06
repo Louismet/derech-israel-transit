@@ -1,8 +1,12 @@
+import json
 from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
+import transit_backend.main as main_module
+from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE
 from transit_backend.main import app
+from transit_backend.otp import OtpClient, OtpPlanError
 
 client = TestClient(app)
 
@@ -11,6 +15,51 @@ def test_health_discloses_fixture_mode() -> None:
     response = client.get("/v1/health")
     assert response.status_code == 200
     assert response.json()["fixtureMode"] is True
+    assert response.json()["otpConfigured"] is False
+
+
+def test_gtfs_feed_status_discloses_version_without_local_path(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    assert client.get("/v1/meta/feeds/gtfs").json() == {
+        "available": False,
+        "fetchedAt": None,
+        "sha256": None,
+        "sizeBytes": None,
+        "sourceLastModified": None,
+        "agencies": None,
+        "routes": None,
+        "stops": None,
+        "trips": None,
+        "stopTimes": None,
+        "routeTypes": {},
+    }
+
+    (tmp_path / CURRENT_ARCHIVE).write_bytes(b"validated elsewhere")
+    (tmp_path / METADATA_FILE).write_text(
+        json.dumps(
+            {
+                "fetched_at": "2026-08-06T20:08:59+00:00",
+                "sha256": "abc123",
+                "size_bytes": 145,
+                "source_last_modified": "Wed, 05 Aug 2026 17:03:50 GMT",
+                "summary": {
+                    "agencies": 36,
+                    "routes": 7184,
+                    "stops": 35253,
+                    "trips": 304682,
+                    "stop_times": 11222322,
+                    "route_types": {"0": 9, "2": 987, "3": 6166},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    status = client.get("/v1/meta/feeds/gtfs").json()
+    assert status["available"] is True
+    assert status["routes"] == 7184
+    assert status["routeTypes"]["2"] == 987
+    assert "path" not in status
 
 
 def test_navigation_contains_multiple_modes_and_evidence() -> None:
@@ -25,6 +74,26 @@ def test_navigation_contains_multiple_modes_and_evidence() -> None:
     legs = response.json()["itineraries"][0]["legs"]
     assert {leg["mode"] for leg in legs} == {"walk", "light_rail", "bus"}
     assert all("status" in leg for leg in legs)
+
+
+def test_live_router_failure_is_explicit_and_never_replaced_with_fixture(
+    monkeypatch,
+) -> None:
+    async def no_route(self, request):
+        del self, request
+        raise OtpPlanError("לא נמצא מסלול", status_code=422)
+
+    monkeypatch.setattr(main_module.settings, "otp_enabled", True)
+    monkeypatch.setattr(OtpClient, "plan", no_route)
+    response = client.post(
+        "/v1/navigation/plan",
+        json={
+            "origin": {"latitude": 32.07, "longitude": 34.78},
+            "destination": {"latitude": 31.78, "longitude": 35.22},
+        },
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": "לא נמצא מסלול"}
 
 
 def test_unsupported_light_rail_is_not_live() -> None:

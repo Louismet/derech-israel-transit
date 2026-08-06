@@ -1,17 +1,20 @@
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
+from .feed_sync import CURRENT_ARCHIVE, read_gtfs_metadata
 from .fixtures import capabilities, navigation_plan, nearby_points, reliability
 from .models import (
+    GtfsFeedStatus,
     HealthResponse,
     NavigationPlanRequest,
     ReportReceipt,
     ReportSubmission,
     SourceCapability,
 )
+from .otp import OtpClient, OtpPlanError
 from .reporting import evaluate_report
 
 settings = get_settings()
@@ -34,9 +37,32 @@ def health() -> HealthResponse:
     return HealthResponse(
         status="ok",
         environment=settings.environment,
-        fixtureMode=True,
+        fixtureMode=not settings.otp_enabled,
+        gtfsConfigured=(settings.gtfs_data_dir / CURRENT_ARCHIVE).exists(),
         siriConfigured=settings.siri_configured,
+        otpConfigured=settings.otp_enabled,
         generatedAt=datetime.now(UTC),
+    )
+
+
+@app.get("/v1/meta/feeds/gtfs", response_model=GtfsFeedStatus)
+def gtfs_feed_status() -> GtfsFeedStatus:
+    metadata = read_gtfs_metadata(settings.gtfs_data_dir)
+    if not metadata:
+        return GtfsFeedStatus(available=False)
+    summary = metadata["summary"]
+    return GtfsFeedStatus(
+        available=True,
+        fetchedAt=metadata["fetched_at"],
+        sha256=metadata["sha256"],
+        sizeBytes=metadata["size_bytes"],
+        sourceLastModified=metadata.get("source_last_modified"),
+        agencies=summary["agencies"],
+        routes=summary["routes"],
+        stops=summary["stops"],
+        trips=summary["trips"],
+        stopTimes=summary["stop_times"],
+        routeTypes=summary["route_types"],
     )
 
 
@@ -59,8 +85,12 @@ def arrivals(point_id: str) -> list[dict]:
 
 
 @app.post("/v1/navigation/plan")
-def plan_route(request: NavigationPlanRequest) -> dict:
-    del request
+async def plan_route(request: NavigationPlanRequest) -> dict:
+    if settings.otp_enabled:
+        try:
+            return await OtpClient(settings.otp_graphql_url).plan(request)
+        except OtpPlanError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
     return navigation_plan()
 
 
@@ -77,4 +107,3 @@ def submit_report(report: ReportSubmission) -> ReportReceipt:
 @app.get("/v1/meta/capabilities", response_model=list[SourceCapability])
 def source_capabilities() -> list[SourceCapability]:
     return [SourceCapability.model_validate(item) for item in capabilities()]
-
