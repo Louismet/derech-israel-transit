@@ -1,7 +1,11 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { ScrollView, Switch, Text, View } from 'react-native';
 
+import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
 import { useStorage } from '@/hooks/use-storage';
+import { clearTransitCache, TRANSIT_CACHE_MAX_AGE_HOURS } from '@/offline/transit-cache';
 import { colors } from '@/theme/colors';
 
 function SettingRow({ label, helper, value, setValue }: { label: string; helper: string; value: boolean; setValue: (value: boolean) => void }) {
@@ -17,9 +21,16 @@ function SettingRow({ label, helper, value, setValue }: { label: string; helper:
 }
 
 export function SettingsScreen() {
+  const queryClient = useQueryClient();
   const [savedWarnings, setSavedWarnings] = useStorage('settings.savedWarnings', true);
   const [accessibility, setAccessibility] = useStorage('settings.accessibility', false);
   const [anonymousAnalytics, setAnonymousAnalytics] = useStorage('settings.analytics', false);
+  const [cacheMessage, setCacheMessage] = useState<string>();
+
+  async function clearOfflineData() {
+    await clearTransitCache(queryClient);
+    setCacheMessage('המידע השמור נמחק מהמכשיר');
+  }
 
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 16 }}>
@@ -49,6 +60,15 @@ export function SettingsScreen() {
         <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 22, textAlign: 'right' }}>
           מיקום מדויק משמש באופן רגעי לתכנון מסלול ולאימות קרבה לתחנה. השרת מקבל בדיווח רק טווח מרחק, רמת דיוק, תחנה ושעה. אין יומן תנועה אישי.
         </Text>
+        <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 22, textAlign: 'right' }}>
+          מסלולים ותחנות אחרונים יכולים להישמר רק במכשיר עד {TRANSIT_CACHE_MAX_AGE_HOURS} שעות כדי לעבוד בזמן ניתוק. הם אינם נשלחים לחשבון או לשרת אחר.
+        </Text>
+        <PrimaryButton secondary onPress={() => void clearOfflineData()}>מחיקת מידע תחבורתי שמור</PrimaryButton>
+        {cacheMessage ? (
+          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+            {cacheMessage}
+          </Text>
+        ) : null}
       </SectionCard>
 
       <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'center' }}>דרך 0.1 · סביבת בטא עם נתוני הדגמה</Text>

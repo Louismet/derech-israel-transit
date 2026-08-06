@@ -1,13 +1,16 @@
 import { Platform, ScrollView, Text, View } from 'react-native';
 
+import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { MetricCard } from '@/components/metric-card';
 import { SectionCard } from '@/components/section-card';
 import { reportCopy } from '@/content/he';
+import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { useIssuePatterns, useNearby, useReliability } from '@/hooks/use-transit-data';
 import { colors } from '@/theme/colors';
 
 export function ReliabilityScreen() {
+  const online = useOnlineStatus();
   const nearby = useNearby();
   const routeId = nearby.data?.flatMap((point) => point.arrivals).find((arrival) => arrival.routeId)?.routeId;
   const query = useReliability(routeId);
@@ -17,10 +20,14 @@ export function ReliabilityScreen() {
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ padding: 18, paddingTop: Platform.OS === 'web' ? 82 : 18, paddingBottom: 40, gap: 16 }}>
+      <OfflineDataNotice
+        online={online}
+        updatedAt={Math.max(nearby.dataUpdatedAt, query.dataUpdatedAt, issues.dataUpdatedAt) || undefined}
+      />
       {nearby.isLoading || query.isLoading || issues.isLoading ? <LoadingState label="מחשבים תמונת אמינות…" /> : null}
-      {nearby.error ? <ErrorState message={nearby.error.message} retry={() => void nearby.refetch()} /> : null}
-      {query.error ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
-      {issues.error ? <ErrorState message={issues.error.message} retry={() => void issues.refetch()} /> : null}
+      {nearby.error && !nearby.data ? <ErrorState message={nearby.error.message} retry={() => void nearby.refetch()} /> : null}
+      {query.error && !query.data ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
+      {issues.error && !issues.data ? <ErrorState message={issues.error.message} retry={() => void issues.refetch()} /> : null}
       {data ? (
         <>
           <SectionCard eyebrow={`${data.operator} · ${data.periodLabel}`}>

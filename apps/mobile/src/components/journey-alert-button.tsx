@@ -5,11 +5,15 @@ import { Pressable, Text, View } from 'react-native';
 import { createJourneyAlert } from '@/notifications/journey-alerts';
 import { colors } from '@/theme/colors';
 
-export function JourneyAlertButton({ arrival }: { arrival: Arrival }) {
+export function JourneyAlertButton({ arrival, online }: { arrival: Arrival; online: boolean }) {
   const [message, setMessage] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   async function onPress() {
+    if (!online) {
+      setMessage('צריך חיבור לרשת כדי לשמור התראת נסיעה');
+      return;
+    }
     setBusy(true);
     try {
       const result = await createJourneyAlert(arrival);
@@ -26,12 +30,12 @@ export function JourneyAlertButton({ arrival }: { arrival: Arrival }) {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`התראה חמש דקות לפני קו ${arrival.line}`}
-        disabled={busy}
+        disabled={busy || !online}
         onPress={() => void onPress()}
         style={{ paddingVertical: 6, paddingHorizontal: 9 }}
       >
         <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
-          {busy ? 'שומרים…' : 'התראה 5 דקות לפני'}
+          {busy ? 'שומרים…' : online ? 'התראה 5 דקות לפני' : 'התראה דורשת חיבור'}
         </Text>
       </Pressable>
       {message ? (

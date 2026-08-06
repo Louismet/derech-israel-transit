@@ -1,12 +1,15 @@
 import { router } from 'expo-router';
 import { ScrollView, Text, View } from 'react-native';
 
+import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { RouteCard } from '@/components/route-card';
+import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { defaultCoordinate, usePlan } from '@/hooks/use-transit-data';
 import { colors } from '@/theme/colors';
 
 export function ResultsScreen() {
+  const online = useOnlineStatus();
   const query = usePlan({
     origin: defaultCoordinate,
     destination: { latitude: 32.0542, longitude: 34.7519 },
@@ -19,8 +22,9 @@ export function ResultsScreen() {
         <Text selectable style={{ color: colors.label, fontSize: 21, fontWeight: '800', textAlign: 'right' }}>המיקום שלי ← יפו העתיקה</Text>
         <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>עכשיו · אוטובוס, רכבת קלה והליכה</Text>
       </View>
+      <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
       {query.isLoading ? <LoadingState label="מחשבים מסלולים והחלפות…" /> : null}
-      {query.error ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
+      {query.error && !query.data ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
       {query.data?.itineraries.map((itinerary) => (
         <RouteCard key={itinerary.id} itinerary={itinerary} onPress={() => router.push({ pathname: '/active-trip', params: { id: itinerary.id } })} />
       ))}

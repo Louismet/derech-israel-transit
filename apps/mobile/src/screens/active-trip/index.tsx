@@ -2,15 +2,19 @@ import { Link, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
 import { RouteLeg } from '@/components/route-leg';
+import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
+import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { defaultCoordinate, usePlan } from '@/hooks/use-transit-data';
 import { colors, modeColors } from '@/theme/colors';
 
 export function ActiveTripScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
   const [step, setStep] = useState(0);
+  const online = useOnlineStatus();
   const query = usePlan({
     origin: defaultCoordinate,
     destination: { latitude: 32.0542, longitude: 34.7519 },
@@ -21,10 +25,19 @@ export function ActiveTripScreen() {
   );
   const currentLeg = itinerary?.legs[Math.min(step, (itinerary?.legs.length ?? 1) - 1)];
 
-  if (!itinerary || !currentLeg) return null;
+  if (!itinerary || !currentLeg) {
+    return (
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 16 }}>
+        <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
+        {query.isLoading ? <LoadingState label="טוענים את הנסיעה…" /> : null}
+        {query.error ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
+      </ScrollView>
+    );
+  }
 
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 16 }}>
+      <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
       <View style={{
         height: 185,
         borderRadius: 24,

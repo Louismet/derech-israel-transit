@@ -98,6 +98,12 @@ Favourite stops are stored only on the passenger's device and work without an ac
 
 Server alerts are fail-closed until `ALERTS_ENABLED=true`, `SCHEDULE_INDEX_ENABLED=true`, an `ALERT_ACTOR_HASH_KEY` of at least 32 characters, and a Fernet `PUSH_TOKEN_ENCRYPTION_KEY` are configured. Push tokens are encrypted at rest, actor tokens are HMAC-hashed, and no passenger location is stored. Generate the encryption key with the same Fernet command used for SIRI raw audit encryption. Set `EXPO_ACCESS_TOKEN` if Expo push access security is enabled, then run exactly one delivery worker with `docker compose -f infra/docker-compose.yml --profile alerts up`. Each subscription is tied to a server-validated future GTFS stop event, limited per device, and expires naturally after its scheduled time.
 
+## Offline behavior
+
+Successful nearby, route, reliability and issue-pattern queries are cached only on the passenger's device for up to six hours. A restored result is refetched immediately when connectivity returns. While offline, the app shows the cache timestamp, replaces every arrival's evidence with `data_unavailable`, removes observation time and confidence, and disables server-backed journey alerts and passenger reports. Reports are never queued for later delivery because a delayed report could be mistaken for a current event.
+
+The cache can include the recent route request and therefore remains device-local; it is never uploaded as an account history. The passenger can delete all cached transit queries from Settings without removing favourites or preferences. Static Web rendering creates no server-side cache and activates persistence only in the browser.
+
 ## Verification
 
 ```powershell

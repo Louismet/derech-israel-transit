@@ -5,9 +5,11 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from '
 
 import { api } from '@/api/client';
 import { ArrivalRow } from '@/components/arrival-row';
+import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
 import { reportCopy } from '@/content/he';
+import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
 import { defaultCoordinate, useNearby, useSubmitReport } from '@/hooks/use-transit-data';
 import { colors } from '@/theme/colors';
 
@@ -22,13 +24,24 @@ export function ReportScreen() {
   const [selectedType, setSelectedType] = useState<ReportType>('arrived');
   const [selectedArrivalId, setSelectedArrivalId] = useState<string>();
   const [localError, setLocalError] = useState<string>();
+  const online = useOnlineStatus();
 
-  const choices = useMemo(() => nearby.data?.flatMap((point) => point.arrivals.map((arrival) => ({ point, arrival }))) ?? [], [nearby.data]);
+  const choices = useMemo(
+    () => nearby.data?.flatMap((point) => point.arrivals.map((arrival) => ({
+      point,
+      arrival: arrivalWithoutLiveEvidence(arrival, online),
+    }))) ?? [],
+    [nearby.data, online],
+  );
   const selected = choices.find(({ arrival }) => arrival.id === selectedArrivalId) ?? choices[0];
 
   async function submit() {
     if (!selected) return;
     setLocalError(undefined);
+    if (!online) {
+      setLocalError('צריך חיבור לרשת בזמן הדיווח כדי לאמת שעה, נסיעה וקרבה לתחנה.');
+      return;
+    }
     let coordinate = defaultCoordinate;
     let accuracy = 20;
     if (!api.fixtureMode) {
@@ -61,6 +74,8 @@ export function ReportScreen() {
           נשמור רק טווח מרחק מהתחנה, דיוק ושעת הדיווח. אדם אחד לא יכול לבטל נסיעה.
         </Text>
       </View>
+
+      <OfflineDataNotice online={online} updatedAt={nearby.dataUpdatedAt || undefined} />
 
       <SectionCard title="על איזו נסיעה מדווחים?">
         {choices.slice(0, 3).map(({ arrival }) => (
@@ -109,9 +124,14 @@ export function ReportScreen() {
             );
           })}
         </View>
-        <PrimaryButton disabled={!selected || mutation.isPending} onPress={() => void submit()}>
+        <PrimaryButton disabled={!selected || mutation.isPending || !online} onPress={() => void submit()}>
           {mutation.isPending ? 'בודקים מיקום…' : 'שליחת דיווח'}
         </PrimaryButton>
+        {!online ? (
+          <Text selectable style={{ color: colors.amber, fontWeight: '800', textAlign: 'right' }}>
+            דיווחים אינם נשמרים בתור ללא חיבור, כדי שלא יגיעו מאוחר וייראו כאירוע נוכחי.
+          </Text>
+        ) : null}
         {mutation.isPending ? <ActivityIndicator color={colors.primary} /> : null}
         {localError ? <Text selectable style={{ color: colors.red, textAlign: 'right' }}>{localError}</Text> : null}
         {mutation.data ? (

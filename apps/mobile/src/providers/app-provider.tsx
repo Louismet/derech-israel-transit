@@ -1,7 +1,15 @@
 import NetInfo from '@react-native-community/netinfo';
-import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { QueryClient, onlineManager } from '@tanstack/react-query';
+import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { type PropsWithChildren, useState } from 'react';
 import { Platform } from 'react-native';
+
+import {
+  shouldPersistTransitQuery,
+  TRANSIT_CACHE_BUSTER,
+  TRANSIT_CACHE_MAX_AGE_MS,
+  transitPersister,
+} from '@/offline/transit-cache';
 
 onlineManager.setEventListener((setOnline) =>
   NetInfo.addEventListener((state) => setOnline(state.isConnected ?? true)),
@@ -33,5 +41,17 @@ export function AppProvider({ children }: PropsWithChildren) {
     },
   }));
 
-  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  return (
+    <PersistQueryClientProvider
+      client={queryClient}
+      persistOptions={{
+        persister: transitPersister,
+        buster: TRANSIT_CACHE_BUSTER,
+        maxAge: TRANSIT_CACHE_MAX_AGE_MS,
+        dehydrateOptions: { shouldDehydrateQuery: shouldPersistTransitQuery },
+      }}
+    >
+      {children}
+    </PersistQueryClientProvider>
+  );
 }

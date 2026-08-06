@@ -3,8 +3,10 @@ import { useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { ArrivalRow } from '@/components/arrival-row';
+import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
+import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
 import { useNearby } from '@/hooks/use-transit-data';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
 import { colors } from '@/theme/colors';
@@ -14,6 +16,7 @@ export function HomeScreen() {
   const [destination, setDestination] = useState('יפו העתיקה');
   const nearby = useNearby();
   const { favorites } = useFavoriteStops();
+  const online = useOnlineStatus();
   const firstArrival = nearby.data?.[0]?.arrivals[0];
 
   return (
@@ -29,6 +32,8 @@ export function HomeScreen() {
           לא רק מתי אמור להגיע.{`\n`}מה באמת קורה בדרך.
         </Text>
       </View>
+
+      <OfflineDataNotice online={online} updatedAt={nearby.dataUpdatedAt || undefined} />
 
       <SectionCard>
         <View style={{ gap: 10 }}>
@@ -88,7 +93,7 @@ export function HomeScreen() {
 
       {firstArrival ? (
         <SectionCard title="היציאה הקרובה אליך" eyebrow="180 מטר ממך">
-          <ArrivalRow arrival={firstArrival} />
+          <ArrivalRow arrival={arrivalWithoutLiveEvidence(firstArrival, online)} />
           <Link href="/(tabs)/(nearby)" asChild>
             <Pressable><Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>כל התחנות בסביבה ←</Text></Pressable>
           </Link>
