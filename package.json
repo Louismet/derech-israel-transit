@@ -1,0 +1,16 @@
+{
+  "name": "israel-transit",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.16.0",
+  "scripts": {
+    "dev": "pnpm --dir apps/mobile start",
+    "dev:mobile": "pnpm --dir apps/mobile start",
+    "dev:web": "pnpm --dir apps/mobile web",
+    "export:web": "pnpm --dir apps/mobile exec expo export --platform web",
+    "lint": "pnpm --dir apps/mobile lint",
+    "typecheck": "pnpm --dir apps/mobile typecheck",
+    "test:mobile": "pnpm --dir apps/mobile test",
+    "check": "pnpm lint && pnpm typecheck && pnpm test:mobile"
+  }
+}

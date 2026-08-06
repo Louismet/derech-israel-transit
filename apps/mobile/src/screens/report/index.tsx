@@ -1,0 +1,129 @@
+import type { Arrival, ReportType } from '@derech/contracts';
+import * as Location from 'expo-location';
+import { useMemo, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+
+import { api } from '@/api/client';
+import { ArrivalRow } from '@/components/arrival-row';
+import { PrimaryButton } from '@/components/primary-button';
+import { SectionCard } from '@/components/section-card';
+import { reportCopy } from '@/content/he';
+import { defaultCoordinate, useNearby, useSubmitReport } from '@/hooks/use-transit-data';
+import { colors } from '@/theme/colors';
+import { distanceMeters } from '@/utils/geo';
+
+const reportTypes: ReportType[] = [
+  'arrived', 'did_not_arrive', 'passed_without_stopping', 'completely_full',
+  'wrong_prediction', 'wrong_stop_or_platform', 'route_changed', 'accessibility_problem',
+];
+
+export function ReportScreen() {
+  const nearby = useNearby();
+  const mutation = useSubmitReport();
+  const [selectedType, setSelectedType] = useState<ReportType>('arrived');
+  const [selectedArrivalId, setSelectedArrivalId] = useState<string>();
+  const [localError, setLocalError] = useState<string>();
+
+  const choices = useMemo(() => nearby.data?.flatMap((point) => point.arrivals.map((arrival) => ({ point, arrival }))) ?? [], [nearby.data]);
+  const selected = choices.find(({ arrival }) => arrival.id === selectedArrivalId) ?? choices[0];
+
+  async function submit() {
+    if (!selected) return;
+    setLocalError(undefined);
+    let coordinate = defaultCoordinate;
+    let accuracy = 20;
+    if (!api.fixtureMode) {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) {
+        setLocalError('נדרש מיקום בזמן הדיווח. המיקום המדויק לא נשמר.');
+        return;
+      }
+      const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      coordinate = { latitude: current.coords.latitude, longitude: current.coords.longitude };
+      accuracy = current.coords.accuracy ?? 500;
+    }
+    mutation.mutate({
+      journeyPointId: selected.arrival.journeyPointId,
+      type: selectedType,
+      occurredAt: new Date().toISOString(),
+      expectedAt: selected.arrival.expectedAt,
+      horizontalAccuracyMeters: accuracy,
+      proximityMeters: api.fixtureMode ? 25 : distanceMeters(coordinate, selected.point.coordinate),
+    });
+  }
+
+  return (
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{ padding: 18, paddingTop: Platform.OS === 'web' ? 82 : 18, paddingBottom: 40, gap: 16 }}>
+      <View style={{ backgroundColor: colors.primarySoft, borderRadius: 18, borderCurve: 'continuous', padding: 14, gap: 4 }}>
+        <Text selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>המיקום בודק זכאות — ולא נשמר</Text>
+        <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>
+          נשמור רק טווח מרחק מהתחנה, דיוק ושעת הדיווח. אדם אחד לא יכול לבטל נסיעה.
+        </Text>
+      </View>
+
+      <SectionCard title="על איזו נסיעה מדווחים?">
+        {choices.slice(0, 3).map(({ arrival }) => (
+          <Pressable
+            key={arrival.id}
+            onPress={() => setSelectedArrivalId(arrival.id)}
+            style={{
+              borderWidth: arrival.id === selected?.arrival.id ? 2 : 1,
+              borderColor: arrival.id === selected?.arrival.id ? colors.primary : colors.separator,
+              borderRadius: 18,
+              borderCurve: 'continuous',
+              paddingHorizontal: 12,
+            }}>
+            <ArrivalRow arrival={arrival as Arrival} />
+          </Pressable>
+        ))}
+      </SectionCard>
+
+      <SectionCard title="מה ראיתם?">
+        <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 9 }}>
+          {reportTypes.map((type) => {
+            const active = type === selectedType;
+            return (
+              <Pressable
+                key={type}
+                onPress={() => setSelectedType(type)}
+                style={({ pressed }) => ({
+                  width: '48%',
+                  minHeight: 78,
+                  padding: 12,
+                  borderRadius: 17,
+                  borderCurve: 'continuous',
+                  borderWidth: active ? 2 : 1,
+                  borderColor: active ? colors.primary : colors.separator,
+                  backgroundColor: active ? colors.primarySoft : colors.elevated,
+                  opacity: pressed ? 0.8 : 1,
+                  gap: 5,
+                })}>
+                <Text selectable style={{ color: active ? colors.primary : colors.label, fontWeight: '800', textAlign: 'right' }}>
+                  {reportCopy[type].label}
+                </Text>
+                <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, lineHeight: 15, textAlign: 'right' }}>
+                  {reportCopy[type].helper}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <PrimaryButton disabled={!selected || mutation.isPending} onPress={() => void submit()}>
+          {mutation.isPending ? 'בודקים מיקום…' : 'שליחת דיווח'}
+        </PrimaryButton>
+        {mutation.isPending ? <ActivityIndicator color={colors.primary} /> : null}
+        {localError ? <Text selectable style={{ color: colors.red, textAlign: 'right' }}>{localError}</Text> : null}
+        {mutation.data ? (
+          <View style={{ backgroundColor: mutation.data.accepted ? colors.primarySoft : colors.redSoft, borderRadius: 16, padding: 13 }}>
+            <Text selectable style={{ color: mutation.data.accepted ? colors.primary : colors.red, fontWeight: '800', textAlign: 'right' }}>
+              {mutation.data.message}
+            </Text>
+          </View>
+        ) : null}
+        {mutation.error ? <Text selectable style={{ color: colors.red, textAlign: 'right' }}>{mutation.error.message}</Text> : null}
+      </SectionCard>
+    </ScrollView>
+  );
+}

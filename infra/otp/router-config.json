@@ -1,0 +1,29 @@
+{
+  "routingDefaults": {
+    "walkSpeed": 1.25,
+    "walkReluctance": 2.0,
+    "transferSlack": "PT3M",
+    "boardSlackForMode": {
+      "rail": "PT5M"
+    },
+    "maxDirectStreetDuration": "PT30M",
+    "itineraryFilters": {
+      "debug": "limit-to-search-window"
+    }
+  },
+  "updaters": [
+    {
+      "type": "stop-time-updater",
+      "feedId": "israel-mot",
+      "url": "http://api:8000/internal/gtfs-rt/trip-updates",
+      "frequencySec": 60
+    },
+    {
+      "type": "vehicle-positions",
+      "feedId": "israel-mot",
+      "url": "http://api:8000/internal/gtfs-rt/vehicle-positions",
+      "frequencySec": 60
+    }
+  ]
+}
+

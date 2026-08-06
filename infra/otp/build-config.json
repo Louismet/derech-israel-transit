@@ -1,0 +1,15 @@
+{
+  "areaVisibility": true,
+  "platformEntriesLinking": true,
+  "parentStopLinking": true,
+  "includeStopsUsedRealTimeInTransfers": true,
+  "maxTransferDuration": "PT30M",
+  "transitFeeds": [
+    {
+      "type": "gtfs",
+      "feedId": "israel-mot",
+      "source": "israel-mot-gtfs.zip"
+    }
+  ]
+}
+

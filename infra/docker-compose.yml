@@ -1,0 +1,21 @@
+services:
+  api:
+    build:
+      context: ../services/backend
+    env_file:
+      - ../services/backend/.env
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  otp:
+    image: docker.io/opentripplanner/opentripplanner:2.9.0
+    command: ["--load", "--serve"]
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx10g
+    volumes:
+      - ./otp:/var/opentripplanner
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+

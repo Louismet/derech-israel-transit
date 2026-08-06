@@ -1,0 +1,142 @@
+export type TransitMode = 'walk' | 'bus' | 'rail' | 'light_rail';
+
+export type EvidenceStatus =
+  | 'live'
+  | 'confirmed'
+  | 'scheduled_only'
+  | 'higher_risk'
+  | 'likely_not_arriving'
+  | 'data_unavailable'
+  | 'learning';
+
+export type FeedHealth = 'healthy' | 'delayed' | 'outage' | 'unsupported';
+
+export type ReportType =
+  | 'arrived'
+  | 'did_not_arrive'
+  | 'passed_without_stopping'
+  | 'completely_full'
+  | 'wrong_prediction'
+  | 'wrong_stop_or_platform'
+  | 'route_changed'
+  | 'accessibility_problem';
+
+export interface Coordinate {
+  latitude: number;
+  longitude: number;
+}
+
+export interface PlaceSummary {
+  id: string;
+  name: string;
+  secondaryName?: string;
+  coordinate: Coordinate;
+  kind: 'place' | 'stop' | 'station';
+}
+
+export interface Arrival {
+  id: string;
+  journeyPointId: string;
+  mode: Exclude<TransitMode, 'walk'>;
+  line: string;
+  destination: string;
+  scheduledAt: string;
+  expectedAt: string;
+  minutes: number;
+  status: EvidenceStatus;
+  feedHealth: FeedHealth;
+  sourceLabel: string;
+  observedAt?: string;
+  platform?: string;
+  crowding?: 'unknown' | 'seats' | 'standing' | 'full';
+  confidence?: number;
+}
+
+export interface NearbyPoint extends PlaceSummary {
+  distanceMeters: number;
+  modes: Exclude<TransitMode, 'walk'>[];
+  arrivals: Arrival[];
+}
+
+export interface NavigationLeg {
+  id: string;
+  mode: TransitMode;
+  line?: string;
+  color?: string;
+  from: string;
+  to: string;
+  direction?: string;
+  departureAt: string;
+  arrivalAt: string;
+  durationMinutes: number;
+  walkingMeters?: number;
+  platform?: string;
+  status: EvidenceStatus;
+  instruction: string;
+  geometry?: Coordinate[];
+}
+
+export interface Itinerary {
+  id: string;
+  label: 'recommended' | 'fastest' | 'fewest_transfers' | 'least_walking' | 'accessible';
+  departureAt: string;
+  arrivalAt: string;
+  durationMinutes: number;
+  walkingMinutes: number;
+  transfers: number;
+  reliabilityScore?: number;
+  transferRisk: 'low' | 'medium' | 'high' | 'unknown';
+  reason: string;
+  legs: NavigationLeg[];
+}
+
+export interface NavigationPlanRequest {
+  origin: Coordinate;
+  destination: Coordinate;
+  departureAt?: string;
+  arriveBy?: boolean;
+  accessible?: boolean;
+  maxWalkingMeters?: number;
+}
+
+export interface NavigationPlanResponse {
+  generatedAt: string;
+  sourceHealth: FeedHealth;
+  itineraries: Itinerary[];
+}
+
+export interface ReliabilityMetric {
+  label: string;
+  value: number;
+  unit: 'percent' | 'minutes' | 'count';
+  trend?: number;
+}
+
+export interface ReliabilitySummary {
+  lineId: string;
+  lineLabel: string;
+  operator: string;
+  mode: Exclude<TransitMode, 'walk'>;
+  periodLabel: string;
+  sampleSize: number;
+  coveragePercent: number;
+  metrics: ReliabilityMetric[];
+  byHour: Array<{ hour: number; observedPercent: number; medianDelayMinutes: number }>;
+}
+
+export interface ReportSubmission {
+  journeyPointId: string;
+  type: ReportType;
+  occurredAt: string;
+  horizontalAccuracyMeters: number;
+  proximityMeters: number;
+  expectedAt?: string;
+}
+
+export interface ReportReceipt {
+  id: string;
+  accepted: boolean;
+  strength: 'rejected' | 'weak' | 'eligible' | 'strong';
+  message: string;
+  expiresAt?: string;
+}

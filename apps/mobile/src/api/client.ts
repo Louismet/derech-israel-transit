@@ -1,0 +1,90 @@
+import type {
+  Coordinate,
+  NearbyPoint,
+  NavigationPlanRequest,
+  NavigationPlanResponse,
+  ReliabilitySummary,
+  ReportReceipt,
+  ReportSubmission,
+} from '@derech/contracts';
+import { fetch } from 'expo/fetch';
+
+import { fixtureNearby, fixturePlan, fixtureReliability } from '@/data/fixtures';
+
+const API_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '');
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (!API_URL) throw new ApiError('Fixture mode', 0, 'FIXTURE_MODE');
+  try {
+    const response = await fetch(`${API_URL}${path}`, init);
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({})) as { detail?: string; message?: string };
+      throw new ApiError(body.detail ?? body.message ?? 'הבקשה נכשלה', response.status, 'HTTP_ERROR');
+    }
+    return await response.json() as T;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError('אין כרגע חיבור לשירות', 0, 'NETWORK_ERROR');
+  }
+}
+
+export const api = {
+  fixtureMode: !API_URL,
+
+  async nearby(coordinate: Coordinate, signal?: AbortSignal): Promise<NearbyPoint[]> {
+    if (!API_URL) return fixtureNearby;
+    const params = new URLSearchParams({
+      latitude: String(coordinate.latitude),
+      longitude: String(coordinate.longitude),
+      radius_meters: '1200',
+    });
+    return request<NearbyPoint[]>(`/v1/nearby?${params}`, { signal });
+  },
+
+  async plan(body: NavigationPlanRequest, signal?: AbortSignal): Promise<NavigationPlanResponse> {
+    if (!API_URL) return fixturePlan;
+    return request<NavigationPlanResponse>('/v1/navigation/plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+  },
+
+  async reliability(lineId: string, signal?: AbortSignal): Promise<ReliabilitySummary> {
+    if (!API_URL) return fixtureReliability;
+    return request<ReliabilitySummary>(`/v1/reliability/${encodeURIComponent(lineId)}`, { signal });
+  },
+
+  async submitReport(body: ReportSubmission): Promise<ReportReceipt> {
+    if (!API_URL) {
+      const accepted = body.horizontalAccuracyMeters <= 100 && body.proximityMeters <= 250;
+      return {
+        id: `fixture-${Date.now()}`,
+        accepted,
+        strength: accepted ? 'eligible' : 'rejected',
+        message: accepted
+          ? 'הדיווח נקלט ויתחזק אם נוסעים נוספים יאשרו אותו'
+          : 'אפשר לדווח רק עם מיקום מדויק ליד התחנה',
+        expiresAt: accepted ? new Date(Date.now() + 30 * 60_000).toISOString() : undefined,
+      };
+    }
+    return request<ReportReceipt>('/v1/reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  },
+};
+

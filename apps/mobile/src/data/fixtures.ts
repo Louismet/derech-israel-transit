@@ -1,0 +1,136 @@
+import type {
+  NearbyPoint,
+  NavigationPlanResponse,
+  ReliabilitySummary,
+} from '@derech/contracts';
+
+const now = new Date();
+const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000).toISOString();
+
+export const fixtureNearby: NearbyPoint[] = [
+  {
+    id: 'stop-arlozorov-terminal',
+    name: 'מסוף ארלוזורוב',
+    secondaryName: 'תל אביב–יפו',
+    coordinate: { latitude: 32.0838, longitude: 34.7967 },
+    kind: 'stop',
+    distanceMeters: 180,
+    modes: ['bus'],
+    arrivals: [
+      {
+        id: 'arrival-480', journeyPointId: 'jp-480-01', mode: 'bus', line: '480',
+        destination: 'ירושלים — התחנה המרכזית', scheduledAt: at(4), expectedAt: at(6),
+        minutes: 6, status: 'live', feedHealth: 'healthy',
+        sourceLabel: 'מיקום רכב ממשרד התחבורה', observedAt: at(0), crowding: 'standing',
+        confidence: 0.94,
+      },
+      {
+        id: 'arrival-66', journeyPointId: 'jp-66-02', mode: 'bus', line: '66',
+        destination: 'פתח תקווה', scheduledAt: at(12), expectedAt: at(12), minutes: 12,
+        status: 'scheduled_only', feedHealth: 'healthy', sourceLabel: 'לוח זמנים — אין אות חי',
+        crowding: 'unknown',
+      },
+    ],
+  },
+  {
+    id: 'station-savidor-center',
+    name: 'תל אביב סבידור מרכז',
+    secondaryName: 'רכבת ישראל',
+    coordinate: { latitude: 32.0834, longitude: 34.7982 },
+    kind: 'station',
+    distanceMeters: 320,
+    modes: ['rail'],
+    arrivals: [
+      {
+        id: 'arrival-rail-haifa', journeyPointId: 'jp-rail-31', mode: 'rail', line: 'רכבת',
+        destination: 'נהריה', scheduledAt: at(9), expectedAt: at(11), minutes: 11,
+        status: 'live', feedHealth: 'healthy', sourceLabel: 'עדכון רכבת ישראל',
+        observedAt: at(-1), platform: '2', confidence: 0.97,
+      },
+    ],
+  },
+  {
+    id: 'station-arlazorov-red',
+    name: 'ארלוזורוב',
+    secondaryName: 'הקו האדום',
+    coordinate: { latitude: 32.0829, longitude: 34.7957 },
+    kind: 'station',
+    distanceMeters: 390,
+    modes: ['light_rail'],
+    arrivals: [
+      {
+        id: 'arrival-red-line', journeyPointId: 'jp-red-11', mode: 'light_rail', line: 'R1',
+        destination: 'פתח תקווה מרכז', scheduledAt: at(5), expectedAt: at(5), minutes: 5,
+        status: 'data_unavailable', feedHealth: 'unsupported',
+        sourceLabel: 'לוח זמנים — מקור חי אינו זמין',
+      },
+    ],
+  },
+];
+
+export const fixturePlan: NavigationPlanResponse = {
+  generatedAt: at(0),
+  sourceHealth: 'healthy',
+  itineraries: [
+    {
+      id: 'route-recommended', label: 'recommended', departureAt: at(3), arrivalAt: at(31),
+      durationMinutes: 28, walkingMinutes: 7, transfers: 1, reliabilityScore: 91,
+      transferRisk: 'low', reason: 'האיזון הטוב ביותר בין זמן, הליכה ואמינות',
+      legs: [
+        {
+          id: 'leg-walk-1', mode: 'walk', from: 'המיקום שלך', to: 'תחנת יהודית',
+          departureAt: at(3), arrivalAt: at(9), durationMinutes: 6, walkingMeters: 430,
+          status: 'live', instruction: 'לכו 430 מטר לכניסה B של תחנת יהודית',
+        },
+        {
+          id: 'leg-red-1', mode: 'light_rail', line: 'R1', color: '#D32F2F', from: 'יהודית',
+          to: 'אליפלט', direction: 'בת ים', departureAt: at(11), arrivalAt: at(23),
+          durationMinutes: 12, status: 'scheduled_only', instruction: 'עלו על הקו האדום לכיוון בת ים',
+        },
+        {
+          id: 'leg-bus-1', mode: 'bus', line: '44', color: '#2878C8', from: 'אליפלט',
+          to: 'יפו העתיקה', direction: 'מסוף כרמלית', departureAt: at(25), arrivalAt: at(31),
+          durationMinutes: 6, status: 'live', instruction: 'עלו על קו 44 ורדו אחרי 4 תחנות',
+        },
+      ],
+    },
+    {
+      id: 'route-fewer-transfers', label: 'fewest_transfers', departureAt: at(7), arrivalAt: at(42),
+      durationMinutes: 35, walkingMinutes: 9, transfers: 0, reliabilityScore: 86,
+      transferRisk: 'low', reason: 'קו אחד בלבד — פחות סיכון להחמצת החלפה',
+      legs: [
+        {
+          id: 'leg-walk-2', mode: 'walk', from: 'המיקום שלך', to: 'דרך בגין / החשמונאים',
+          departureAt: at(7), arrivalAt: at(16), durationMinutes: 9, walkingMeters: 650,
+          status: 'live', instruction: 'לכו 650 מטר לתחנה בדרך בגין',
+        },
+        {
+          id: 'leg-bus-2', mode: 'bus', line: '18', color: '#2878C8',
+          from: 'דרך בגין / החשמונאים', to: 'יפו העתיקה', direction: 'מסוף וולפסון',
+          departureAt: at(18), arrivalAt: at(42), durationMinutes: 24, status: 'confirmed',
+          instruction: 'עלו על קו 18; נוסעים אישרו שהגיע',
+        },
+      ],
+    },
+  ],
+};
+
+export const fixtureReliability: ReliabilitySummary = {
+  lineId: '480', lineLabel: '480', operator: 'אגד', mode: 'bus',
+  periodLabel: '28 הימים האחרונים', sampleSize: 1248, coveragePercent: 96.4,
+  metrics: [
+    { label: 'נסיעות שנצפו', value: 94.1, unit: 'percent', trend: 1.2 },
+    { label: 'איחור חציוני', value: 4.2, unit: 'minutes', trend: -0.6 },
+    { label: 'מועמדות לרפאים', value: 17, unit: 'count', trend: -3 },
+    { label: 'דיווחי עומס מלא', value: 23, unit: 'count', trend: 4 },
+  ],
+  byHour: [
+    { hour: 7, observedPercent: 96, medianDelayMinutes: 3.1 },
+    { hour: 8, observedPercent: 91, medianDelayMinutes: 6.8 },
+    { hour: 9, observedPercent: 93, medianDelayMinutes: 5.4 },
+    { hour: 16, observedPercent: 95, medianDelayMinutes: 4.6 },
+    { hour: 17, observedPercent: 89, medianDelayMinutes: 8.2 },
+    { hour: 18, observedPercent: 90, medianDelayMinutes: 7.7 },
+  ],
+};
+

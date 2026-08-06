@@ -1,0 +1,31 @@
+import type { NavigationLeg } from '@derech/contracts';
+import { Text, View } from 'react-native';
+
+import { EvidenceBadge } from '@/components/evidence-badge';
+import { ModeMark } from '@/components/mode-mark';
+import { colors, modeColors } from '@/theme/colors';
+import { formatClock } from '@/utils/format';
+
+export function RouteLeg({ leg, isLast = false }: { leg: NavigationLeg; isLast?: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row-reverse', gap: 13 }}>
+      <View style={{ alignItems: 'center' }}>
+        <ModeMark mode={leg.mode} line={leg.line} />
+        {!isLast ? <View style={{ width: 3, flex: 1, minHeight: 50, backgroundColor: modeColors[leg.mode], opacity: 0.35 }} /> : null}
+      </View>
+      <View style={{ flex: 1, gap: 6, paddingBottom: isLast ? 0 : 18 }}>
+        <Text selectable style={{ color: colors.label, fontSize: 16, fontWeight: '800', textAlign: 'right' }}>
+          {leg.instruction}
+        </Text>
+        <Text selectable style={{ color: colors.secondaryLabel, fontSize: 13, textAlign: 'right' }}>
+          {formatClock(leg.departureAt)}–{formatClock(leg.arrivalAt)} · {leg.durationMinutes} דק׳
+        </Text>
+        <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+          {leg.from} ← {leg.to}{leg.platform ? ` · רציף ${leg.platform}` : ''}
+        </Text>
+        <EvidenceBadge status={leg.status} compact />
+      </View>
+    </View>
+  );
+}
+

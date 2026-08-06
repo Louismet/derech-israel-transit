@@ -1,0 +1,8 @@
+{
+  "otpFeatures": {
+    "GtfsGraphQlApi": true,
+    "ActuatorAPI": true,
+    "RealtimeResolver": true
+  }
+}
+

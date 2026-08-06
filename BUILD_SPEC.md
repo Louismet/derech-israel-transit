@@ -1,0 +1,97 @@
+# Derech build specification
+
+## Mission
+
+Build Israel's clearest public-transport navigator and its most defensible passenger-verified service record. Cover buses, Israel Railways, operational light rail, and walking nationwide. Official data forms the automatic baseline; passengers add evidence that official feeds cannot reliably capture.
+
+## Problems we solve
+
+| Passenger problem | Product response | Release gate |
+| --- | --- | --- |
+| Scheduled and live times look alike | Evidence badge, source, signal age, and feed-health notice on every arrival | No `LIVE` state without a fresh official observation |
+| Ghost services disappear without explanation | Persist every scheduled journey-point, official observations, reports, and resolved outcome | Reliability page reports sample size and unknown outcomes |
+| Route suggestions ignore reliability | Rank by time, walking, transfers, and validated connection risk | Reliability never modifies routes before shadow validation |
+| Missed transfers strand passengers | Conservative transfer slack, live progress, and rerouting | No itinerary below computed walking time plus safety buffer |
+| Crowdsourced reports can be manipulated | Proximity/time validation, independent confirmation, attestation, reputation, and expiry | One user cannot create a cancellation state |
+| Feed outages resemble cancellations | Monitor source health independently | Outage produces `DATA_UNAVAILABLE`, never cancellation |
+| Complaints create no public record | Reproducible reliability metrics by line, operator, hour, and area | Every metric traces to evidence records |
+| Location collection creates privacy risk | Process navigation/report location ephemerally; retain only proximity bucket | No exact passenger coordinates in storage |
+
+## Evidence states
+
+- `LIVE`: fresh Ministry/operator observation linked to the scheduled journey.
+- `CONFIRMED`: independent nearby passenger evidence confirms arrival.
+- `SCHEDULED_ONLY`: timetable record with no fresh live observation.
+- `HIGHER_RISK`: calibrated historical model indicates elevated risk; it is not a cancellation.
+- `LIKELY_NOT_ARRIVING`: fresh healthy-feed context plus strong independent evidence; model alone is insufficient.
+- `DATA_UNAVAILABLE`: source is stale, unhealthy, missing, or unsupported.
+- `LEARNING`: the line/mode has insufficient validated history.
+
+## Core experience
+
+1. Search from current location, address, place, stop, or station.
+2. Compare recommended, fastest, fewest-transfer, least-walking, and accessible itineraries.
+3. Inspect each leg's mode, direction, entrance/platform, scheduled time, live time, confidence, transfer margin, and reliability.
+4. Navigate step by step with leave, board, transfer, get-ready, get-off, and disruption alerts.
+5. Report arrived, did not arrive, passed, full, wrong prediction, wrong stop/platform, route change, or accessibility problem.
+6. Review line reliability, delay distribution, ghost candidates, crowding, skipped stops, and trends.
+7. Save places, stops, lines, and recurring journeys. Only saved journeys receive conservative push warnings.
+
+## Mode policy
+
+- Bus: journey-operation probability, stop ETA, pass/full/accessibility evidence.
+- Israel Railways: cancellation, station delay, platform when provided, and missed-connection probability.
+- Light rail: schedule navigation everywhere; live ETA only where a supported healthy source exists; otherwise headway and passenger evidence remain explicitly non-live.
+- Walking: correct entrance and transfer path, including accessible paths when known.
+
+## Data flow
+
+1. Version national GTFS and materialize service-date journey instances.
+2. Poll authorized SIRI snapshots from the fixed-IP backend and retain source timestamps.
+3. Match observations to immutable journey-point instances.
+4. Accept validated passenger evidence without storing exact coordinates.
+5. Resolve outcomes only after the evidence window closes.
+6. Build reproducible aggregates and feature snapshots.
+7. Train nationally, calibrate on future weeks, and activate predictions per line/mode only after gates pass.
+
+Raw official responses are compressed and retained for 30 days unless licence terms require a shorter period. Normalized non-personal observations, resolved outcomes, aggregates, feature snapshots, and model audit records are retained indefinitely.
+
+## Prediction policy
+
+The first model is a smoothed Beta-Binomial baseline grouped by operator, route, direction, weekday, and time bucket. One failure in the previous week is one weak observation. After at least eight weeks, CatBoost operation/ETA/transfer models may enter shadow mode.
+
+Activation requires at least 500 resolved occurrences, 95% usable source coverage, 90% label coverage, at least 95% no-show precision, under 0.5% false-positive rate, useful recall, calibrated probabilities, and at least 10% ETA improvement over the official baseline. A model never sets `CANCELLED`.
+
+## Privacy and abuse resistance
+
+- Report eligibility: estimated distance within 250 metres and horizontal accuracy no worse than 100 metres.
+- Arrival/full/passed window: ten minutes before through fifteen minutes after expected time.
+- Non-arrival window: five through twenty minutes after expected time.
+- Store stop/journey ID, time, accuracy, proximity bucket, and pseudonymous actor; discard coordinates.
+- Limit one report type per actor/device/journey point and rate-limit the endpoint.
+- Weight reputation only after a report can be resolved against later evidence.
+- Keep precise active-navigation location on device; send it ephemerally for plan/replan and redact logs.
+
+## Delivery phases
+
+1. **Foundation:** repository, contracts, GTFS/SIRI ingestion, source health, schema, fixtures.
+2. **Navigator:** national route planning, nearby departures, evidence states, favourites, accessibility.
+3. **Journey companion:** active trip, notifications, transfer risk, rerouting, offline snapshot.
+4. **Passenger verification:** eligibility, reports, confirmations, expiry, reputation, conflict handling.
+5. **Accountability:** resolved outcomes, line/operator/area metrics, sample and coverage disclosure.
+6. **Prediction shadow:** baselines, feature snapshots, time-based backtests, calibration and audit.
+7. **Controlled activation:** per-line quality gates, saved-journey warnings, automatic rollback.
+8. **Expansion:** widgets, English, station indoor guidance, institutional exports, authorized additional feeds.
+
+Each phase is isolated by shared versioned contracts and feature flags. A later phase cannot weaken an earlier phase's evidence guarantees.
+
+## External requirements
+
+- Ministry SIRI developer credential tied to the production server's fixed IPv4.
+- Supabase project and production service role stored only on the backend.
+- OpenTripPlanner host with Java and sufficient memory for the national graph.
+- Apple Developer and Google Play Console accounts for device attestation and external builds.
+- Privacy/legal review before public collection of reports or background location.
+
+Fare payment, QR validation, and Rav-Kav replacement are permanently out of scope.
+

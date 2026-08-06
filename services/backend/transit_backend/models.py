@@ -1,0 +1,100 @@
+from datetime import datetime
+from enum import StrEnum
+
+from pydantic import BaseModel, Field, model_validator
+
+
+class TransitMode(StrEnum):
+    WALK = "walk"
+    BUS = "bus"
+    RAIL = "rail"
+    LIGHT_RAIL = "light_rail"
+
+
+class EvidenceStatus(StrEnum):
+    LIVE = "live"
+    CONFIRMED = "confirmed"
+    SCHEDULED_ONLY = "scheduled_only"
+    HIGHER_RISK = "higher_risk"
+    LIKELY_NOT_ARRIVING = "likely_not_arriving"
+    DATA_UNAVAILABLE = "data_unavailable"
+    LEARNING = "learning"
+
+
+class FeedHealth(StrEnum):
+    HEALTHY = "healthy"
+    DELAYED = "delayed"
+    OUTAGE = "outage"
+    UNSUPPORTED = "unsupported"
+
+
+class ReportType(StrEnum):
+    ARRIVED = "arrived"
+    DID_NOT_ARRIVE = "did_not_arrive"
+    PASSED_WITHOUT_STOPPING = "passed_without_stopping"
+    COMPLETELY_FULL = "completely_full"
+    WRONG_PREDICTION = "wrong_prediction"
+    WRONG_STOP_OR_PLATFORM = "wrong_stop_or_platform"
+    ROUTE_CHANGED = "route_changed"
+    ACCESSIBILITY_PROBLEM = "accessibility_problem"
+
+
+class Coordinate(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+class NavigationPlanRequest(BaseModel):
+    origin: Coordinate
+    destination: Coordinate
+    departureAt: datetime | None = None
+    arriveBy: bool = False
+    accessible: bool = False
+    maxWalkingMeters: int = Field(default=1200, ge=100, le=5000)
+
+
+class ReportSubmission(BaseModel):
+    journeyPointId: str = Field(min_length=3, max_length=128)
+    type: ReportType
+    occurredAt: datetime
+    horizontalAccuracyMeters: float = Field(gt=0, le=5000)
+    proximityMeters: float = Field(ge=0, le=20000)
+    expectedAt: datetime | None = None
+
+    @model_validator(mode="after")
+    def occurred_near_now(self) -> "ReportSubmission":
+        now = datetime.now(self.occurredAt.tzinfo)
+        if abs((now - self.occurredAt).total_seconds()) > 30 * 60:
+            raise ValueError("Report time must be within thirty minutes of submission")
+        return self
+
+
+class ReportReceipt(BaseModel):
+    id: str
+    accepted: bool
+    strength: str
+    message: str
+    expiresAt: datetime | None = None
+
+
+class SourceCapability(BaseModel):
+    sourceId: str
+    label: str
+    mode: TransitMode
+    feedHealth: FeedHealth
+    schedules: bool
+    positions: bool
+    tripUpdates: bool
+    cancellations: bool
+    platforms: bool
+    accessibility: bool
+    note: str | None = None
+
+
+class HealthResponse(BaseModel):
+    status: str
+    environment: str
+    fixtureMode: bool
+    siriConfigured: bool
+    generatedAt: datetime
+
