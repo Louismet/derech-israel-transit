@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import { api } from '@/api/client';
+import { CurrentJourneyEvidence } from '@/components/current-journey-evidence';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
 import { RouteLeg } from '@/components/route-leg';
@@ -247,6 +248,13 @@ export function ActiveTripScreen() {
           </Pressable>
         </Link>
       </SectionCard>
+
+      {currentLeg.journeyPointId ? (
+        <CurrentJourneyEvidence
+          journeyPointId={currentLeg.journeyPointId}
+          online={online}
+        />
+      ) : null}
 
       <SectionCard title="התראות למסע" eyebrow="ללא מיקום ברקע">
         <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 21, textAlign: 'right' }}>

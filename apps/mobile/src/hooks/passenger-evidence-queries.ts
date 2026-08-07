@@ -1,0 +1,11 @@
+import type { QueryClient } from '@tanstack/react-query';
+
+export async function invalidatePassengerEvidenceQueries(
+  queryClient: QueryClient,
+  journeyPointId: string,
+) {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['journey-point', journeyPointId] }),
+    queryClient.invalidateQueries({ queryKey: ['nearby'] }),
+  ]);
+}

@@ -206,6 +206,17 @@ def journey_point_detail(journey_point_id: str) -> dict | None:
             "status": "data_unavailable",
             "feedHealth": "unsupported",
             "sourceLabel": "לוח זמנים — מקור חי אינו זמין",
+            "communityEvidence": [
+                {
+                    "type": "accessibility_problem",
+                    "reportCount": 1,
+                    "supporterCount": 3,
+                    "disagreementCount": 0,
+                    "agreementStatus": "supported",
+                    "occurredAt": _iso(-1),
+                    "expiresAt": _iso(29),
+                }
+            ],
         },
     }
 

@@ -53,6 +53,8 @@ Trip time is an explicit Hebrew choice: `עכשיו`, `יציאה בשעה`, or 
 
 Starting a route stores a device-only resume snapshot with the selected itinerary, Hebrew place labels, and completed-step index. The snapshot deliberately removes route geometry and step coordinates, and downgrades every former live/confirmed transit state to `DATA_UNAVAILABLE` (`SCHEDULED_ONLY` for walking). Reopening the app therefore restores the exact selected route without silently substituting the first newly available alternative and without presenting old evidence as live. A fresh reroute is allowed only after the passenger explicitly supplies location and destination again.
 
+During an active transit leg, the app separately polls the exact official journey point every 30 seconds and shows its official status, prediction advisory, and short-lived aggregate passenger evidence beneath the saved navigation instruction. The navigation plan is never silently rewritten from that evidence. Offline mode can show only a downgraded cached copy, and a failed or missing update explicitly remains unknown rather than becoming a cancellation. A successful report or confirmation invalidates both the exact-journey and nearby caches so other current views refresh immediately.
+
 The implementation follows OTP's [`planConnection`](https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/queries/planConnection) pagination contract and its [accessibility configuration guidance](https://docs.opentripplanner.org/en/latest/Accessibility/).
 
 ## Hebrew place search and Google maps

@@ -183,6 +183,11 @@ export function fixtureJourneyPointFor(journeyPointId: string): JourneyPointDeta
         destination: 'בת ים', scheduledAt: at(11), expectedAt: at(11), minutes: 11,
         status: 'data_unavailable', feedHealth: 'unsupported',
         sourceLabel: 'לוח זמנים — מקור חי אינו זמין',
+        communityEvidence: [{
+          type: 'accessibility_problem', reportCount: 1, supporterCount: 3,
+          disagreementCount: 0, agreementStatus: 'supported',
+          occurredAt: at(-1), expiresAt: at(29),
+        }],
       },
     };
   }

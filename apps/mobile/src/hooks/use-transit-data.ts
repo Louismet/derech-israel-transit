@@ -10,6 +10,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { DEFAULT_FIXTURE_COORDINATE } from '@/location/passenger-location';
 
+import { invalidatePassengerEvidenceQueries } from './passenger-evidence-queries';
+
 export const defaultCoordinate: Coordinate = DEFAULT_FIXTURE_COORDINATE;
 
 export function useNearby(coordinate?: Coordinate) {
@@ -113,7 +115,15 @@ export function useNationalIssuePatterns() {
 }
 
 export function useSubmitReport() {
-  return useMutation({ mutationFn: (report: ReportSubmission) => api.submitReport(report) });
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (report: ReportSubmission) => api.submitReport(report),
+    onSuccess: (_receipt, report) => {
+      if (!api.fixtureMode) {
+        void invalidatePassengerEvidenceQueries(queryClient, report.journeyPointId);
+      }
+    },
+  });
 }
 
 export function useActiveReports(journeyPointId?: string) {
@@ -147,6 +157,7 @@ export function useConfirmReport() {
         void queryClient.invalidateQueries({
           queryKey: ['active-passenger-reports', variables.journeyPointId],
         });
+        void invalidatePassengerEvidenceQueries(queryClient, variables.journeyPointId);
       }
     },
   });
