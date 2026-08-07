@@ -29,7 +29,7 @@ Build Israel's clearest public-transport navigator and its most defensible passe
 
 ## Core experience
 
-The first public release is Hebrew-only with RTL layout. English and Arabic remain a later expansion phase so launch quality, safety language, accessibility labels, and incident reporting use one fully reviewed language. Native Android and iOS builds use Google Maps; explicit Hebrew place searches use Google Places through a backend-only key and never become part of passenger-accountability history.
+The first public release is Hebrew-only with RTL layout. English and Arabic remain a later expansion phase so launch quality, safety language, accessibility labels, and incident reporting use one fully reviewed language. Raw backend or provider errors are never rendered directly: reviewed Hebrew server messages may pass through, while technical, English, or mixed-language failures are replaced by a Hebrew status-specific explanation. Native Android and iOS builds use Google Maps; explicit Hebrew place searches use Google Places through a backend-only key and never become part of passenger-accountability history.
 
 1. Search from current location, address, place, stop, or station for now, a chosen departure, or a required arrival time.
 2. Compare recommended, fastest, fewest-transfer, least-walking, and accessible itineraries.

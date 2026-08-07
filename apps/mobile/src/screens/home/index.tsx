@@ -284,7 +284,7 @@ export function HomeScreen() {
             ) : null}
             {placeSearch.data ? (
               <Text selectable style={{ color: colors.secondaryLabel, fontSize: 10, textAlign: 'left' }}>
-                נתוני מקומות: {placeSearch.data.attribution}
+                נתוני מקומות: {placeSearch.data.attribution === 'Google Maps' ? 'מפות Google' : placeSearch.data.attribution}
               </Text>
             ) : null}
           </View>

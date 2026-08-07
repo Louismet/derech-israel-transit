@@ -51,7 +51,7 @@ The implementation follows OTP's [`planConnection`](https://docs.opentripplanner
 
 ## Hebrew place search and Google maps
 
-The launch product is Hebrew-only and RTL. Address/place search uses Google Places Text Search (New) with an explicit submit action, `he` language, `IL` region, and a bounding rectangle covering Israel. The backend requests only the fields shown by the app, rate-limits each pseudonymous device, displays the required Google Maps attribution, and deletes cached place coordinates no later than 30 days. Place IDs may be retained; passenger search history is not added to the accountability dataset.
+The launch product is Hebrew-only and RTL. Address/place search uses Google Places Text Search (New) with an explicit submit action, `he` language, `IL` region, and a bounding rectangle covering Israel. The backend requests only the fields shown by the app, rate-limits each pseudonymous device, displays the required Google Maps attribution with a Hebrew surrounding label, and deletes cached place coordinates no later than 30 days. Place IDs may be retained; passenger search history is not added to the accountability dataset. Backend failures are normalized centrally so English or technical provider text cannot leak into visible error states.
 
 Google Maps is used for the native route map on both Android and iOS because it supplies one consistent Hebrew map/POI surface. The web build intentionally shows a non-interactive companion preview rather than exposing another browser key. Create three different restricted Google Cloud keys and enable billing:
 

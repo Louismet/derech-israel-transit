@@ -23,6 +23,8 @@ import {
 } from '@/data/fixtures';
 import { getReportActorToken } from '@/privacy/report-actor';
 
+import { localizedHttpErrorMessage } from './error-copy';
+
 const API_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '');
 
 export class ApiError extends Error {
@@ -37,12 +39,12 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  if (!API_URL) throw new ApiError('Fixture mode', 0, 'FIXTURE_MODE');
+  if (!API_URL) throw new ApiError('מצב הדגמה', 0, 'FIXTURE_MODE');
   try {
     const response = await fetch(`${API_URL}${path}`, init);
     if (!response.ok) {
-      const body = await response.json().catch(() => ({})) as { detail?: string; message?: string };
-      throw new ApiError(body.detail ?? body.message ?? 'הבקשה נכשלה', response.status, 'HTTP_ERROR');
+      const body: unknown = await response.json().catch(() => ({}));
+      throw new ApiError(localizedHttpErrorMessage(response.status, body), response.status, 'HTTP_ERROR');
     }
     return await response.json() as T;
   } catch (error) {
