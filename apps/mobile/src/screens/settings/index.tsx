@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ScrollView, Switch, Text, View } from 'react-native';
 
+import { api } from '@/api/client';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
@@ -140,7 +141,9 @@ export function SettingsScreen() {
         ) : null}
       </SectionCard>
 
-      <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'center' }}>דרך 0.1 · סביבת בטא עם נתוני הדגמה</Text>
+      <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'center' }}>
+        דרך 0.1 · {api.fixtureMode ? 'מצב הדגמה מקומי' : 'מחוברת לשרת הבטא'}
+      </Text>
     </ScrollView>
   );
 }

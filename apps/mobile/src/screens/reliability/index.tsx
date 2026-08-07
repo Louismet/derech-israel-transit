@@ -1,6 +1,9 @@
+import type { SourceCapability } from '@derech/contracts';
 import { useLocalSearchParams } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
+import { api } from '@/api/client';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { MetricCard } from '@/components/metric-card';
@@ -8,28 +11,53 @@ import { SectionCard } from '@/components/section-card';
 import { reportCopy } from '@/content/he';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { useFavoriteLines } from '@/hooks/use-favorite-lines';
-import { useIssuePatterns, useNearby, useReliability } from '@/hooks/use-transit-data';
+import {
+  useIssuePatterns,
+  useNearby,
+  useReliability,
+  useSourceCapabilities,
+} from '@/hooks/use-transit-data';
 import { usePassengerLocation } from '@/location/passenger-location';
 import { colors } from '@/theme/colors';
 
+import {
+  describeSourceCapability,
+  nearbyRouteOptions,
+  type SourceStatusTone,
+} from './view-model';
+
 export function ReliabilityScreen() {
   const params = useLocalSearchParams<{ routeId?: string }>();
+  const [selection, setSelection] = useState<{
+    routeParam?: string;
+    routeId: string;
+  }>();
   const online = useOnlineStatus();
   const passengerLocation = usePassengerLocation();
   const nearby = useNearby(params.routeId ? undefined : passengerLocation.coordinate);
-  const routeId = params.routeId
-    ?? nearby.data?.flatMap((point) => point.arrivals).find((arrival) => arrival.routeId)?.routeId;
+  const routeOptions = useMemo(() => nearbyRouteOptions(nearby.data), [nearby.data]);
+  const locallySelectedRouteId = selection && selection.routeParam === params.routeId
+    ? selection.routeId
+    : undefined;
+  const routeId = locallySelectedRouteId ?? params.routeId ?? routeOptions[0]?.routeId;
   const query = useReliability(routeId);
   const issues = useIssuePatterns(routeId);
+  const capabilities = useSourceCapabilities();
   const favoriteLines = useFavoriteLines();
   const data = query.data;
+
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ padding: 18, paddingTop: Platform.OS === 'web' ? 82 : 18, paddingBottom: 40, gap: 16 }}>
       <OfflineDataNotice
         online={online}
-        updatedAt={Math.max(nearby.dataUpdatedAt, query.dataUpdatedAt, issues.dataUpdatedAt) || undefined}
+        updatedAt={Math.max(
+          nearby.dataUpdatedAt,
+          query.dataUpdatedAt,
+          issues.dataUpdatedAt,
+          capabilities.dataUpdatedAt,
+        ) || undefined}
       />
       {!params.routeId && !passengerLocation.coordinate ? (
         <SectionCard title="אמינות הקווים לידך">
@@ -53,6 +81,90 @@ export function ReliabilityScreen() {
           ) : null}
         </SectionCard>
       ) : null}
+
+      {routeOptions.length ? (
+        <SectionCard
+          title="בחירת קו לבדיקה"
+          eyebrow={`${routeOptions.length} ${routeOptions.length === 1 ? 'קו סמוך' : 'קווים סמוכים'}`}
+        >
+          <View accessibilityRole="radiogroup" style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8 }}>
+            {routeOptions.map((option) => {
+              const selected = option.routeId === routeId;
+              return (
+                <Pressable
+                  key={option.routeId}
+                  accessibilityRole="radio"
+                  accessibilityLabel={`בדיקת אמינות קו ${option.line}`}
+                  aria-checked={selected}
+                  accessibilityState={{ checked: selected }}
+                  onPress={() => setSelection({
+                    routeParam: params.routeId,
+                    routeId: option.routeId,
+                  })}
+                  style={{
+                    minHeight: 44,
+                    minWidth: 60,
+                    borderRadius: 14,
+                    borderCurve: 'continuous',
+                    borderWidth: 1,
+                    borderColor: selected ? colors.primary : colors.separator,
+                    backgroundColor: selected ? colors.primary : colors.elevated,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    paddingHorizontal: 14,
+                    paddingVertical: 9,
+                  }}
+                >
+                  <Text style={{ color: selected ? colors.white : colors.label, fontWeight: '900' }}>
+                    {option.line}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+            הקווים מזוהים מהתחנות שסביב המיקום שבחרתם. בחירת קו אינה שומרת את המיקום.
+          </Text>
+        </SectionCard>
+      ) : null}
+
+      <SectionCard
+        title="מצב מקורות התחבורה"
+        eyebrow={sourceStatusEyebrow({
+          fixtureMode: api.fixtureMode,
+          online,
+          refreshFailed: Boolean(capabilities.error),
+        })}
+      >
+        {capabilities.isLoading ? (
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>בודקים את מקורות המידע…</Text>
+        ) : capabilities.error && !capabilities.data ? (
+          <View style={{ gap: 8 }}>
+            <Text selectable style={{ color: colors.red, fontWeight: '800', textAlign: 'right' }}>
+              לא ניתן לבדוק כרגע את מצב המקורות.
+            </Text>
+            <Pressable accessibilityRole="button" onPress={() => void capabilities.refetch()}>
+              <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>ניסיון נוסף</Text>
+            </Pressable>
+          </View>
+        ) : (
+          capabilities.data?.map((source, index) => (
+            <SourceCapabilityRow
+              key={source.sourceId}
+              source={source}
+              separated={index > 0}
+              fixtureMode={api.fixtureMode}
+              liveStatusUnavailable={!online || Boolean(capabilities.error)}
+            />
+          ))
+        )}
+        <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+          {api.fixtureMode
+            ? 'המצבים כאן מדגימים את שפת המוצר ואינם מגיעים משרת ייצור.'
+            : '“לוחות זמנים בלבד” פירושו שאין אות חי מורשה. היעדר אות לעולם אינו מוצג כביטול.'}
+        </Text>
+      </SectionCard>
+
       {nearby.isLoading || query.isLoading || issues.isLoading ? <LoadingState label="מחשבים תמונת אמינות…" /> : null}
       {nearby.error && !nearby.data ? <ErrorState message={nearby.error.message} retry={() => void nearby.refetch()} /> : null}
       {query.error && !query.data ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
@@ -81,17 +193,25 @@ export function ReliabilityScreen() {
             {data.metrics.map((metric) => <MetricCard key={metric.label} metric={metric} />)}
           </View>
 
-          <SectionCard title="מה קורה בשעות העומס?" eyebrow="אחוז נסיעות שנצפו">
-            <View style={{ height: 160, flexDirection: 'row', alignItems: 'flex-end', gap: 9, paddingTop: 10 }}>
-              {data.byHour.map((point) => (
-                <View key={point.hour} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
-                  <Text selectable style={{ color: colors.secondaryLabel, fontSize: 10 }}>{point.observedPercent === null ? '—' : `${point.observedPercent}%`}</Text>
-                  <View style={{ width: '100%', height: Math.max(25, (point.observedPercent ?? 0) * 1.1), backgroundColor: point.observedPercent === null ? colors.separator : point.observedPercent < 92 ? colors.amber : colors.primary, borderRadius: 7, borderCurve: 'continuous' }} />
-                  <Text selectable style={{ color: colors.secondaryLabel, fontSize: 10, fontVariant: ['tabular-nums'] }}>{point.hour}:00</Text>
-                </View>
-              ))}
-            </View>
-          </SectionCard>
+          {data.byHour.length ? (
+            <SectionCard title="מה קורה בשעות העומס?" eyebrow="אחוז נסיעות שנצפו">
+              <View style={{ height: 160, flexDirection: 'row', alignItems: 'flex-end', gap: 9, paddingTop: 10 }}>
+                {data.byHour.map((point) => (
+                  <View key={point.hour} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
+                    <Text selectable style={{ color: colors.secondaryLabel, fontSize: 10 }}>{point.observedPercent === null ? '—' : `${point.observedPercent}%`}</Text>
+                    <View style={{ width: '100%', height: Math.max(25, (point.observedPercent ?? 0) * 1.1), backgroundColor: point.observedPercent === null ? colors.separator : point.observedPercent < 92 ? colors.amber : colors.primary, borderRadius: 7, borderCurve: 'continuous' }} />
+                    <Text selectable style={{ color: colors.secondaryLabel, fontSize: 10, fontVariant: ['tabular-nums'] }}>{point.hour}:00</Text>
+                  </View>
+                ))}
+              </View>
+            </SectionCard>
+          ) : (
+            <SectionCard title="עדיין אין היסטוריה לפי שעה">
+              <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 20, textAlign: 'right' }}>
+                נציג כאן שעות בעייתיות רק לאחר שיהיו מספיק נסיעות מתוכננות וראיות שניתן לפתור.
+              </Text>
+            </SectionCard>
+          )}
 
           <SectionCard title="מה המספרים לא אומרים">
             <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 21, textAlign: 'right' }}>
@@ -149,4 +269,71 @@ export function ReliabilityScreen() {
       ) : null}
     </ScrollView>
   );
+}
+
+function SourceCapabilityRow({
+  source,
+  separated,
+  fixtureMode,
+  liveStatusUnavailable,
+}: {
+  source: SourceCapability;
+  separated: boolean;
+  fixtureMode: boolean;
+  liveStatusUnavailable: boolean;
+}) {
+  const presentation = describeSourceCapability(source, {
+    fixtureMode,
+    liveStatusUnavailable,
+  });
+  const tone = sourceTone(presentation.statusTone);
+  return (
+    <View
+      style={{
+        borderTopWidth: separated ? 1 : 0,
+        borderTopColor: colors.separator,
+        paddingTop: separated ? 12 : 0,
+        gap: 5,
+      }}
+    >
+      <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right', flex: 1 }}>
+          {source.label}
+        </Text>
+        <View style={{ backgroundColor: tone.backgroundColor, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}>
+          <Text selectable style={{ color: tone.color, fontSize: 11, fontWeight: '900' }}>
+            {presentation.statusLabel}
+          </Text>
+        </View>
+      </View>
+      <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+        {presentation.availableLabel}
+      </Text>
+      <Text selectable style={{ color: tone.color, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+        {presentation.explanation}
+      </Text>
+    </View>
+  );
+}
+
+function sourceTone(tone: SourceStatusTone) {
+  if (tone === 'positive') return { color: colors.primary, backgroundColor: colors.primarySoft };
+  if (tone === 'warning') return { color: colors.amber, backgroundColor: colors.amberSoft };
+  if (tone === 'danger') return { color: colors.red, backgroundColor: colors.redSoft };
+  return { color: colors.secondaryLabel, backgroundColor: colors.background };
+}
+
+function sourceStatusEyebrow({
+  fixtureMode,
+  online,
+  refreshFailed,
+}: {
+  fixtureMode: boolean;
+  online: boolean;
+  refreshFailed: boolean;
+}) {
+  if (fixtureMode) return 'הדגמה מקומית — לא בדיקת מקור חי';
+  if (!online) return 'אין חיבור — לא מציגים מצב חי';
+  if (refreshFailed) return 'רענון המקורות נכשל — לא מציגים מצב חי';
+  return 'מה באמת חי עכשיו';
 }

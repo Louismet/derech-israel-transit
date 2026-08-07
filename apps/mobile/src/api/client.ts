@@ -18,15 +18,17 @@ import type {
   ReportConfirmationReceipt,
   ReportConfirmationSubmission,
   ReportSubmission,
+  SourceCapability,
 } from '@derech/contracts';
 import { fetch } from 'expo/fetch';
 
 import {
-  fixtureIssuePatterns,
+  fixtureIssuePatternsFor,
   fixtureNearby,
   fixturePlanFor,
   fixturePlaces,
-  fixtureReliability,
+  fixtureReliabilityFor,
+  fixtureSourceCapabilities,
 } from '@/data/fixtures';
 import { getReportActorToken } from '@/privacy/report-actor';
 import {
@@ -133,8 +135,13 @@ export const api = {
   },
 
   async reliability(lineId: string, signal?: AbortSignal): Promise<ReliabilitySummary> {
-    if (!API_URL) return fixtureReliability;
+    if (!API_URL) return fixtureReliabilityFor(lineId);
     return request<ReliabilitySummary>(`/v1/reliability/${encodeURIComponent(lineId)}`, { signal });
+  },
+
+  async sourceCapabilities(signal?: AbortSignal): Promise<SourceCapability[]> {
+    if (!API_URL) return fixtureSourceCapabilities;
+    return request<SourceCapability[]>('/v1/meta/capabilities', { signal });
   },
 
   async contributorReputation(signal?: AbortSignal): Promise<ContributorReputation> {
@@ -159,7 +166,7 @@ export const api = {
   },
 
   async issuePatterns(routeId: string, signal?: AbortSignal): Promise<IssuePatternSummary> {
-    if (!API_URL) return { ...fixtureIssuePatterns, routeId };
+    if (!API_URL) return fixtureIssuePatternsFor(routeId);
     const params = new URLSearchParams({ routeId });
     return request<IssuePatternSummary>(`/v1/accountability/issues?${params}`, { signal });
   },

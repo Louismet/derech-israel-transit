@@ -52,6 +52,16 @@ export function useReliability(lineId?: string) {
   });
 }
 
+export function useSourceCapabilities() {
+  return useQuery({
+    queryKey: ['source-capabilities'],
+    queryFn: ({ signal }) => api.sourceCapabilities(signal),
+    staleTime: 60_000,
+    refetchInterval: api.fixtureMode ? false : 60_000,
+    meta: { persist: true },
+  });
+}
+
 export function useContributorReputation() {
   return useQuery({
     queryKey: ['contributor-reputation'],

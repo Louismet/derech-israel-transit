@@ -18,6 +18,20 @@ export type EvidenceStatus =
 
 export type FeedHealth = 'healthy' | 'delayed' | 'outage' | 'unsupported' | 'unconfigured';
 
+export interface SourceCapability {
+  sourceId: string;
+  label: string;
+  mode: Exclude<TransitMode, 'walk'>;
+  feedHealth: FeedHealth;
+  schedules: boolean;
+  positions: boolean;
+  tripUpdates: boolean;
+  cancellations: boolean;
+  platforms: boolean;
+  accessibility: boolean;
+  note?: string;
+}
+
 export interface OperationRiskAdvisory {
   status: 'higher_risk';
   riskLevel: 'elevated';

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { fixturePlan, fixturePlanFor } from './fixtures';
+import {
+  fixtureIssuePatternsFor,
+  fixturePlan,
+  fixturePlanFor,
+  fixtureReliabilityFor,
+} from './fixtures';
 
 describe('fixture navigation planning', () => {
   it('shifts every itinerary and leg to the requested departure without changing durations', () => {
@@ -35,5 +40,17 @@ describe('fixture navigation planning', () => {
     expect(leastWalking.itineraries[0].highlights).toContain('least_walking');
     expect(accessible.itineraries[0].highlights).toContain('accessible');
     expect(new Set(accessible.itineraries.map((item) => item.id)).size).toBe(5);
+  });
+
+  it('keeps reliability and passenger patterns scoped to the selected route', () => {
+    expect(fixtureReliabilityFor('route-480').lineLabel).toBe('480');
+    expect(fixtureReliabilityFor('route-66')).toMatchObject({
+      lineId: 'route-66',
+      lineLabel: '66',
+      sampleSize: 0,
+      measurementStatus: 'learning',
+    });
+    expect(fixtureIssuePatternsFor('route-66').patterns).toEqual([]);
+    expect(fixtureIssuePatternsFor('route-480').patterns.length).toBeGreaterThan(0);
   });
 });

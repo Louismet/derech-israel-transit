@@ -6,6 +6,7 @@ import type {
   NavigationPlanResponse,
   PlaceSearchItem,
   ReliabilitySummary,
+  SourceCapability,
 } from '@derech/contracts';
 
 const now = new Date();
@@ -293,7 +294,7 @@ function orderFixtureItineraries(
 }
 
 export const fixtureReliability: ReliabilitySummary = {
-  lineId: '480', lineLabel: '480', operator: 'אגד', mode: 'bus',
+  lineId: 'route-480', lineLabel: '480', operator: 'אגד', mode: 'bus',
   periodLabel: '28 הימים האחרונים', sampleSize: 1248, coveragePercent: 96.4,
   metrics: [
     { label: 'נסיעות שנצפו', value: 94.1, unit: 'percent', trend: 1.2 },
@@ -310,6 +311,91 @@ export const fixtureReliability: ReliabilitySummary = {
     { hour: 18, observedPercent: 90, medianDelayMinutes: 7.7 },
   ],
 };
+
+export function fixtureReliabilityFor(routeId: string): ReliabilitySummary {
+  if (routeId === fixtureReliability.lineId) return fixtureReliability;
+  const arrival = fixtureNearby
+    .flatMap((point) => point.arrivals)
+    .find((item) => item.routeId === routeId);
+  const mode = arrival?.mode ?? 'bus';
+  const operator = mode === 'rail'
+    ? 'רכבת ישראל'
+    : mode === 'light_rail'
+      ? 'מפעיל הרכבת הקלה'
+      : 'מפעיל בדוגמה';
+  return {
+    lineId: routeId,
+    lineLabel: arrival?.line ?? routeId,
+    operator,
+    mode,
+    periodLabel: 'עדיין אין מדגם לקו הזה',
+    sampleSize: 0,
+    coveragePercent: 0,
+    measurementStatus: 'learning',
+    unknownCount: 0,
+    conflictingCount: 0,
+    metrics: [
+      { label: 'נסיעות שנצפו', value: null, unit: 'percent' },
+      { label: 'איחור חציוני', value: null, unit: 'minutes' },
+      { label: 'מועמדות לאי-הפעלה', value: null, unit: 'count' },
+      { label: 'דיווחי עומס מלא', value: null, unit: 'count' },
+    ],
+    byHour: [],
+  };
+}
+
+export const fixtureSourceCapabilities: SourceCapability[] = [
+  {
+    sourceId: 'mot-bus',
+    label: 'משרד התחבורה — אוטובוסים',
+    mode: 'bus',
+    feedHealth: 'healthy',
+    schedules: true,
+    positions: true,
+    tripUpdates: true,
+    cancellations: false,
+    platforms: false,
+    accessibility: true,
+  },
+  {
+    sourceId: 'israel-rail',
+    label: 'רכבת ישראל דרך משרד התחבורה',
+    mode: 'rail',
+    feedHealth: 'healthy',
+    schedules: true,
+    positions: true,
+    tripUpdates: true,
+    cancellations: true,
+    platforms: true,
+    accessibility: true,
+  },
+  {
+    sourceId: 'jerusalem-lrt',
+    label: 'הרכבת הקלה ירושלים',
+    mode: 'light_rail',
+    feedHealth: 'unsupported',
+    schedules: true,
+    positions: false,
+    tripUpdates: false,
+    cancellations: false,
+    platforms: false,
+    accessibility: true,
+    note: 'מקור זמן אמת אינו זמין בממשק המפתחים של משרד התחבורה',
+  },
+  {
+    sourceId: 'tel-aviv-lrt',
+    label: 'הרכבת הקלה תל אביב — הקו האדום',
+    mode: 'light_rail',
+    feedHealth: 'unsupported',
+    schedules: true,
+    positions: false,
+    tripUpdates: false,
+    cancellations: false,
+    platforms: false,
+    accessibility: true,
+    note: 'מקור זמן אמת אינו זמין בממשק המפתחים של משרד התחבורה',
+  },
+];
 
 export const fixtureIssuePatterns: IssuePatternSummary = {
   generatedAt: new Date().toISOString(),
@@ -359,3 +445,16 @@ export const fixtureIssuePatterns: IssuePatternSummary = {
   ],
   areas: [],
 };
+
+export function fixtureIssuePatternsFor(routeId: string): IssuePatternSummary {
+  if (routeId === fixtureIssuePatterns.routeId) return fixtureIssuePatterns;
+  return {
+    generatedAt: new Date().toISOString(),
+    periodLabel: '28 הימים האחרונים',
+    routeId,
+    available: false,
+    measurementNote: 'עדיין אין בדוגמה אירועים עצמאיים מספיקים לקו הזה',
+    patterns: [],
+    areas: [],
+  };
+}
