@@ -508,14 +508,24 @@ export function HomeScreen() {
           {favorites.slice(0, 4).map((favorite, index) => (
             <View key={favorite.id} style={{ gap: 4 }}>
               {index ? <View style={{ height: 1, backgroundColor: colors.separator }} /> : null}
-              <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right' }}>
-                {favorite.name}
-              </Text>
-              {favorite.secondaryName ? (
-                <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
-                  {favorite.secondaryName}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`פתיחת ${favorite.name} והיציאות הקרובות`}
+                onPress={() => router.push({ pathname: '/stop/[pointId]', params: { pointId: favorite.id } })}
+                style={{ gap: 4, paddingVertical: 5 }}
+              >
+                <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right' }}>
+                  {favorite.name}
                 </Text>
-              ) : null}
+                {favorite.secondaryName ? (
+                  <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+                    {favorite.secondaryName}
+                  </Text>
+                ) : null}
+                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
+                  כל היציאות הקרובות ←
+                </Text>
+              </Pressable>
             </View>
           ))}
           <Link href="/(tabs)/(nearby)" asChild>

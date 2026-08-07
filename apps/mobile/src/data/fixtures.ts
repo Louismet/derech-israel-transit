@@ -11,6 +11,7 @@ import type {
   RouteSearchResponse,
   ServiceAlertsResponse,
   SourceCapability,
+  StopDeparturesResponse,
 } from '@derech/contracts';
 
 const now = new Date();
@@ -247,6 +248,23 @@ export const fixtureNearby: NearbyPoint[] = [
     ],
   },
 ];
+
+export function fixtureStopDeparturesFor(pointId: string): StopDeparturesResponse | undefined {
+  const point = fixtureNearby.find((candidate) => candidate.id === pointId);
+  if (!point) return undefined;
+  return {
+    point: {
+      id: point.id,
+      name: point.name,
+      secondaryName: point.secondaryName,
+      coordinate: point.coordinate,
+      kind: point.kind,
+      modes: point.modes,
+    },
+    arrivals: point.arrivals,
+    generatedAt: new Date().toISOString(),
+  };
+}
 
 export function fixtureJourneyPointFor(journeyPointId: string): JourneyPointDetail | undefined {
   if (journeyPointId === 'jp-red-11') {

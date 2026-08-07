@@ -1,9 +1,10 @@
-import type { Arrival, Itinerary } from '@derech/contracts';
+import type { Arrival, Itinerary, StopDeparturesResponse } from '@derech/contracts';
 import { expect, it } from 'vitest';
 
 import {
   arrivalWithoutLiveEvidence,
   itineraryWithoutLiveEvidence,
+  stopDeparturesWithoutLiveEvidence,
 } from './use-connectivity';
 
 const liveArrival: Arrival = {
@@ -67,6 +68,32 @@ it('removes live claims from an offline snapshot', () => {
     riskAdvisory: undefined,
     communityEvidence: undefined,
     officialServiceAlerts: undefined,
+  });
+});
+
+it('keeps the public stop and schedule while removing current evidence offline', () => {
+  const response: StopDeparturesResponse = {
+    point: {
+      id: 'gtfs-stop-1',
+      name: 'תחנת מרכז',
+      coordinate: { latitude: 32.08, longitude: 34.78 },
+      kind: 'stop',
+      modes: ['bus'],
+    },
+    arrivals: [liveArrival],
+    generatedAt: '2026-08-07T08:00:00+03:00',
+  };
+
+  expect(stopDeparturesWithoutLiveEvidence(response, true)).toBe(response);
+  const offline = stopDeparturesWithoutLiveEvidence(response, false);
+  expect(offline.point).toBe(response.point);
+  expect(offline.arrivals[0]).toMatchObject({
+    scheduledAt: liveArrival.scheduledAt,
+    status: 'data_unavailable',
+    observedAt: undefined,
+    communityEvidence: undefined,
+    officialServiceAlerts: undefined,
+    riskAdvisory: undefined,
   });
 });
 

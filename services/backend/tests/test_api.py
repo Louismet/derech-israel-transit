@@ -793,6 +793,67 @@ def test_current_indexed_journey_points_receive_current_evidence_in_one_batch(
     )
 
 
+def test_indexed_stop_page_is_location_free_and_bounded(tmp_path, monkeypatch) -> None:
+    scheduled = datetime.now(UTC) + timedelta(minutes=5)
+
+    class FakeIndex:
+        def __init__(self, path):
+            assert path == tmp_path / INDEX_FILE
+
+        def stop_detail(self, point_id):
+            assert point_id == "gtfs-stop-100"
+            return {
+                "id": point_id,
+                "name": "תחנת בדיקה",
+                "secondaryName": "ירושלים · רציף 2",
+                "coordinate": {"latitude": 31.78, "longitude": 35.22},
+                "kind": "stop",
+                "modes": ["bus", "light_rail"],
+            }
+
+        def arrivals(self, point_id, *, limit):
+            assert point_id == "gtfs-stop-100"
+            assert limit == 12
+            return [{
+                "id": "jp-18",
+                "journeyPointId": "jp-18",
+                "tripRef": "trip-18",
+                "routeId": "route-18",
+                "mode": "bus",
+                "line": "18",
+                "destination": "מרכז העיר",
+                "scheduledAt": scheduled.isoformat(),
+                "expectedAt": scheduled.isoformat(),
+                "minutes": 5,
+                "status": "scheduled_only",
+                "feedHealth": "healthy",
+                "sourceLabel": "לוח זמנים רשמי — אין אות חי",
+                "siriJourneyRef": "7001",
+                "siriMatchPolicy": "exact",
+            }]
+
+    (tmp_path / INDEX_FILE).touch()
+    monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    monkeypatch.setattr(main_module.settings, "siri_enabled", False)
+    monkeypatch.setattr(main_module, "service_alert_store", None)
+    monkeypatch.setattr(main_module, "report_store", None)
+    monkeypatch.setattr(main_module, "prediction_activation_store", None)
+
+    response = client.get("/v1/stops/gtfs-stop-100")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["point"]["name"] == "תחנת בדיקה"
+    assert payload["point"]["modes"] == ["bus", "light_rail"]
+    assert payload["arrivals"][0]["journeyPointId"] == "jp-18"
+    assert payload["arrivals"][0]["status"] == "scheduled_only"
+    assert "siriJourneyRef" not in payload["arrivals"][0]
+    assert "siriMatchPolicy" not in payload["arrivals"][0]
+    assert "distanceMeters" not in payload["point"]
+
+
 def test_exact_journey_discloses_official_alert_without_changing_evidence_status(
     tmp_path,
     monkeypatch,
@@ -1066,6 +1127,9 @@ def test_enabled_schedule_index_failure_is_explicit(tmp_path, monkeypatch) -> No
     assert "schedule index" in response.json()["detail"]
     arrivals = client.get("/v1/arrivals/gtfs-stop-1")
     assert arrivals.status_code == 503
+    stop = client.get("/v1/stops/gtfs-stop-1")
+    assert stop.status_code == 503
+    assert stop.json()["detail"] == "מאגר התחנות אינו זמין כעת"
     exact = client.get("/v1/journey-points/jp:2026-08-07:trip-18:1")
     assert exact.status_code == 503
 
@@ -1085,6 +1149,22 @@ def test_arrivals_and_capabilities_are_exposed() -> None:
     assert arrivals.status_code == 200
     assert arrivals.json()[0]["status"] == "live"
     assert client.get("/v1/arrivals/missing").json() == []
+
+    stop = client.get("/v1/stops/stop-arlozorov-terminal")
+    assert stop.status_code == 200
+    assert stop.headers["cache-control"] == "no-store, max-age=0"
+    assert stop.json()["point"] == {
+        "id": "stop-arlozorov-terminal",
+        "name": "מסוף ארלוזורוב",
+        "secondaryName": "תל אביב–יפו",
+        "coordinate": {"latitude": 32.0838, "longitude": 34.7967},
+        "kind": "stop",
+        "modes": ["bus"],
+    }
+    assert stop.json()["arrivals"][0]["status"] == "live"
+    assert "distanceMeters" not in stop.json()["point"]
+    assert client.get("/v1/stops/missing").status_code == 404
+    assert client.get(f"/v1/stops/{'a' * 129}").status_code == 422
 
     capabilities = client.get("/v1/meta/capabilities")
     assert capabilities.status_code == 200

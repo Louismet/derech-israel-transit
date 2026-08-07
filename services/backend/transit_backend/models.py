@@ -162,6 +162,21 @@ class RouteSearchResponse(BaseModel):
     generatedAt: datetime
 
 
+class TransitStopSummary(BaseModel):
+    id: str
+    name: str
+    secondaryName: str | None = None
+    coordinate: Coordinate
+    kind: Literal["stop", "station"]
+    modes: list[Literal["bus", "rail", "light_rail"]]
+
+
+class StopDeparturesResponse(BaseModel):
+    point: TransitStopSummary
+    arrivals: list[dict]
+    generatedAt: datetime
+
+
 class ReportSubmission(BaseModel):
     journeyPointId: str = Field(min_length=3, max_length=128)
     type: ReportType

@@ -3,6 +3,7 @@ import type { FavoriteStop, NearbyPoint } from '@derech/contracts';
 import { useStorage } from '@/hooks/use-storage';
 
 const STORAGE_KEY = 'favorites.stops';
+type FavoriteStopCandidate = Pick<NearbyPoint, 'id' | 'name' | 'secondaryName' | 'modes'>;
 
 export function useFavoriteStops() {
   const [favorites, setFavorites] = useStorage<FavoriteStop[]>(STORAGE_KEY, []);
@@ -11,7 +12,7 @@ export function useFavoriteStops() {
     return favorites.some((item) => item.id === pointId);
   }
 
-  function toggle(point: NearbyPoint) {
+  function toggle(point: FavoriteStopCandidate) {
     if (isFavorite(point.id)) {
       setFavorites(favorites.filter((item) => item.id !== point.id));
       return;

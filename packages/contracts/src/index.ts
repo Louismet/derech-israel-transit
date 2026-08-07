@@ -189,6 +189,16 @@ export interface NearbyPoint extends PlaceSummary {
   arrivals: Arrival[];
 }
 
+export interface TransitStopSummary extends PlaceSummary {
+  modes: Exclude<TransitMode, 'walk'>[];
+}
+
+export interface StopDeparturesResponse {
+  point: TransitStopSummary;
+  arrivals: Arrival[];
+  generatedAt: string;
+}
+
 export interface JourneyPointDetail {
   point: PlaceSummary;
   arrival: Arrival;

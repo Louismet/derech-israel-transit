@@ -25,6 +25,17 @@ export function useNearby(coordinate?: Coordinate) {
   });
 }
 
+export function useStopDepartures(pointId?: string) {
+  return useQuery({
+    queryKey: ['stop-departures', pointId],
+    queryFn: ({ signal }) => api.stopDepartures(pointId!, signal),
+    enabled: Boolean(pointId),
+    staleTime: 15_000,
+    refetchInterval: api.fixtureMode ? false : 30_000,
+    meta: { persist: true },
+  });
+}
+
 export function useJourneyPoint(journeyPointId?: string) {
   return useQuery({
     queryKey: ['journey-point', journeyPointId],

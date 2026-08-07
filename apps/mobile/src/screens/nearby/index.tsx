@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { ArrivalRow } from '@/components/arrival-row';
@@ -61,6 +62,16 @@ export function NearbyScreen() {
           >
             <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
               {favorites.isFavorite(point.id) ? 'תחנה שמורה · הסרה' : 'שמירת התחנה'}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`פתיחת ${point.name} וכל היציאות הקרובות`}
+            onPress={() => router.push({ pathname: '/stop/[pointId]', params: { pointId: point.id } })}
+            style={{ alignSelf: 'flex-end', paddingVertical: 5 }}
+          >
+            <Text style={{ color: colors.blue, fontSize: 12, fontWeight: '800' }}>
+              פתיחת התחנה וכל היציאות ←
             </Text>
           </Pressable>
           <View style={{ gap: 2 }}>

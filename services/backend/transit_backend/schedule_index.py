@@ -471,8 +471,16 @@ class ScheduleIndex:
                 for row, distance in selected
             ]
 
-    def arrivals(self, point_id: str, *, at: datetime | None = None) -> list[dict[str, Any]]:
+    def arrivals(
+        self,
+        point_id: str,
+        *,
+        at: datetime | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
         stop_id = _stop_id_from_point(point_id)
+        if not 1 <= limit <= 20:
+            raise ScheduleIndexError("Departure limit must be between 1 and 20")
         if not self.path.exists():
             raise ScheduleIndexError("National schedule index is not available")
         with self._connect() as connection:
@@ -480,7 +488,43 @@ class ScheduleIndex:
                 "SELECT 1 FROM stops WHERE stop_id = ?", (stop_id,)
             ).fetchone():
                 return []
-            return self._departures(connection, stop_id, _israel_time(at))
+            return self._departures(
+                connection,
+                stop_id,
+                _israel_time(at),
+                limit=limit,
+            )
+
+    def stop_detail(self, point_id: str) -> dict[str, Any] | None:
+        """Return one public GTFS stop without requiring passenger coordinates."""
+        stop_id = _stop_id_from_point(point_id)
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT s.*, GROUP_CONCAT(sm.mode) AS modes
+                FROM stops s
+                JOIN stop_modes sm ON sm.stop_id = s.stop_id
+                WHERE s.stop_id = ?
+                GROUP BY s.stop_id
+                """,
+                (stop_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        modes = sorted(set((row["modes"] or "bus").split(",")))
+        return {
+            "id": f"{POINT_PREFIX}{row['stop_id']}",
+            "name": row["name"],
+            "secondaryName": _secondary_label(row["description"]),
+            "coordinate": {
+                "latitude": row["latitude"],
+                "longitude": row["longitude"],
+            },
+            "kind": "station" if row["location_type"] == 1 or "rail" in modes else "stop",
+            "modes": modes,
+        }
 
     def search_routes(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
         """Search the official national route catalogue without passenger location data."""

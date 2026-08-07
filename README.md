@@ -61,6 +61,8 @@ Transit legs use OTP 2.9 `stopCalls`, not its deprecated intermediate-stop field
 
 During an active transit leg, the app separately polls the exact official journey point every 30 seconds and shows its official status, prediction advisory, and short-lived aggregate passenger evidence beneath the saved navigation instruction. The navigation plan is never silently rewritten from that evidence. Offline mode can show only a downgraded cached copy, and a failed or missing update explicitly remains unknown rather than becoming a cancellation. A successful report or confirmation invalidates both the exact-journey and nearby caches so other current views refresh immediately.
 
+Every indexed public-transport stop also has a Hebrew detail page that opens without passenger location. It can be reached from nearby results or a device-only favourite and shows up to 12 departures across bus, Israel Railways and light rail. The page refreshes every 30 seconds and keeps timetable, live vehicle, official alert, passenger evidence and historical prediction visibly separate. Offline copies retain only the public stop and schedule and remove every current-evidence claim.
+
 The implementation follows OTP's [`planConnection`](https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/queries/planConnection) pagination contract, its [`TransferPreferencesInput.slack`](https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/types/TransferPreferencesInput) contract, and its [accessibility configuration guidance](https://docs.opentripplanner.org/en/latest/Accessibility/).
 
 ## Hebrew place search and Google maps

@@ -68,6 +68,7 @@ from .models import (
     ServiceAlertsResponse,
     SiriFeedStatus,
     SourceCapability,
+    StopDeparturesResponse,
 )
 from .otp import OtpClient, OtpPlanError
 from .outcomes import aggregate_reliability
@@ -536,6 +537,56 @@ async def arrivals(point_id: str) -> list[dict]:
         if point["id"] == point_id:
             return point["arrivals"]
     return []
+
+
+@app.get(
+    "/v1/stops/{point_id}",
+    response_model=StopDeparturesResponse,
+    response_model_exclude_none=True,
+)
+async def stop_departures(
+    response: Response,
+    point_id: str = Path(min_length=3, max_length=128),
+) -> StopDeparturesResponse:
+    """Resolve one official stop and current departures without passenger location."""
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    if settings.schedule_index_enabled:
+        try:
+            index = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE)
+            point = index.stop_detail(point_id)
+            if point is None:
+                raise HTTPException(status_code=404, detail="התחנה לא נמצאה")
+            scheduled = index.arrivals(point_id, limit=12)
+            alert_points = _overlay_service_alerts(
+                index,
+                [{**point, "arrivals": scheduled}],
+            )
+            live_points = await _overlay_live_points(index, alert_points)
+            passenger_points = _overlay_passenger_evidence(live_points)
+            resolved = _overlay_prediction_advisories(passenger_points)[0]
+        except ScheduleIndexError as error:
+            raise HTTPException(
+                status_code=503,
+                detail="מאגר התחנות אינו זמין כעת",
+            ) from error
+    else:
+        fixture = next(
+            (item for item in nearby_points() if item["id"] == point_id),
+            None,
+        )
+        if fixture is None:
+            raise HTTPException(status_code=404, detail="התחנה לא נמצאה")
+        point = {
+            key: fixture[key]
+            for key in ("id", "name", "secondaryName", "coordinate", "kind", "modes")
+            if key in fixture
+        }
+        resolved = fixture
+    return StopDeparturesResponse(
+        point=point,
+        arrivals=resolved["arrivals"],
+        generatedAt=datetime.now(UTC),
+    )
 
 
 @app.get("/v1/journey-points/{journey_point_id}")

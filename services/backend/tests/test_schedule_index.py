@@ -121,6 +121,18 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
     assert points[0]["arrivals"][1]["mode"] == "light_rail"
     assert points[1]["kind"] == "station"
     assert points[1]["arrivals"][0]["mode"] == "rail"
+    assert index.stop_detail(points[0]["id"]) == {
+        "id": "gtfs-stop-near",
+        "name": "Near stop",
+        "secondaryName": "ירושלים · רציף 2",
+        "coordinate": {"latitude": 31.78, "longitude": 35.22},
+        "kind": "stop",
+        "modes": ["bus", "light_rail"],
+    }
+    assert index.stop_detail("gtfs-stop-missing") is None
+    assert len(index.arrivals(points[0]["id"], at=datetime.fromisoformat("2026-08-10T08:00:00+03:00"), limit=1)) == 1
+    with pytest.raises(ScheduleIndexError, match="Departure limit"):
+        index.arrivals(points[0]["id"], limit=21)
     assert index.monitoring_refs([points[0]["id"], points[1]["id"], "gtfs-stop-missing"]) == {
         points[0]["id"]: "100",
         points[1]["id"]: "200",

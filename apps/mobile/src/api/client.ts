@@ -23,6 +23,7 @@ import type {
   RouteSearchResponse,
   ServiceAlertsResponse,
   SourceCapability,
+  StopDeparturesResponse,
 } from '@derech/contracts';
 import { fetch } from 'expo/fetch';
 
@@ -37,6 +38,7 @@ import {
   fixtureRouteSearch,
   fixtureServiceAlerts,
   fixtureSourceCapabilities,
+  fixtureStopDeparturesFor,
 } from '@/data/fixtures';
 import { getReportActorToken } from '@/privacy/report-actor';
 import {
@@ -108,6 +110,21 @@ export const api = {
       radius_meters: '1200',
     });
     return request<NearbyPoint[]>(`/v1/nearby?${params}`, { signal });
+  },
+
+  async stopDepartures(
+    pointId: string,
+    signal?: AbortSignal,
+  ): Promise<StopDeparturesResponse> {
+    if (!API_URL) {
+      const detail = fixtureStopDeparturesFor(pointId);
+      if (detail) return detail;
+      throw new ApiError('התחנה לא נמצאה', 404, 'NOT_FOUND');
+    }
+    return request<StopDeparturesResponse>(
+      `/v1/stops/${encodeURIComponent(pointId)}`,
+      { signal },
+    );
   },
 
   async journeyPoint(

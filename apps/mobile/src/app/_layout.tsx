@@ -27,6 +27,7 @@ export default function RootLayout() {
           <Stack.Screen name="results" options={{ title: 'מסלולים', headerLargeTitle: false }} />
           <Stack.Screen name="active-trip" options={{ title: 'הנסיעה שלי', headerLargeTitle: false }} />
           <Stack.Screen name="service-alerts" options={{ title: 'שיבושים ועדכונים', headerLargeTitle: false }} />
+          <Stack.Screen name="stop/[pointId]" options={{ title: 'תחנה', headerLargeTitle: false }} />
           <Stack.Screen name="settings" options={{ title: 'הגדרות ואמון' }} />
         </Stack>
       </ThemeProvider>
