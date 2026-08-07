@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -56,14 +56,28 @@ class ReportAgreementStatus(StrEnum):
 
 
 class DeviceIntegrityAction(StrEnum):
+    IOS_REGISTER = "ios.register"
     REPORT_SUBMIT = "report.submit"
     REPORT_CONFIRM = "report.confirm"
 
 
-class DeviceIntegrityProof(BaseModel):
+class AndroidDeviceIntegrityProof(BaseModel):
     platform: Literal["android"]
     challengeId: str = Field(min_length=32, max_length=64)
     token: str = Field(min_length=64, max_length=20_000)
+
+
+class IosDeviceIntegrityProof(BaseModel):
+    platform: Literal["ios"]
+    challengeId: str = Field(min_length=32, max_length=64)
+    keyId: str = Field(min_length=40, max_length=128, pattern=r"^[A-Za-z0-9+/=_-]+$")
+    assertion: str = Field(min_length=64, max_length=20_000)
+
+
+DeviceIntegrityProof = Annotated[
+    AndroidDeviceIntegrityProof | IosDeviceIntegrityProof,
+    Field(discriminator="platform"),
+]
 
 
 class DeviceIntegrityChallengeRequest(BaseModel):
@@ -75,6 +89,18 @@ class DeviceIntegrityChallengeResponse(BaseModel):
     id: str
     challenge: str
     expiresAt: datetime
+
+
+class IosAppAttestRegistration(BaseModel):
+    challengeId: str = Field(min_length=32, max_length=64)
+    keyId: str = Field(min_length=40, max_length=128, pattern=r"^[A-Za-z0-9+/=_-]+$")
+    attestationObject: str = Field(min_length=128, max_length=140_000)
+
+
+class IosAppAttestRegistrationResponse(BaseModel):
+    registered: bool
+    environment: Literal["development", "production"]
+    registeredAt: datetime
 
 
 class Coordinate(BaseModel):
@@ -233,6 +259,8 @@ class HealthResponse(BaseModel):
     reportsConfigured: bool
     deviceIntegrityMode: str
     deviceIntegrityConfigured: bool
+    androidIntegrityConfigured: bool
+    iosIntegrityConfigured: bool
     accountabilityEnabled: bool
     accountabilityConfigured: bool
     predictionActivationEnabled: bool

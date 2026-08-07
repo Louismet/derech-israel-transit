@@ -10,6 +10,10 @@ export async function reportSubmissionBodyHash(submission: ReportSubmission): Pr
   return digest(reportSubmissionCanonical(submission));
 }
 
+export function iosRegistrationBodyHash(keyId: string): Promise<string> {
+  return digest(`ios.register\n${keyId}`);
+}
+
 export async function reportConfirmationBodyHash(
   reportId: string,
   submission: ReportConfirmationSubmission,

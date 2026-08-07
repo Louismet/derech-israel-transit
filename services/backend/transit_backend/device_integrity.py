@@ -12,12 +12,20 @@ from typing import Any, Literal
 from uuid import uuid4
 
 import httpx
+from cryptography.fernet import Fernet
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
+from .apple_app_attest import (
+    AppleAppAttestVerificationError,
+    AppleAppAttestVerifier,
+    VerifiedAppAttestRegistration,
+)
 from .models import (
+    AndroidDeviceIntegrityProof,
     DeviceIntegrityAction,
     DeviceIntegrityProof,
+    IosDeviceIntegrityProof,
     ReportConfirmationSubmission,
     ReportSubmission,
 )
@@ -67,6 +75,22 @@ class PlayIntegrityVerdict:
     token_requested_at: datetime
 
 
+@dataclass(frozen=True)
+class IosAppAttestKey:
+    key_id_hash: str
+    actor_hash: str
+    public_key_spki: bytes
+    environment: str
+    assertion_counter: int
+    registered_at: datetime
+
+
+@dataclass(frozen=True)
+class IosAppAttestRegistrationReceipt:
+    environment: Literal["development", "production"]
+    registered_at: datetime
+
+
 class DeviceIntegrityStore:
     def __init__(
         self,
@@ -84,6 +108,12 @@ class DeviceIntegrityStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.actor_hash_key = actor_hash_key.encode()
+        receipt_key = hmac.new(
+            self.actor_hash_key,
+            b"app-attest-receipt-encryption-v1",
+            hashlib.sha256,
+        ).digest()
+        self.receipt_cipher = Fernet(base64.urlsafe_b64encode(receipt_key))
         self.challenge_ttl_seconds = challenge_ttl_seconds
         self.maximum_challenges = maximum_challenges
         self.rate_window_minutes = rate_window_minutes
@@ -205,6 +235,125 @@ class DeviceIntegrityStore:
         value = f"integrity-request\n{action.value}\n{body_hash}"
         return hmac.new(self.actor_hash_key, value.encode(), hashlib.sha256).hexdigest()
 
+    def hash_ios_key_id(self, key_id: str) -> str:
+        value = f"ios-app-attest-key\n{key_id}"
+        return hmac.new(self.actor_hash_key, value.encode(), hashlib.sha256).hexdigest()
+
+    def register_ios_key(
+        self,
+        *,
+        actor_token: str,
+        key_id: str,
+        registration: VerifiedAppAttestRegistration,
+        now: datetime,
+    ) -> IosAppAttestRegistrationReceipt:
+        instant = _aware_utc(now)
+        actor_hash = self.hash_actor_token(actor_token)
+        key_id_hash = self.hash_ios_key_id(key_id)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                """
+                SELECT actor_hash, public_key_spki, environment, registered_at, revoked_at
+                FROM ios_app_attest_keys WHERE key_id_hash = ?
+                """,
+                (key_id_hash,),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    not hmac.compare_digest(existing[0], actor_hash)
+                    or not hmac.compare_digest(existing[1], registration.public_key_spki)
+                    or existing[2] != registration.environment
+                    or existing[4] is not None
+                ):
+                    raise DeviceIntegrityVerificationError(
+                        "Apple App Attest key was already associated or revoked"
+                    )
+                return IosAppAttestRegistrationReceipt(
+                    environment=registration.environment,
+                    registered_at=_parse_iso(existing[3]),
+                )
+            connection.execute(
+                """
+                UPDATE ios_app_attest_keys SET revoked_at = ?
+                WHERE actor_hash = ? AND revoked_at IS NULL
+                """,
+                (_iso(instant), actor_hash),
+            )
+            connection.execute(
+                """
+                INSERT INTO ios_app_attest_keys(
+                  key_id_hash, actor_hash, public_key_spki, receipt_encrypted,
+                  environment, assertion_counter, registered_at
+                ) VALUES (?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    key_id_hash,
+                    actor_hash,
+                    registration.public_key_spki,
+                    self.receipt_cipher.encrypt(registration.receipt),
+                    registration.environment,
+                    _iso(instant),
+                ),
+            )
+        return IosAppAttestRegistrationReceipt(
+            environment=registration.environment,
+            registered_at=instant,
+        )
+
+    def ios_key(self, *, actor_token: str, key_id: str) -> IosAppAttestKey:
+        actor_hash = self.hash_actor_token(actor_token)
+        key_id_hash = self.hash_ios_key_id(key_id)
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT key_id_hash, actor_hash, public_key_spki, environment,
+                       assertion_counter, registered_at
+                FROM ios_app_attest_keys
+                WHERE key_id_hash = ? AND actor_hash = ? AND revoked_at IS NULL
+                """,
+                (key_id_hash, actor_hash),
+            ).fetchone()
+        if row is None:
+            raise DeviceIntegrityVerificationError("Apple App Attest key was not registered")
+        return IosAppAttestKey(
+            key_id_hash=row[0],
+            actor_hash=row[1],
+            public_key_spki=row[2],
+            environment=row[3],
+            assertion_counter=row[4],
+            registered_at=_parse_iso(row[5]),
+        )
+
+    def advance_ios_counter(
+        self,
+        key: IosAppAttestKey,
+        *,
+        next_counter: int,
+        now: datetime,
+    ) -> None:
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            changed = connection.execute(
+                """
+                UPDATE ios_app_attest_keys
+                SET assertion_counter = ?, last_asserted_at = ?
+                WHERE key_id_hash = ? AND actor_hash = ?
+                  AND assertion_counter = ? AND revoked_at IS NULL
+                """,
+                (
+                    next_counter,
+                    _iso(now),
+                    key.key_id_hash,
+                    key.actor_hash,
+                    key.assertion_counter,
+                ),
+            ).rowcount
+            if changed != 1:
+                raise DeviceIntegrityVerificationError(
+                    "Apple App Attest assertion counter changed concurrently"
+                )
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=30)
         connection.execute("PRAGMA journal_mode=WAL")
@@ -218,7 +367,9 @@ class DeviceIntegrityStore:
                 CREATE TABLE IF NOT EXISTS integrity_challenges (
                   id TEXT PRIMARY KEY,
                   actor_hash TEXT NOT NULL,
-                  action TEXT NOT NULL CHECK(action IN ('report.submit','report.confirm')),
+                  action TEXT NOT NULL CHECK(action IN (
+                    'ios.register','report.submit','report.confirm'
+                  )),
                   body_hash TEXT NOT NULL,
                   challenge TEXT NOT NULL,
                   created_at TEXT NOT NULL,
@@ -229,8 +380,51 @@ class DeviceIntegrityStore:
                   ON integrity_challenges(actor_hash, created_at);
                 CREATE INDEX IF NOT EXISTS idx_integrity_challenges_expiry
                   ON integrity_challenges(expires_at);
+                CREATE TABLE IF NOT EXISTS ios_app_attest_keys (
+                  key_id_hash TEXT PRIMARY KEY,
+                  actor_hash TEXT NOT NULL,
+                  public_key_spki BLOB NOT NULL,
+                  receipt_encrypted BLOB NOT NULL,
+                  environment TEXT NOT NULL CHECK(environment IN ('development','production')),
+                  assertion_counter INTEGER NOT NULL DEFAULT 0 CHECK(assertion_counter >= 0),
+                  registered_at TEXT NOT NULL,
+                  last_asserted_at TEXT,
+                  revoked_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_ios_app_attest_actor
+                  ON ios_app_attest_keys(actor_hash, registered_at DESC);
                 """
             )
+            schema = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'integrity_challenges'"
+            ).fetchone()[0]
+            if "ios.register" not in schema:
+                connection.executescript(
+                    """
+                    DROP INDEX IF EXISTS idx_integrity_challenges_actor_created;
+                    DROP INDEX IF EXISTS idx_integrity_challenges_expiry;
+                    ALTER TABLE integrity_challenges RENAME TO integrity_challenges_legacy;
+                    CREATE TABLE integrity_challenges (
+                      id TEXT PRIMARY KEY,
+                      actor_hash TEXT NOT NULL,
+                      action TEXT NOT NULL CHECK(action IN (
+                        'ios.register','report.submit','report.confirm'
+                      )),
+                      body_hash TEXT NOT NULL,
+                      challenge TEXT NOT NULL,
+                      created_at TEXT NOT NULL,
+                      expires_at TEXT NOT NULL,
+                      consumed_at TEXT
+                    );
+                    INSERT INTO integrity_challenges
+                      SELECT * FROM integrity_challenges_legacy;
+                    DROP TABLE integrity_challenges_legacy;
+                    CREATE INDEX idx_integrity_challenges_actor_created
+                      ON integrity_challenges(actor_hash, created_at);
+                    CREATE INDEX idx_integrity_challenges_expiry
+                      ON integrity_challenges(expires_at);
+                    """
+                )
 
 
 class GooglePlayIntegrityVerifier:
@@ -323,11 +517,13 @@ class DeviceIntegrityService:
         *,
         mode: Literal["shadow", "enforced"],
         store: DeviceIntegrityStore,
-        play_verifier: GooglePlayIntegrityVerifier,
+        play_verifier: GooglePlayIntegrityVerifier | None = None,
+        apple_verifier: AppleAppAttestVerifier | None = None,
     ) -> None:
         self.mode = mode
         self.store = store
         self.play_verifier = play_verifier
+        self.apple_verifier = apple_verifier
 
     def issue_challenge(
         self,
@@ -364,14 +560,84 @@ class DeviceIntegrityService:
             body_hash=body_hash,
             now=now,
         )
-        if proof.platform != "android":
+        if isinstance(proof, AndroidDeviceIntegrityProof):
+            if self.play_verifier is None:
+                raise DeviceIntegrityNotConfiguredError(
+                    "Google Play Integrity verifier was not configured"
+                )
+            self.play_verifier.verify(
+                proof.token,
+                expected_request_hash=challenge.challenge,
+                now=now,
+            )
+        elif isinstance(proof, IosDeviceIntegrityProof):
+            if self.apple_verifier is None:
+                raise DeviceIntegrityNotConfiguredError(
+                    "Apple App Attest verifier was not configured"
+                )
+            key = self.store.ios_key(actor_token=actor_token, key_id=proof.keyId)
+            try:
+                assertion = self.apple_verifier.verify_assertion(
+                    proof.assertion,
+                    public_key_spki=key.public_key_spki,
+                    challenge=challenge.challenge,
+                    previous_counter=key.assertion_counter,
+                )
+            except AppleAppAttestVerificationError as error:
+                raise DeviceIntegrityVerificationError(
+                    "Apple App Attest assertion did not verify"
+                ) from error
+            self.store.advance_ios_counter(
+                key,
+                next_counter=assertion.counter,
+                now=now,
+            )
+        else:
             raise DeviceIntegrityVerificationError("Unsupported device integrity platform")
-        self.play_verifier.verify(
-            proof.token,
-            expected_request_hash=challenge.challenge,
+        return True
+
+    def register_ios_key(
+        self,
+        *,
+        actor_token: str,
+        challenge_id: str,
+        key_id: str,
+        attestation_object: str,
+        now: datetime,
+    ) -> IosAppAttestRegistrationReceipt:
+        if self.apple_verifier is None:
+            raise DeviceIntegrityNotConfiguredError(
+                "Apple App Attest verifier was not configured"
+            )
+        challenge = self.store.consume(
+            challenge_id,
+            actor_token=actor_token,
+            action=DeviceIntegrityAction.IOS_REGISTER,
+            body_hash=ios_registration_body_hash(key_id),
             now=now,
         )
-        return True
+        try:
+            registration = self.apple_verifier.verify_attestation(
+                attestation_object,
+                key_id=key_id,
+                challenge=challenge.challenge,
+                now=now,
+            )
+        except AppleAppAttestVerificationError as error:
+            raise DeviceIntegrityVerificationError(
+                "Apple App Attest registration did not verify"
+            ) from error
+        return self.store.register_ios_key(
+            actor_token=actor_token,
+            key_id=key_id,
+            registration=registration,
+            now=now,
+        )
+
+
+def ios_registration_body_hash(key_id: str) -> str:
+    canonical = f"{DeviceIntegrityAction.IOS_REGISTER.value}\n{key_id}"
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def report_submission_body_hash(submission: ReportSubmission) -> str:

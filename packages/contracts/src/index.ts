@@ -222,7 +222,7 @@ export interface IssuePatternSummary {
   areas: AreaIssuePattern[];
 }
 
-export type DeviceIntegrityAction = 'report.submit' | 'report.confirm';
+export type DeviceIntegrityAction = 'ios.register' | 'report.submit' | 'report.confirm';
 
 export interface DeviceIntegrityChallengeRequest {
   action: DeviceIntegrityAction;
@@ -235,10 +235,31 @@ export interface DeviceIntegrityChallengeResponse {
   expiresAt: string;
 }
 
-export interface DeviceIntegrityProof {
+export interface AndroidDeviceIntegrityProof {
   platform: 'android';
   challengeId: string;
   token: string;
+}
+
+export interface IosDeviceIntegrityProof {
+  platform: 'ios';
+  challengeId: string;
+  keyId: string;
+  assertion: string;
+}
+
+export type DeviceIntegrityProof = AndroidDeviceIntegrityProof | IosDeviceIntegrityProof;
+
+export interface IosAppAttestRegistration {
+  challengeId: string;
+  keyId: string;
+  attestationObject: string;
+}
+
+export interface IosAppAttestRegistrationResponse {
+  registered: boolean;
+  environment: 'development' | 'production';
+  registeredAt: string;
 }
 
 export interface ReportSubmission {

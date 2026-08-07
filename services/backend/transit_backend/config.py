@@ -52,6 +52,13 @@ class Settings(BaseSettings):
         default=120, ge=30, le=300
     )
     google_play_require_licensed: bool = True
+    apple_app_attest_app_id: str | None = None
+    apple_app_attest_environment: Literal["development", "production"] = "development"
+    apple_app_attest_root_certificate_path: Path = (
+        Path(__file__).resolve().parent
+        / "certificates"
+        / "apple-app-attestation-root.pem"
+    )
     accountability_enabled: bool = False
     outcome_store_path: Path = DEFAULT_DATA_DIR / "journey-outcomes.sqlite3"
     accountability_worker_interval_seconds: int = Field(default=900, ge=60, le=3600)
@@ -106,12 +113,29 @@ class Settings(BaseSettings):
         )
 
     @property
+    def google_play_integrity_configured(self) -> bool:
+        return bool(
+            self.google_application_credentials
+            and self.google_application_credentials.is_file()
+            and self.google_play_package_name.strip()
+        )
+
+    @property
+    def apple_app_attest_configured(self) -> bool:
+        return bool(
+            self.apple_app_attest_app_id
+            and "." in self.apple_app_attest_app_id
+            and self.apple_app_attest_root_certificate_path.is_file()
+        )
+
+    @property
     def device_integrity_configured(self) -> bool:
         return bool(
             self.device_integrity_mode != "disabled"
-            and self.google_application_credentials
-            and self.google_application_credentials.is_file()
-            and self.google_play_package_name.strip()
+            and (
+                self.google_play_integrity_configured
+                or self.apple_app_attest_configured
+            )
         )
 
     @property

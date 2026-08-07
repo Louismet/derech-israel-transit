@@ -8,9 +8,14 @@ import transit_backend.main as main_module
 from transit_backend.accountability import OutcomeStore
 from transit_backend.alert_store import AlertStore
 from transit_backend.device_integrity import (
+    DeviceIntegrityChallengeError,
+    DeviceIntegrityNotConfiguredError,
+    DeviceIntegrityRateLimitError,
     DeviceIntegrityService,
     DeviceIntegrityStore,
+    DeviceIntegrityVerificationError,
     GooglePlayIntegrityVerifier,
+    IosAppAttestRegistrationReceipt,
     report_submission_body_hash,
 )
 from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE
@@ -44,6 +49,8 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["reportsConfigured"] is False
     assert response.json()["deviceIntegrityMode"] == "disabled"
     assert response.json()["deviceIntegrityConfigured"] is False
+    assert response.json()["androidIntegrityConfigured"] is False
+    assert response.json()["iosIntegrityConfigured"] is False
     assert response.json()["accountabilityEnabled"] is False
     assert response.json()["accountabilityConfigured"] is False
     assert response.json()["predictionActivationEnabled"] is False
@@ -63,6 +70,92 @@ def test_device_integrity_challenge_is_fail_closed_until_configured() -> None:
     )
     assert response.status_code == 503
     assert response.json()["detail"] == "אימות האפליקציה עדיין אינו מוגדר בשרת"
+
+
+def test_ios_integrity_challenge_requires_apple_and_rate_limits(monkeypatch) -> None:
+    class AndroidOnlyService:
+        apple_verifier = None
+
+    monkeypatch.setattr(main_module, "device_integrity_service", AndroidOnlyService())
+    unavailable = client.post(
+        "/v1/integrity/challenges",
+        json={"action": "ios.register", "bodyHash": "a" * 64},
+        headers={"X-Report-Actor": "a" * 64},
+    )
+    assert unavailable.status_code == 503
+    assert unavailable.json()["detail"] == "אימות iPhone עדיין אינו מוגדר בשרת"
+
+    class LimitedService:
+        apple_verifier = object()
+
+        def issue_challenge(self, **_kwargs):
+            raise DeviceIntegrityRateLimitError("limited")
+
+    monkeypatch.setattr(main_module, "device_integrity_service", LimitedService())
+    limited = client.post(
+        "/v1/integrity/challenges",
+        json={"action": "ios.register", "bodyHash": "a" * 64},
+        headers={"X-Report-Actor": "a" * 64},
+    )
+    assert limited.status_code == 429
+
+
+def test_ios_registration_endpoint_is_hebrew_and_fail_closed(monkeypatch) -> None:
+    payload = {
+        "challengeId": "c" * 36,
+        "keyId": "a" * 44,
+        "attestationObject": "b" * 128,
+    }
+    headers = {"X-Report-Actor": "a" * 64}
+    monkeypatch.setattr(main_module, "device_integrity_service", None)
+    unavailable = client.post(
+        "/v1/integrity/ios/registrations",
+        json=payload,
+        headers=headers,
+    )
+    assert unavailable.status_code == 503
+
+    class RegistrationService:
+        failure: Exception | None = None
+
+        def register_ios_key(self, **kwargs):
+            assert kwargs["actor_token"] == "a" * 64
+            assert kwargs["key_id"] == "a" * 44
+            if self.failure:
+                raise self.failure
+            return IosAppAttestRegistrationReceipt(
+                environment="development",
+                registered_at=datetime(2026, 8, 7, 9, tzinfo=UTC),
+            )
+
+    service = RegistrationService()
+    monkeypatch.setattr(main_module, "device_integrity_service", service)
+    accepted = client.post(
+        "/v1/integrity/ios/registrations",
+        json=payload,
+        headers=headers,
+    )
+    assert accepted.status_code == 200
+    assert accepted.json() == {
+        "registered": True,
+        "environment": "development",
+        "registeredAt": "2026-08-07T09:00:00Z",
+    }
+
+    expected_errors = (
+        (DeviceIntegrityChallengeError("used"), 409, "בקשת האימות פגה או כבר שומשה"),
+        (DeviceIntegrityVerificationError("bad"), 403, "לא ניתן לאמת את גרסת ה-iPhone"),
+        (DeviceIntegrityNotConfiguredError("off"), 503, "אימות iPhone אינו זמין כרגע"),
+    )
+    for error, status, detail in expected_errors:
+        service.failure = error
+        response = client.post(
+            "/v1/integrity/ios/registrations",
+            json=payload,
+            headers=headers,
+        )
+        assert response.status_code == status
+        assert response.json()["detail"] == detail
 
 
 def test_place_search_is_hebrew_device_limited_and_fail_closed(monkeypatch) -> None:

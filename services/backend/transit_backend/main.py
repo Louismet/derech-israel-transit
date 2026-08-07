@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .accountability import OutcomeStore
 from .alert_store import AlertLimitError, AlertStore, AlertStoreError
+from .apple_app_attest import AppleAppAttestVerifier
 from .config import get_settings
 from .device_integrity import (
     DeviceIntegrityChallengeError,
@@ -38,6 +39,8 @@ from .models import (
     DeviceIntegrityProof,
     GtfsFeedStatus,
     HealthResponse,
+    IosAppAttestRegistration,
+    IosAppAttestRegistrationResponse,
     JourneyAlertReceipt,
     JourneyAlertSubmission,
     NavigationPlanRequest,
@@ -108,6 +111,28 @@ report_store = (
     if settings.reports_configured
     else None
 )
+play_integrity_verifier = (
+    GooglePlayIntegrityVerifier(
+        package_name=settings.google_play_package_name,
+        service_account_file=settings.google_application_credentials or "",
+        timeout_seconds=settings.google_play_integrity_timeout_seconds,
+        maximum_token_age_seconds=(
+            settings.google_play_integrity_maximum_token_age_seconds
+        ),
+        require_licensed=settings.google_play_require_licensed,
+    )
+    if settings.google_play_integrity_configured
+    else None
+)
+apple_app_attest_verifier = (
+    AppleAppAttestVerifier(
+        app_id=settings.apple_app_attest_app_id or "",
+        environment=settings.apple_app_attest_environment,
+        root_certificate_path=settings.apple_app_attest_root_certificate_path,
+    )
+    if settings.apple_app_attest_configured
+    else None
+)
 device_integrity_service = (
     DeviceIntegrityService(
         mode=settings.device_integrity_mode,
@@ -117,15 +142,8 @@ device_integrity_service = (
             challenge_ttl_seconds=settings.device_integrity_challenge_ttl_seconds,
             maximum_challenges=settings.report_maximum_attempts,
         ),
-        play_verifier=GooglePlayIntegrityVerifier(
-            package_name=settings.google_play_package_name,
-            service_account_file=settings.google_application_credentials or "",
-            timeout_seconds=settings.google_play_integrity_timeout_seconds,
-            maximum_token_age_seconds=(
-                settings.google_play_integrity_maximum_token_age_seconds
-            ),
-            require_licensed=settings.google_play_require_licensed,
-        ),
+        play_verifier=play_integrity_verifier,
+        apple_verifier=apple_app_attest_verifier,
     )
     if settings.reports_configured and settings.device_integrity_configured
     else None
@@ -201,6 +219,8 @@ def health() -> HealthResponse:
         ),
         deviceIntegrityMode=settings.device_integrity_mode,
         deviceIntegrityConfigured=bool(device_integrity_service),
+        androidIntegrityConfigured=bool(play_integrity_verifier),
+        iosIntegrityConfigured=bool(apple_app_attest_verifier),
         accountabilityEnabled=settings.accountability_enabled,
         accountabilityConfigured=bool(outcome_store and schedule_index_available),
         predictionActivationEnabled=settings.prediction_activation_enabled,
@@ -513,6 +533,11 @@ def create_device_integrity_challenge(
 ) -> DeviceIntegrityChallengeResponse:
     if device_integrity_service is None:
         raise HTTPException(status_code=503, detail="אימות האפליקציה עדיין אינו מוגדר בשרת")
+    if (
+        request.action == DeviceIntegrityAction.IOS_REGISTER
+        and device_integrity_service.apple_verifier is None
+    ):
+        raise HTTPException(status_code=503, detail="אימות iPhone עדיין אינו מוגדר בשרת")
     try:
         challenge = device_integrity_service.issue_challenge(
             actor_token=actor_token,
@@ -526,6 +551,37 @@ def create_device_integrity_challenge(
         id=challenge.id,
         challenge=challenge.challenge,
         expiresAt=challenge.expires_at,
+    )
+
+
+@app.post(
+    "/v1/integrity/ios/registrations",
+    response_model=IosAppAttestRegistrationResponse,
+)
+def register_ios_app_attest_key(
+    registration: IosAppAttestRegistration,
+    actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
+) -> IosAppAttestRegistrationResponse:
+    if device_integrity_service is None:
+        raise HTTPException(status_code=503, detail="אימות iPhone עדיין אינו מוגדר בשרת")
+    try:
+        receipt = device_integrity_service.register_ios_key(
+            actor_token=actor_token,
+            challenge_id=registration.challengeId,
+            key_id=registration.keyId,
+            attestation_object=registration.attestationObject,
+            now=datetime.now(UTC),
+        )
+    except DeviceIntegrityChallengeError as error:
+        raise HTTPException(status_code=409, detail="בקשת האימות פגה או כבר שומשה") from error
+    except DeviceIntegrityVerificationError as error:
+        raise HTTPException(status_code=403, detail="לא ניתן לאמת את גרסת ה-iPhone") from error
+    except DeviceIntegrityNotConfiguredError as error:
+        raise HTTPException(status_code=503, detail="אימות iPhone אינו זמין כרגע") from error
+    return IosAppAttestRegistrationResponse(
+        registered=True,
+        environment=receipt.environment,
+        registeredAt=receipt.registered_at,
     )
 
 

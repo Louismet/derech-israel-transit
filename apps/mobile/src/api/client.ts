@@ -4,6 +4,8 @@ import type {
   ContributorReputation,
   DeviceIntegrityChallengeRequest,
   DeviceIntegrityChallengeResponse,
+  IosAppAttestRegistration,
+  IosAppAttestRegistrationResponse,
   IssuePatternSummary,
   JourneyAlertReceipt,
   JourneyAlertSubmission,
@@ -68,6 +70,17 @@ async function integrityChallenge(
   actorToken: string,
 ): Promise<DeviceIntegrityChallengeResponse> {
   return request<DeviceIntegrityChallengeResponse>('/v1/integrity/challenges', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
+    body: JSON.stringify(body),
+  });
+}
+
+async function registerIosIntegrityKey(
+  body: IosAppAttestRegistration,
+  actorToken: string,
+): Promise<IosAppAttestRegistrationResponse> {
+  return request<IosAppAttestRegistrationResponse>('/v1/integrity/ios/registrations', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
     body: JSON.stringify(body),
@@ -184,6 +197,7 @@ export const api = {
       'report.submit',
       bodyHash,
       (challenge) => integrityChallenge(challenge, actorToken),
+      (registration) => registerIosIntegrityKey(registration, actorToken),
     );
     return request<ReportReceipt>('/v1/reports', {
       method: 'POST',
@@ -232,6 +246,7 @@ export const api = {
       'report.confirm',
       bodyHash,
       (challenge) => integrityChallenge(challenge, actorToken),
+      (registration) => registerIosIntegrityKey(registration, actorToken),
     );
     return request<ReportConfirmationReceipt>(
       `/v1/reports/${encodeURIComponent(reportId)}/confirmations`,
