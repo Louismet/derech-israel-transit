@@ -18,6 +18,7 @@ from .google_places import (
 from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
 from .live_overlay import apply_siri_overlay
 from .models import (
+    ActivePassengerReportResponse,
     ContributorReputationResponse,
     GtfsFeedStatus,
     HealthResponse,
@@ -448,6 +449,30 @@ def submit_report(
         raise HTTPException(status_code=409, detail="כבר התקבל דיווח מהמכשיר הזה לנסיעה") from error
     except ReportRateLimitError as error:
         raise HTTPException(status_code=429, detail="נשלחו יותר מדי דיווחים בזמן קצר") from error
+
+
+@app.get("/v1/reports/active", response_model=list[ActivePassengerReportResponse])
+def active_passenger_reports(
+    journey_point_id: str = Query(alias="journeyPointId", min_length=3, max_length=128),
+    actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
+) -> list[ActivePassengerReportResponse]:
+    reports = _require_report_store().active_reports_for_actor(
+        journey_point_id,
+        actor_token=actor_token,
+        now=datetime.now(UTC),
+    )
+    return [
+        ActivePassengerReportResponse(
+            id=report.report_id,
+            journeyPointId=report.journey_point_id,
+            type=report.report_type,
+            occurredAt=report.occurred_at,
+            expiresAt=report.expires_at,
+            independentConfirmations=report.independent_confirmations,
+            agreementStatus=report.agreement_status,
+        )
+        for report in reports
+    ]
 
 
 @app.get("/v1/contributors/me/reputation", response_model=ContributorReputationResponse)

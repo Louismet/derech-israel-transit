@@ -1,4 +1,5 @@
 import type {
+  ActivePassengerReport,
   Coordinate,
   ContributorReputation,
   IssuePatternSummary,
@@ -10,6 +11,8 @@ import type {
   PlaceSearchResponse,
   ReliabilitySummary,
   ReportReceipt,
+  ReportConfirmationReceipt,
+  ReportConfirmationSubmission,
   ReportSubmission,
 } from '@derech/contracts';
 import { fetch } from 'expo/fetch';
@@ -163,5 +166,50 @@ export const api = {
       headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
       body: JSON.stringify(body),
     });
+  },
+
+  async activeReports(journeyPointId: string, signal?: AbortSignal): Promise<ActivePassengerReport[]> {
+    if (!API_URL) {
+      const now = Date.now();
+      return [{
+        id: `fixture-community-${journeyPointId}`,
+        journeyPointId,
+        type: 'completely_full',
+        occurredAt: new Date(now - 2 * 60_000).toISOString(),
+        expiresAt: new Date(now + 20 * 60_000).toISOString(),
+        independentConfirmations: 1,
+        agreementStatus: 'awaiting',
+      }];
+    }
+    const actorToken = await getReportActorToken();
+    const params = new URLSearchParams({ journeyPointId });
+    return request<ActivePassengerReport[]>(`/v1/reports/active?${params}`, {
+      headers: { 'X-Report-Actor': actorToken },
+      signal,
+    });
+  },
+
+  async confirmReport(
+    reportId: string,
+    body: ReportConfirmationSubmission,
+  ): Promise<ReportConfirmationReceipt> {
+    if (!API_URL) {
+      return {
+        id: `fixture-confirmation-${Date.now()}`,
+        accepted: true,
+        message: body.agrees ? 'האישור נשמר כראיה עצמאית נוספת' : 'המידע הסותר נשמר לבדיקה',
+        independentConfirmations: body.agrees ? 2 : 1,
+        reportStrength: 'eligible',
+      };
+    }
+    const actorToken = await getReportActorToken();
+    return request<ReportConfirmationReceipt>(
+      `/v1/reports/${encodeURIComponent(reportId)}/confirmations`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
+        body: JSON.stringify(body),
+      },
+    );
   },
 };

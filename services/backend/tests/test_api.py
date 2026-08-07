@@ -661,6 +661,29 @@ def test_report_is_server_validated_persisted_and_independently_confirmed(
     assert report.json()["accepted"] is True
     assert report.json()["proximityBucket"] == "0-50"
 
+    own_active = client.get(
+        "/v1/reports/active",
+        params={"journeyPointId": body["journeyPointId"]},
+        headers={"X-Report-Actor": "a" * 64},
+    )
+    assert own_active.status_code == 200
+    assert own_active.json() == []
+    other_active = client.get(
+        "/v1/reports/active",
+        params={"journeyPointId": body["journeyPointId"]},
+        headers={"X-Report-Actor": "b" * 64},
+    )
+    assert other_active.status_code == 200
+    assert other_active.json()[0] == {
+        "id": report.json()["id"],
+        "journeyPointId": body["journeyPointId"],
+        "type": "arrived",
+        "occurredAt": now.isoformat().replace("+00:00", "Z"),
+        "expiresAt": report.json()["expiresAt"],
+        "independentConfirmations": 0,
+        "agreementStatus": "awaiting",
+    }
+
     duplicate = client.post(
         "/v1/reports",
         json={**body, "type": "completely_full"},
@@ -680,3 +703,16 @@ def test_report_is_server_validated_persisted_and_independently_confirmed(
     )
     assert confirmation.status_code == 200
     assert confirmation.json()["independentConfirmations"] == 1
+    assert client.get(
+        "/v1/reports/active",
+        params={"journeyPointId": body["journeyPointId"]},
+        headers={"X-Report-Actor": "b" * 64},
+    ).json() == []
+    visible_after_confirmation = client.get(
+        "/v1/reports/active",
+        params={"journeyPointId": body["journeyPointId"]},
+        headers={"X-Report-Actor": "c" * 64},
+    ).json()
+    assert visible_after_confirmation[0]["independentConfirmations"] == 1
+    assert "location" not in visible_after_confirmation[0]
+    assert "actor" not in visible_after_confirmation[0]

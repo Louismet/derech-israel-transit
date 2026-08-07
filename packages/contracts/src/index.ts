@@ -256,6 +256,16 @@ export interface ReportConfirmationReceipt {
   reportStrength: 'weak' | 'eligible' | 'strong';
 }
 
+export interface ActivePassengerReport {
+  id: string;
+  journeyPointId: string;
+  type: ReportType;
+  occurredAt: string;
+  expiresAt: string;
+  independentConfirmations: number;
+  agreementStatus: 'awaiting' | 'supported' | 'disputed';
+}
+
 export interface ContributorReputation {
   verifiedEvents: number;
   correctEvents: number;

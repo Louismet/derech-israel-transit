@@ -25,6 +25,7 @@ NOW = datetime.now(UTC)
 ACTOR_A = "a" * 64
 ACTOR_B = "b" * 64
 ACTOR_C = "c" * 64
+ACTOR_D = "d" * 64
 
 
 def _submission(journey_point_id="jp:2026-08-07:trip-18:1", **overrides):
@@ -148,6 +149,20 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
     receipt = store.submit(report, _decision(report), actor_token=ACTOR_A, received_at=NOW)
     confirmation = _confirmation()
 
+    assert store.active_reports_for_actor(
+        report.journeyPointId,
+        actor_token=ACTOR_A,
+        now=NOW,
+    ) == ()
+    visible = store.active_reports_for_actor(
+        report.journeyPointId,
+        actor_token=ACTOR_B,
+        now=NOW,
+    )
+    assert len(visible) == 1
+    assert visible[0].report_id == receipt.id
+    assert visible[0].agreement_status == "awaiting"
+
     with pytest.raises(OwnReportConfirmationError):
         store.confirm(
             receipt.id,
@@ -165,6 +180,11 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
     )
     assert accepted.independentConfirmations == 1
     assert accepted.reportStrength == "eligible"
+    assert store.active_reports_for_actor(
+        report.journeyPointId,
+        actor_token=ACTOR_B,
+        now=NOW,
+    ) == ()
     store.confirm(
         receipt.id,
         confirmation,
@@ -176,6 +196,13 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
     assert len(evidence) == 1
     assert evidence[0].agreeing_confirmations == 2
     assert evidence[0].independently_corroborated is True
+    supported = store.active_reports_for_actor(
+        report.journeyPointId,
+        actor_token=ACTOR_D,
+        now=NOW,
+    )
+    assert supported[0].independent_confirmations == 2
+    assert supported[0].agreement_status == "supported"
     grouped = store.evidence_for_journeys(
         ("jp:2026-08-07:trip-18", "jp:2026-08-07:trip-missing")
     )
@@ -205,6 +232,31 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
             proximity_bucket="0-50",
             received_at=NOW + timedelta(minutes=31),
         )
+    assert store.active_reports_for_actor(
+        "jp:2026-08-07:trip-19:1",
+        actor_token=ACTOR_B,
+        now=NOW + timedelta(minutes=31),
+    ) == ()
+
+    disputed_submission = _submission("jp:2026-08-07:trip-20:1")
+    disputed = store.submit(
+        disputed_submission,
+        _decision(disputed_submission),
+        actor_token=ACTOR_A,
+        received_at=NOW,
+    )
+    store.confirm(
+        disputed.id,
+        _confirmation(agrees=False),
+        actor_token=ACTOR_B,
+        proximity_bucket="0-50",
+        received_at=NOW,
+    )
+    assert store.active_reports_for_actor(
+        disputed_submission.journeyPointId,
+        actor_token=ACTOR_C,
+        now=NOW,
+    )[0].agreement_status == "disputed"
 
 
 def test_rate_limit_and_validation_fail_closed(tmp_path) -> None:

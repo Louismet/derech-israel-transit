@@ -72,6 +72,17 @@ class ReportIssueEvidence:
 
 
 @dataclass(frozen=True)
+class ActivePassengerReport:
+    report_id: str
+    journey_point_id: str
+    report_type: str
+    occurred_at: datetime
+    expires_at: datetime
+    independent_confirmations: int
+    agreement_status: str
+
+
+@dataclass(frozen=True)
 class ContributorReputation:
     verified_events: int
     correct_events: int
@@ -205,6 +216,53 @@ class ReportStore:
         if row is None:
             raise ReportNotFoundError("Passenger report was not found")
         return {"journeyPointId": row[0], "expiresAt": row[1]}
+
+    def active_reports_for_actor(
+        self,
+        journey_point_id: str,
+        *,
+        actor_token: str,
+        now: datetime,
+        limit: int = 20,
+    ) -> tuple[ActivePassengerReport, ...]:
+        actor_hash = self.hash_actor_token(actor_token)
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT r.id, r.journey_point_id, r.report_type, r.occurred_at, r.expires_at,
+                       COALESCE(SUM(CASE WHEN c.agrees = 1 THEN 1 ELSE 0 END), 0),
+                       COALESCE(SUM(CASE WHEN c.agrees = 0 THEN 1 ELSE 0 END), 0)
+                FROM reports r
+                LEFT JOIN confirmations c ON c.report_id = r.id
+                WHERE r.journey_point_id = ?
+                  AND r.expires_at > ?
+                  AND r.superseded_at IS NULL
+                  AND r.eligibility_strength IN ('eligible', 'strong')
+                  AND r.actor_hash <> ?
+                  AND NOT EXISTS (
+                    SELECT 1 FROM confirmations mine
+                    WHERE mine.report_id = r.id AND mine.actor_hash = ?
+                  )
+                GROUP BY r.id
+                ORDER BY r.occurred_at DESC
+                LIMIT ?
+                """,
+                (journey_point_id, _iso(now), actor_hash, actor_hash, limit),
+            ).fetchall()
+        return tuple(
+            ActivePassengerReport(
+                report_id=row[0],
+                journey_point_id=row[1],
+                report_type=row[2],
+                occurred_at=_parse_iso(row[3]),
+                expires_at=_parse_iso(row[4]),
+                independent_confirmations=row[5],
+                agreement_status=(
+                    "disputed" if row[6] else "supported" if row[5] >= 2 else "awaiting"
+                ),
+            )
+            for row in rows
+        )
 
     def evidence_for_journey(self, journey_key: str) -> tuple[PassengerReportEvidence, ...]:
         return self.evidence_for_journeys((journey_key,)).get(journey_key, ())

@@ -8,8 +8,14 @@ import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
 import { reportCopy } from '@/content/he';
 import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
-import { useNearby, useSubmitReport } from '@/hooks/use-transit-data';
+import {
+  useActiveReports,
+  useConfirmReport,
+  useNearby,
+  useSubmitReport,
+} from '@/hooks/use-transit-data';
 import { usePassengerLocation } from '@/location/passenger-location';
+import { ActiveReportCard } from '@/reporting/active-report-card';
 import { colors } from '@/theme/colors';
 
 const reportTypes: ReportType[] = [
@@ -24,6 +30,7 @@ export function ReportScreen() {
   const [selectedType, setSelectedType] = useState<ReportType>('arrived');
   const [selectedArrivalId, setSelectedArrivalId] = useState<string>();
   const [localError, setLocalError] = useState<string>();
+  const [confirmationError, setConfirmationError] = useState<string>();
   const online = useOnlineStatus();
 
   const choices = useMemo(
@@ -34,6 +41,8 @@ export function ReportScreen() {
     [nearby.data, online],
   );
   const selected = choices.find(({ arrival }) => arrival.id === selectedArrivalId) ?? choices[0];
+  const activeReports = useActiveReports(online ? selected?.arrival.journeyPointId : undefined);
+  const confirmationMutation = useConfirmReport();
 
   async function submit() {
     if (!selected) return;
@@ -54,6 +63,31 @@ export function ReportScreen() {
       expectedAt: selected.arrival.expectedAt,
       location: located.coordinate,
       horizontalAccuracyMeters: located.accuracyMeters,
+    });
+  }
+
+  async function confirmActiveReport(reportId: string, agrees: boolean) {
+    if (!selected) return;
+    setConfirmationError(undefined);
+    confirmationMutation.reset();
+    if (!online) {
+      setConfirmationError('צריך חיבור לרשת כדי לאשר דיווח בזמן שהוא עדיין בתוקף.');
+      return;
+    }
+    const located = await passengerLocation.locate();
+    if (!located) {
+      setConfirmationError('נדרש מיקום מדויק ליד התחנה. המיקום עצמו לא יישמר.');
+      return;
+    }
+    confirmationMutation.mutate({
+      reportId,
+      journeyPointId: selected.arrival.journeyPointId,
+      confirmation: {
+        agrees,
+        occurredAt: new Date().toISOString(),
+        location: located.coordinate,
+        horizontalAccuracyMeters: located.accuracyMeters,
+      },
     });
   }
 
@@ -110,6 +144,60 @@ export function ReportScreen() {
             <ArrivalRow arrival={arrival as Arrival} />
           </Pressable>
         ))}
+      </SectionCard>
+
+      <SectionCard
+        title="מה דיווחו נוסעים אחרים?"
+        eyebrow="רק דיווחים פעילים על הנסיעה שנבחרה"
+      >
+        {activeReports.isFetching && !activeReports.data ? (
+          <ActivityIndicator color={colors.primary} />
+        ) : null}
+        {activeReports.data?.map((report) => (
+          <ActiveReportCard
+            key={report.id}
+            report={report}
+            pending={confirmationMutation.isPending && confirmationMutation.variables?.reportId === report.id}
+            onRespond={(agrees) => void confirmActiveReport(report.id, agrees)}
+          />
+        ))}
+        {selected && !online ? (
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
+            כדי לראות ולאמת דיווחים של נוסעים אחרים, צריך להתחבר לאינטרנט.
+          </Text>
+        ) : null}
+        {selected && activeReports.data && !activeReports.data.length ? (
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
+            אין כרגע דיווח פעיל של נוסע אחר על הנסיעה הזו. דיווח עצמי לעולם לא מוצג לך לאישור.
+          </Text>
+        ) : null}
+        {!selected ? (
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
+            בחרו נסיעה כדי לראות אם נוסעים אחרים דיווחו עליה.
+          </Text>
+        ) : null}
+        {confirmationError ? (
+          <Text accessibilityRole="alert" selectable style={{ color: colors.red, textAlign: 'right' }}>
+            {confirmationError}
+          </Text>
+        ) : null}
+        {confirmationMutation.error ? (
+          <Text accessibilityRole="alert" selectable style={{ color: colors.red, textAlign: 'right' }}>
+            {confirmationMutation.error.message}
+          </Text>
+        ) : null}
+        {activeReports.error ? (
+          <Text accessibilityRole="alert" selectable style={{ color: colors.red, textAlign: 'right' }}>
+            {activeReports.error.message}
+          </Text>
+        ) : null}
+        {confirmationMutation.data ? (
+          <View style={{ backgroundColor: colors.primarySoft, borderRadius: 14, padding: 11 }}>
+            <Text selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+              {confirmationMutation.data.message}
+            </Text>
+          </View>
+        ) : null}
       </SectionCard>
 
       <SectionCard title="מה ראיתם?">

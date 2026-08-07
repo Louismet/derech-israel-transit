@@ -1,5 +1,11 @@
-import type { Coordinate, NavigationPlanRequest, ReportSubmission } from '@derech/contracts';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import type {
+  ActivePassengerReport,
+  Coordinate,
+  NavigationPlanRequest,
+  ReportConfirmationSubmission,
+  ReportSubmission,
+} from '@derech/contracts';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '@/api/client';
 import { DEFAULT_FIXTURE_COORDINATE } from '@/location/passenger-location';
@@ -66,4 +72,40 @@ export function useIssuePatterns(routeId?: string) {
 
 export function useSubmitReport() {
   return useMutation({ mutationFn: (report: ReportSubmission) => api.submitReport(report) });
+}
+
+export function useActiveReports(journeyPointId?: string) {
+  return useQuery({
+    queryKey: ['active-passenger-reports', journeyPointId],
+    queryFn: ({ signal }) => api.activeReports(journeyPointId!, signal),
+    enabled: Boolean(journeyPointId),
+    refetchInterval: api.fixtureMode ? false : 15_000,
+    staleTime: 10_000,
+  });
+}
+
+interface ConfirmReportVariables {
+  reportId: string;
+  journeyPointId: string;
+  confirmation: ReportConfirmationSubmission;
+}
+
+export function useConfirmReport() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ reportId, confirmation }: ConfirmReportVariables) => (
+      api.confirmReport(reportId, confirmation)
+    ),
+    onSuccess: (_receipt, variables) => {
+      queryClient.setQueryData<ActivePassengerReport[]>(
+        ['active-passenger-reports', variables.journeyPointId],
+        (current) => current?.filter((report) => report.id !== variables.reportId) ?? [],
+      );
+      if (!api.fixtureMode) {
+        void queryClient.invalidateQueries({
+          queryKey: ['active-passenger-reports', variables.journeyPointId],
+        });
+      }
+    },
+  });
 }

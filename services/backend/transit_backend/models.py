@@ -48,6 +48,12 @@ class ReportType(StrEnum):
     ACCESSIBILITY_PROBLEM = "accessibility_problem"
 
 
+class ReportAgreementStatus(StrEnum):
+    AWAITING = "awaiting"
+    SUPPORTED = "supported"
+    DISPUTED = "disputed"
+
+
 class Coordinate(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
@@ -130,6 +136,16 @@ class ReportConfirmationReceipt(BaseModel):
     message: str
     independentConfirmations: int
     reportStrength: str
+
+
+class ActivePassengerReportResponse(BaseModel):
+    id: str
+    journeyPointId: str
+    type: ReportType
+    occurredAt: datetime
+    expiresAt: datetime
+    independentConfirmations: int
+    agreementStatus: ReportAgreementStatus
 
 
 class ContributorReputationResponse(BaseModel):
