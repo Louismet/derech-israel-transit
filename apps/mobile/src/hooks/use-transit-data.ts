@@ -17,7 +17,7 @@ import { invalidatePassengerEvidenceQueries } from './passenger-evidence-queries
 export const defaultCoordinate: Coordinate = DEFAULT_FIXTURE_COORDINATE;
 
 export function useNearby(coordinate?: Coordinate) {
-  const resolved = coordinate ?? (api.fixtureMode ? defaultCoordinate : undefined);
+  const resolved = coordinate ?? (api.localFixtureMode ? defaultCoordinate : undefined);
   return useQuery({
     queryKey: ['nearby', resolved?.latitude, resolved?.longitude],
     queryFn: ({ signal }) => api.nearby(resolved!, signal),
@@ -139,14 +139,14 @@ export function useServiceAlerts(online: boolean) {
   return useQuery({
     queryKey: ['service-alerts', 'current'],
     queryFn: ({ signal }) => api.serviceAlerts(signal),
-    enabled: online || api.fixtureMode,
+    enabled: online || api.localFixtureMode,
     staleTime: 0,
     gcTime: 0,
     retry: 1,
     refetchInterval: api.fixtureMode ? false : 60_000,
     refetchOnMount: 'always',
     refetchOnReconnect: 'always',
-    networkMode: api.fixtureMode ? 'always' : 'online',
+    networkMode: api.localFixtureMode ? 'always' : 'online',
   });
 }
 
@@ -185,7 +185,7 @@ export function useSubmitReport() {
   return useMutation({
     mutationFn: (report: ReportSubmission) => api.submitReport(report),
     onSuccess: (_receipt, report) => {
-      if (!api.fixtureMode) {
+      if (api.hasConfiguredServer) {
         void invalidatePassengerEvidenceQueries(queryClient, report.journeyPointId);
       }
     },
@@ -234,7 +234,7 @@ export function useConfirmReport() {
         { queryKey: ['active-passenger-report-candidates'] },
         (current) => current?.filter((report) => report.id !== variables.reportId) ?? [],
       );
-      if (!api.fixtureMode) {
+      if (api.hasConfiguredServer) {
         void queryClient.invalidateQueries({
           queryKey: ['active-passenger-reports', variables.journeyPointId],
         });

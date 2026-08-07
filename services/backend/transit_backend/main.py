@@ -1,9 +1,10 @@
 import logging
 import statistics
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from fastapi import FastAPI, Header, HTTPException, Path, Query, Response
+from fastapi import FastAPI, Header, HTTPException, Path, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .accountability import OperatorReliabilityAggregate, OutcomeStore
@@ -117,6 +118,7 @@ from .siri_store import SiriAuditStore
 
 LOGGER = logging.getLogger("derech.api")
 
+DATA_ENVIRONMENT_HEADER = "X-Derech-Data-Environment"
 _RELIABILITY_PERIOD_DAYS = 28
 _RELIABILITY_MINIMUM_SCHEDULED = 30
 _RELIABILITY_MINIMUM_COVERAGE = 0.30
@@ -300,16 +302,53 @@ app.add_middleware(
         "X-Device-Attestation",
         "X-Report-Actor",
     ],
+    expose_headers=[DATA_ENVIRONMENT_HEADER],
 )
+
+
+def _official_data_mode_available() -> bool:
+    return bool(
+        settings.otp_enabled
+        and settings.schedule_index_enabled
+        and _verified_schedule_index_available()
+    )
+
+
+def _verified_schedule_index_available() -> bool:
+    if not (settings.gtfs_data_dir / INDEX_FILE).is_file():
+        return False
+    metadata = read_schedule_index_metadata(settings.gtfs_data_dir)
+    source_sha = metadata.get("sourceSha256")
+    return bool(
+        isinstance(source_sha, str)
+        and len(source_sha) == 64
+        and all(character in "0123456789abcdef" for character in source_sha.lower())
+        and all(
+            isinstance(metadata.get(field), int) and metadata[field] > 0
+            for field in ("routes", "stops", "trips")
+        )
+    )
+
+
+@app.middleware("http")
+async def attach_data_environment(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    response = await call_next(request)
+    response.headers[DATA_ENVIRONMENT_HEADER] = (
+        "official" if _official_data_mode_available() else "demo"
+    )
+    return response
 
 
 @app.get("/v1/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    schedule_index_available = (settings.gtfs_data_dir / INDEX_FILE).exists()
+    schedule_index_available = _verified_schedule_index_available()
     return HealthResponse(
         status="ok",
         environment=settings.environment,
-        fixtureMode=not (settings.otp_enabled and settings.schedule_index_enabled),
+        fixtureMode=not _official_data_mode_available(),
         gtfsConfigured=(settings.gtfs_data_dir / CURRENT_ARCHIVE).exists(),
         siriConfigured=settings.siri_configured,
         siriEnabled=settings.siri_enabled,

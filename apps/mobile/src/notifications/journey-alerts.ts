@@ -31,7 +31,7 @@ export async function createJourneyAlert(arrival: Arrival): Promise<JourneyAlert
   if (!granted) {
     return { accepted: false, message: 'ההתראות חסומות בהגדרות המכשיר' };
   }
-  if (api.fixtureMode) {
+  if (api.localFixtureMode) {
     const scheduled = new Date(arrival.scheduledAt).getTime() - 5 * 60_000;
     const seconds = Math.max(1, Math.round((scheduled - Date.now()) / 1000));
     await Notifications.scheduleNotificationAsync({

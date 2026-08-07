@@ -23,6 +23,8 @@ pnpm dev:web
 
 The mobile app defaults to a complete local fixture dataset when `EXPO_PUBLIC_API_URL` is not set. This makes the product reviewable before Ministry SIRI credentials and Supabase infrastructure exist.
 
+Every backend response carries `X-Derech-Data-Environment: official|demo`, and CORS explicitly exposes that receipt to the web build. `official` is emitted only when OTP routing is enabled and the national schedule index has a valid hash-bound build receipt with positive route, stop, and trip counts; a file with the expected name is insufficient. A configured URL is not proof: the mobile client starts in `server_unknown`, verifies `/v1/health` even when content queries are satisfied from cache, labels the source in Hebrew, and enables official/live presentation only after an exact `official` receipt. A demo, missing, or malformed receipt fails closed without silently switching to local fixtures. When the verified environment changes, persisted transit responses are purged and refetched without touching saved places, favourites, journeys, or settings.
+
 For the backend, copy `services/backend/.env.example` to `.env`, install the Python package, and run `uvicorn transit_backend.main:app --reload`. Live Ministry ingestion remains disabled until the fixed-IP SIRI credential and the Ministry Service Alerts feed URL are supplied.
 
 Prepare the national routing data in this order:

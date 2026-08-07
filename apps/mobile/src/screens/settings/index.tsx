@@ -2,7 +2,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ScrollView, Switch, Text, View } from 'react-native';
 
-import { api } from '@/api/client';
+import {
+  type RuntimeDataEnvironment,
+  useRuntimeDataEnvironment,
+} from '@/api/data-environment';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
@@ -34,6 +37,7 @@ function SettingRow({ label, helper, value, setValue }: { label: string; helper:
 }
 
 export function SettingsScreen() {
+  const dataEnvironment = useRuntimeDataEnvironment();
   const queryClient = useQueryClient();
   const [savedWarnings, setSavedWarnings] = useStorage('settings.savedWarnings', true);
   const [accessibility, setAccessibility] = useStorage('settings.accessibility', false);
@@ -151,8 +155,15 @@ export function SettingsScreen() {
       </SectionCard>
 
       <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'center' }}>
-        דרך 0.1 · {api.fixtureMode ? 'מצב הדגמה מקומי' : 'מחוברת לשרת הבטא'}
+        דרך 0.1 · {dataEnvironmentLabel(dataEnvironment)}
       </Text>
     </ScrollView>
   );
+}
+
+function dataEnvironmentLabel(environment: RuntimeDataEnvironment) {
+  if (environment === 'official') return 'מקור רשמי מאומת בשרת הבטא';
+  if (environment === 'server_demo') return 'שרת הדגמה — לא מידע רשמי';
+  if (environment === 'server_unknown') return 'מקור השרת טרם אומת';
+  return 'מצב הדגמה מקומי';
 }

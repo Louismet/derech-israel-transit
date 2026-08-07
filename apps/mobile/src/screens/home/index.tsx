@@ -40,9 +40,9 @@ export function HomeScreen() {
   const activeJourney = useActiveJourney();
   const [origin, setOrigin] = useState('המיקום שלי');
   const [originCoordinate, setOriginCoordinate] = useState<Coordinate | undefined>(passengerLocation.coordinate);
-  const [destination, setDestination] = useState(api.fixtureMode ? 'יפו העתיקה' : '');
+  const [destination, setDestination] = useState(api.localFixtureMode ? 'יפו העתיקה' : '');
   const [destinationCoordinate, setDestinationCoordinate] = useState<Coordinate | undefined>(
-    api.fixtureMode ? fixtureDestination : undefined,
+    api.localFixtureMode ? fixtureDestination : undefined,
   );
   const [originPlace, setOriginPlace] = useState<PlaceSearchItem>();
   const [destinationPlace, setDestinationPlace] = useState<PlaceSearchItem>();

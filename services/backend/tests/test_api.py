@@ -25,7 +25,7 @@ from transit_backend.feed_sync import (
     TRIP_ID_METADATA_FILE,
 )
 from transit_backend.google_places import PlaceSearchError, PlaceSearchRateLimitError
-from transit_backend.main import app
+from transit_backend.main import DATA_ENVIRONMENT_HEADER, app
 from transit_backend.models import (
     Coordinate,
     PlaceSearchItem,
@@ -55,6 +55,7 @@ client = TestClient(app)
 def test_health_discloses_fixture_mode() -> None:
     response = client.get("/v1/health")
     assert response.status_code == 200
+    assert response.headers[DATA_ENVIRONMENT_HEADER] == "demo"
     assert response.json()["fixtureMode"] is True
     assert response.json()["otpConfigured"] is False
     assert response.json()["scheduleIndexConfigured"] is False
@@ -78,6 +79,49 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["placeSearchEnabled"] is False
     assert response.json()["placeSearchConfigured"] is False
 
+    cors_response = client.get(
+        "/v1/health",
+        headers={"Origin": "http://localhost:8081"},
+    )
+    exposed = cors_response.headers["access-control-expose-headers"].lower().split(",")
+    assert DATA_ENVIRONMENT_HEADER.lower() in {item.strip() for item in exposed}
+
+
+def test_official_data_environment_requires_router_and_real_schedule_index(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(main_module.settings, "otp_enabled", True)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+
+    missing_index = client.get("/v1/health")
+    assert missing_index.headers[DATA_ENVIRONMENT_HEADER] == "demo"
+    assert missing_index.json()["fixtureMode"] is True
+    assert missing_index.json()["scheduleIndexConfigured"] is False
+
+    (tmp_path / INDEX_FILE).touch()
+    unverified_index = client.get("/v1/health")
+    assert unverified_index.headers[DATA_ENVIRONMENT_HEADER] == "demo"
+    assert unverified_index.json()["fixtureMode"] is True
+    assert unverified_index.json()["scheduleIndexConfigured"] is False
+
+    (tmp_path / INDEX_METADATA_FILE).write_text(
+        json.dumps(
+            {
+                "sourceSha256": "a" * 64,
+                "routes": 1,
+                "stops": 1,
+                "trips": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    official = client.get("/v1/health")
+    assert official.headers[DATA_ENVIRONMENT_HEADER] == "official"
+    assert official.json()["fixtureMode"] is False
+    assert official.json()["scheduleIndexConfigured"] is True
+
 
 def test_device_integrity_challenge_is_fail_closed_until_configured() -> None:
     response = client.post(
@@ -86,6 +130,7 @@ def test_device_integrity_challenge_is_fail_closed_until_configured() -> None:
         headers={"X-Report-Actor": "a" * 64},
     )
     assert response.status_code == 503
+    assert response.headers[DATA_ENVIRONMENT_HEADER] == "demo"
     assert response.json()["detail"] == "אימות האפליקציה עדיין אינו מוגדר בשרת"
 
 

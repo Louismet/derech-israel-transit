@@ -18,14 +18,16 @@ const PassengerLocationContext = createContext<PassengerLocationValue | null>(nu
 
 export function PassengerLocationProvider({ children }: PropsWithChildren) {
   const [coordinate, setCoordinate] = useState<Coordinate | undefined>(
-    api.fixtureMode ? DEFAULT_FIXTURE_COORDINATE : undefined,
+    api.localFixtureMode ? DEFAULT_FIXTURE_COORDINATE : undefined,
   );
-  const [accuracyMeters, setAccuracyMeters] = useState<number | undefined>(api.fixtureMode ? 20 : undefined);
+  const [accuracyMeters, setAccuracyMeters] = useState<number | undefined>(
+    api.localFixtureMode ? 20 : undefined,
+  );
   const [locating, setLocating] = useState(false);
   const [message, setMessage] = useState<string>();
 
   async function locate() {
-    if (api.fixtureMode) {
+    if (api.localFixtureMode) {
       setCoordinate(DEFAULT_FIXTURE_COORDINATE);
       setAccuracyMeters(20);
       setMessage('מיקום הדגמה פעיל');

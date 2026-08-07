@@ -1,6 +1,9 @@
 import { Pressable, Text, View } from 'react-native';
 
-import { api } from '@/api/client';
+import {
+  type RuntimeDataEnvironment,
+  useRuntimeDataEnvironment,
+} from '@/api/data-environment';
 import { ArrivalRow } from '@/components/arrival-row';
 import { LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
@@ -17,13 +20,10 @@ export function CurrentJourneyEvidence({
   journeyPointId,
   online,
 }: CurrentJourneyEvidenceProps) {
+  const dataEnvironment = useRuntimeDataEnvironment();
   const query = useJourneyPoint(journeyPointId);
   const arrival = query.data?.arrival;
-  const eyebrow = api.fixtureMode
-    ? 'תצוגת הדגמה של מקור ועדות נוסעים'
-    : online
-      ? 'נבדק מחדש כל 30 שניות'
-      : 'עותק שמור — ללא אימות חי';
+  const eyebrow = journeyEvidenceEyebrow(dataEnvironment, online);
 
   return (
     <SectionCard title="מצב הנסיעה עכשיו" eyebrow={eyebrow}>
@@ -68,4 +68,14 @@ export function CurrentJourneyEvidence({
       ) : null}
     </SectionCard>
   );
+}
+
+function journeyEvidenceEyebrow(
+  environment: RuntimeDataEnvironment,
+  online: boolean,
+) {
+  if (environment === 'local_demo') return 'תצוגת הדגמה של מקור ועדות נוסעים';
+  if (environment === 'server_demo') return 'שרת הדגמה — לא מידע רשמי פעיל';
+  if (environment === 'server_unknown') return 'מקור השרת עדיין לא אומת';
+  return online ? 'נבדק מחדש כל 30 שניות' : 'עותק שמור — ללא אימות חי';
 }

@@ -54,8 +54,13 @@ import {
 import { createDeviceIntegrityProof } from '@/security/device-integrity';
 
 import { localizedHttpErrorMessage } from './error-copy';
+import {
+  configuredApiUrl,
+  DATA_ENVIRONMENT_HEADER,
+  runtimeDataEnvironment,
+} from './data-environment';
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '');
+const API_URL = configuredApiUrl;
 
 export class ApiError extends Error {
   constructor(
@@ -72,6 +77,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!API_URL) throw new ApiError('מצב הדגמה', 0, 'FIXTURE_MODE');
   try {
     const response = await fetch(`${API_URL}${path}`, init);
+    runtimeDataEnvironment.observeResponseHeader(
+      response.headers.get(DATA_ENVIRONMENT_HEADER),
+    );
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => ({}));
       throw new ApiError(localizedHttpErrorMessage(response.status, body), response.status, 'HTTP_ERROR');
@@ -136,7 +144,29 @@ function fixtureActiveReportCandidate(
 }
 
 export const api = {
-  fixtureMode: !API_URL,
+  get fixtureMode() {
+    return runtimeDataEnvironment.fixtureMode;
+  },
+
+  get localFixtureMode() {
+    return runtimeDataEnvironment.usesLocalFixtures;
+  },
+
+  get hasConfiguredServer() {
+    return runtimeDataEnvironment.hasConfiguredServer;
+  },
+
+  get dataEnvironment() {
+    return runtimeDataEnvironment.getSnapshot();
+  },
+
+  async verifyDataEnvironment(signal?: AbortSignal): Promise<void> {
+    if (!API_URL) return;
+    await request<unknown>('/v1/health', {
+      cache: 'no-store',
+      signal,
+    });
+  },
 
   async nearby(coordinate: Coordinate, signal?: AbortSignal): Promise<NearbyPoint[]> {
     if (!API_URL) return fixtureNearby;

@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 
-import { api } from '@/api/client';
+import { useRuntimeDataEnvironment } from '@/api/data-environment';
 import { ModeMark } from '@/components/mode-mark';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
@@ -29,6 +29,7 @@ import { colors } from '@/theme/colors';
 import { formatClock } from '@/utils/format';
 
 export function ServiceAlertsScreen() {
+  const dataEnvironment = useRuntimeDataEnvironment();
   const online = useOnlineStatus();
   const query = useServiceAlerts(online);
   const [mode, setMode] = useState<ServiceAlertModeFilter>('all');
@@ -37,7 +38,7 @@ export function ServiceAlertsScreen() {
     () => filterServiceAlertBulletins(query.data?.alerts ?? [], mode, search),
     [mode, query.data?.alerts, search],
   );
-  const canReadCurrentData = online || api.fixtureMode;
+  const canReadCurrentData = online || dataEnvironment === 'local_demo';
   const responseIsFresh = isFreshServiceAlertResponse(query.dataUpdatedAt);
   const canShowResponse = canReadCurrentData && !query.error && responseIsFresh;
 

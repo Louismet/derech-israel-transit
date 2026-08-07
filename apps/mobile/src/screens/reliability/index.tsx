@@ -8,7 +8,10 @@ import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { type ColorValue, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
-import { api } from '@/api/client';
+import {
+  type RuntimeDataEnvironment,
+  useRuntimeDataEnvironment,
+} from '@/api/data-environment';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { MetricCard } from '@/components/metric-card';
@@ -26,6 +29,7 @@ import {
   useSourceCapabilities,
 } from '@/hooks/use-transit-data';
 import { usePassengerLocation } from '@/location/passenger-location';
+import { selectedDirectionForRoute } from '@/reliability/direction-selection';
 import { colors } from '@/theme/colors';
 
 import {
@@ -40,6 +44,8 @@ import { OperatorReliabilitySection } from './operator-reliability-section';
 import { WeekdayReliabilitySection } from './weekday-reliability-section';
 
 export function ReliabilityScreen() {
+  const dataEnvironment = useRuntimeDataEnvironment();
+  const fixtureMode = dataEnvironment !== 'official';
   const params = useLocalSearchParams<{ routeId?: string }>();
   const [selection, setSelection] = useState<{
     routeParam?: string;
@@ -63,9 +69,7 @@ export function ReliabilityScreen() {
     ? selection.routeId
     : undefined;
   const routeId = locallySelectedRouteId ?? params.routeId ?? routeOptions[0]?.routeId;
-  const selectedDirectionId = directionSelection?.routeId === routeId
-    ? directionSelection.directionId
-    : undefined;
+  const selectedDirectionId = selectedDirectionForRoute(directionSelection, routeId);
   const allDirectionsQuery = useReliability(routeId);
   const directionQuery = useReliability(
     routeId,
@@ -101,7 +105,7 @@ export function ReliabilityScreen() {
       />
       <SectionCard
         title="חיפוש קו בכל הארץ"
-        eyebrow={api.fixtureMode ? 'הדגמה מקומית' : 'לפי לוח הזמנים הרשמי'}
+        eyebrow={dataEnvironmentEyebrow(dataEnvironment)}
       >
         <TextInput
           accessibilityLabel="חיפוש לפי מספר קו, מפעיל או מסלול"
@@ -239,7 +243,7 @@ export function ReliabilityScreen() {
       <SectionCard
         title="מצב מקורות התחבורה"
         eyebrow={sourceStatusEyebrow({
-          fixtureMode: api.fixtureMode,
+          dataEnvironment,
           online,
           refreshFailed: Boolean(capabilities.error),
         })}
@@ -261,14 +265,14 @@ export function ReliabilityScreen() {
               key={source.sourceId}
               source={source}
               separated={index > 0}
-              fixtureMode={api.fixtureMode}
+              fixtureMode={fixtureMode}
               liveStatusUnavailable={!online || Boolean(capabilities.error)}
             />
           ))
         )}
         <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
-          {api.fixtureMode
-            ? 'המצבים כאן מדגימים את שפת המוצר ואינם מגיעים משרת ייצור.'
+          {fixtureMode
+            ? dataEnvironmentNotice(dataEnvironment)
             : '“לוחות זמנים בלבד” פירושו שאין אות חי מורשה. היעדר אות לעולם אינו מוצג כביטול.'}
         </Text>
       </SectionCard>
@@ -440,14 +444,14 @@ export function ReliabilityScreen() {
         summary={operatorReliability.data}
         loading={operatorReliability.isLoading}
         failed={Boolean(operatorReliability.error)}
-        fixtureMode={api.fixtureMode}
+        fixtureMode={fixtureMode}
         retry={() => void operatorReliability.refetch()}
       />
       <AreaAccountability
         summary={nationalIssues.data}
         loading={nationalIssues.isLoading}
         failed={Boolean(nationalIssues.error)}
-        fixtureMode={api.fixtureMode}
+        fixtureMode={fixtureMode}
         retry={() => void nationalIssues.refetch()}
       />
     </ScrollView>
@@ -627,16 +631,35 @@ function sourceTone(tone: SourceStatusTone) {
 }
 
 function sourceStatusEyebrow({
-  fixtureMode,
+  dataEnvironment,
   online,
   refreshFailed,
 }: {
-  fixtureMode: boolean;
+  dataEnvironment: RuntimeDataEnvironment;
   online: boolean;
   refreshFailed: boolean;
 }) {
-  if (fixtureMode) return 'הדגמה מקומית — לא בדיקת מקור חי';
+  if (dataEnvironment === 'local_demo') return 'הדגמה מקומית — לא בדיקת מקור חי';
+  if (dataEnvironment === 'server_demo') return 'שרת הדגמה — לא בדיקת מקור חי';
+  if (dataEnvironment === 'server_unknown') return 'מקור השרת טרם אומת — אין מצב חי';
   if (!online) return 'אין חיבור — לא מציגים מצב חי';
   if (refreshFailed) return 'רענון המקורות נכשל — לא מציגים מצב חי';
   return 'מה באמת חי עכשיו';
+}
+
+function dataEnvironmentEyebrow(environment: RuntimeDataEnvironment) {
+  if (environment === 'official') return 'לפי לוח הזמנים הרשמי';
+  if (environment === 'server_demo') return 'שרת הדגמה — לא מידע רשמי';
+  if (environment === 'server_unknown') return 'מקור השרת טרם אומת';
+  return 'הדגמה מקומית';
+}
+
+function dataEnvironmentNotice(environment: RuntimeDataEnvironment) {
+  if (environment === 'server_demo') {
+    return 'המצבים כאן הגיעו משרת הדגמה ואינם מידע רשמי פעיל.';
+  }
+  if (environment === 'server_unknown') {
+    return 'השרת לא סיפק הוכחת מקור תקפה, ולכן אין להציג את הנתונים כרשמיים או חיים.';
+  }
+  return 'המצבים כאן מדגימים את שפת המוצר ואינם מגיעים משרת ייצור.';
 }

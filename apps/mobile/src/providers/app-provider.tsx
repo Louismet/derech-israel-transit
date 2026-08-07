@@ -3,10 +3,13 @@ import { focusManager, QueryClient, onlineManager } from '@tanstack/react-query'
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import type { NotificationResponse } from 'expo-notifications';
 import { router } from 'expo-router';
-import { type PropsWithChildren, useEffect, useState } from 'react';
+import { type PropsWithChildren, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
+import { api } from '@/api/client';
+import { useRuntimeDataEnvironment } from '@/api/data-environment';
 import {
+  clearTransitCache,
   shouldPersistTransitQuery,
   TRANSIT_CACHE_BUSTER,
   TRANSIT_CACHE_MAX_AGE_MS,
@@ -33,6 +36,8 @@ if (Platform.OS !== 'web') {
 }
 
 export function AppProvider({ children }: PropsWithChildren) {
+  const dataEnvironment = useRuntimeDataEnvironment();
+  const previousDataEnvironment = useRef(dataEnvironment);
   const [queryClient] = useState(() => new QueryClient({
     defaultOptions: {
       queries: {
@@ -44,6 +49,21 @@ export function AppProvider({ children }: PropsWithChildren) {
       mutations: { retry: 0, networkMode: 'online' },
     },
   }));
+
+  useEffect(() => {
+    if (previousDataEnvironment.current === dataEnvironment) return;
+    previousDataEnvironment.current = dataEnvironment;
+    void clearTransitCache(queryClient);
+  }, [dataEnvironment, queryClient]);
+
+  useEffect(() => {
+    if (!api.hasConfiguredServer) return;
+    const controller = new AbortController();
+    void api.verifyDataEnvironment(controller.signal).catch(() => {
+      // The environment remains explicitly unverified until a valid receipt arrives.
+    });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
