@@ -29,6 +29,14 @@ class FeedHealth(StrEnum):
     UNCONFIGURED = "unconfigured"
 
 
+class ItineraryPreference(StrEnum):
+    RECOMMENDED = "recommended"
+    FASTEST = "fastest"
+    FEWEST_TRANSFERS = "fewest_transfers"
+    LEAST_WALKING = "least_walking"
+    ACCESSIBLE = "accessible"
+
+
 class ReportType(StrEnum):
     ARRIVED = "arrived"
     DID_NOT_ARRIVE = "did_not_arrive"
@@ -52,6 +60,7 @@ class NavigationPlanRequest(BaseModel):
     arriveBy: bool = False
     accessible: bool = False
     maxWalkingMeters: int = Field(default=1200, ge=100, le=5000)
+    preference: ItineraryPreference = ItineraryPreference.RECOMMENDED
 
 
 class PlaceSearchItem(BaseModel):

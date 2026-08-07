@@ -1,6 +1,7 @@
 import asyncio
+import copy
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -12,6 +13,7 @@ from transit_backend.otp import (
     _best_time,
     _instruction,
     _map_mode,
+    _map_plan,
     decode_polyline,
 )
 
@@ -143,7 +145,7 @@ def test_maps_multimodal_otp_plan_with_evidence_and_steps():
     itinerary = plan["itineraries"][0]
 
     assert captured["operationName"] == "DerechPlan"
-    assert "first: 1" in captured["query"]
+    assert "first: 8" in captured["query"]
     assert 'locale: "he"' in captured["query"]
     assert "wheelchair: { enabled: false }" in captured["query"]
     assert "mode: TRAM" in captured["query"]
@@ -154,6 +156,55 @@ def test_maps_multimodal_otp_plan_with_evidence_and_steps():
     assert itinerary["legs"][1]["platform"] == "2"
     assert itinerary["legs"][1]["status"] == "live"
     assert plan["sourceHealth"] == "healthy"
+
+
+def test_multiple_itineraries_are_distinct_honest_and_sorted_by_preference():
+    base = _payload()["data"]["planConnection"]["edges"][0]["node"]
+
+    def alternative(
+        *,
+        duration: int,
+        walk: float,
+        transfers: int,
+        cost: int,
+        accessibility: float,
+        line: str,
+    ) -> dict:
+        node = copy.deepcopy(base)
+        start = datetime.fromisoformat(node["start"])
+        node["end"] = (start + timedelta(minutes=duration)).isoformat()
+        node["legs"][0]["distance"] = walk
+        node["legs"][1]["route"]["shortName"] = line
+        node["numberOfTransfers"] = transfers
+        node["generalizedCost"] = cost
+        node["accessibilityScore"] = accessibility
+        return {"node": node}
+
+    edges = [
+        alternative(duration=65, walk=380, transfers=1, cost=2200, accessibility=0.70, line="A"),
+        alternative(duration=52, walk=900, transfers=2, cost=3100, accessibility=0.55, line="B"),
+        alternative(duration=75, walk=100, transfers=2, cost=3400, accessibility=0.94, line="C"),
+        alternative(duration=80, walk=500, transfers=0, cost=2800, accessibility=0.80, line="D"),
+    ]
+
+    plan = _map_plan(edges, 1200, preference="least_walking", accessible=True)
+    itineraries = plan["itineraries"]
+
+    assert len(itineraries) == 4
+    assert len({item["id"] for item in itineraries}) == 4
+    assert itineraries[0]["legs"][1]["line"] == "C"
+    assert itineraries[0]["label"] == "least_walking"
+    assert itineraries[0]["highlights"] == ["least_walking", "accessible"]
+    assert next(item for item in itineraries if item["label"] == "fastest")["durationMinutes"] == 52
+    assert next(item for item in itineraries if item["label"] == "fewest_transfers")["transfers"] == 0
+    assert next(item for item in itineraries if item["label"] == "recommended")["legs"][1]["line"] == "A"
+
+
+def test_accessible_highlight_is_not_claimed_without_accessibility_search():
+    node = copy.deepcopy(_payload()["data"]["planConnection"]["edges"][0]["node"])
+    node["accessibilityScore"] = 0.9
+    plan = _map_plan([{"node": node}], 1200, accessible=False)
+    assert "accessible" not in plan["itineraries"][0]["highlights"]
 
 
 def test_graphql_errors_and_empty_plans_are_not_silently_replaced_with_fixtures():

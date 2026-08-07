@@ -14,7 +14,17 @@ describe('fixture navigation planning', () => {
   });
 
   it('returns the original fixture when no valid departure is requested', () => {
-    expect(fixturePlanFor()).toBe(fixturePlan);
-    expect(fixturePlanFor('not-a-date')).toBe(fixturePlan);
+    expect(fixturePlanFor().itineraries).toHaveLength(4);
+    expect(fixturePlanFor('not-a-date').itineraries).toHaveLength(4);
+  });
+
+  it('puts the selected route quality first without deleting alternatives', () => {
+    const leastWalking = fixturePlanFor(undefined, 'least_walking');
+    const accessible = fixturePlanFor(undefined, 'accessible');
+
+    expect(leastWalking.itineraries).toHaveLength(4);
+    expect(leastWalking.itineraries[0].highlights).toContain('least_walking');
+    expect(accessible.itineraries[0].highlights).toContain('accessible');
+    expect(new Set(accessible.itineraries.map((item) => item.id)).size).toBe(5);
   });
 });

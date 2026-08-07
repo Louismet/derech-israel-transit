@@ -37,6 +37,14 @@ The GTFS and OSM synchronizers use conditional requests, verify the official art
 
 Set `OTP_ENABLED=true` only when the OTP service is available. When it is false, the API exposes fixture navigation explicitly; it never silently substitutes fixture routes after a live routing failure.
 
+### Route alternatives and accessibility
+
+Each OTP request asks for up to eight Pareto alternatives, removes duplicate and over-walking results, and returns at most five distinct choices. The API identifies the actual shortest-time, fewest-transfer and least-walking candidates and keeps OTP generalized cost as the recommended baseline. A passenger preference changes the order; it does not invent a different label for the same route. Historical reliability remains outside route ranking until the prediction gates pass.
+
+Wheelchair preference enables OTP accessibility routing and the graph precomputes both default and wheelchair transfer paths. When OTP has enough source data, the app may show its relative accessibility score with an explicit warning that incomplete GTFS/OSM accessibility data is not a guarantee. The first Hebrew release is intentionally light-theme only so every foreground/background combination can be reviewed before a separate dark palette is offered.
+
+The implementation follows OTP's [`planConnection`](https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/queries/planConnection) pagination contract and its [accessibility configuration guidance](https://docs.opentripplanner.org/en/latest/Accessibility/).
+
 ## Hebrew place search and Google maps
 
 The launch product is Hebrew-only and RTL. Address/place search uses Google Places Text Search (New) with an explicit submit action, `he` language, `IL` region, and a bounding rectangle covering Israel. The backend requests only the fields shown by the app, rate-limits each pseudonymous device, displays the required Google Maps attribution, and deletes cached place coordinates no later than 30 days. Place IDs may be retained; passenger search history is not added to the accountability dataset.

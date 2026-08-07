@@ -1,5 +1,7 @@
 import type {
   IssuePatternSummary,
+  Itinerary,
+  ItineraryPreference,
   NearbyPoint,
   NavigationPlanResponse,
   PlaceSearchItem,
@@ -100,8 +102,8 @@ export const fixturePlan: NavigationPlanResponse = {
   itineraries: [
     {
       id: 'route-recommended', label: 'recommended', departureAt: at(3), arrivalAt: at(31),
-      durationMinutes: 28, walkingMinutes: 7, transfers: 1, reliabilityScore: 91,
-      transferRisk: 'low', reason: 'האיזון הטוב ביותר בין זמן, הליכה ואמינות',
+      highlights: ['recommended'], durationMinutes: 28, walkingMinutes: 7, transfers: 1,
+      transferRisk: 'low', reason: 'האיזון הטוב ביותר בין זמן, הליכה והחלפות',
       legs: [
         {
           id: 'leg-walk-1', mode: 'walk', from: 'המיקום שלך', to: 'תחנת יהודית',
@@ -134,7 +136,7 @@ export const fixturePlan: NavigationPlanResponse = {
     },
     {
       id: 'route-fewer-transfers', label: 'fewest_transfers', departureAt: at(7), arrivalAt: at(42),
-      durationMinutes: 35, walkingMinutes: 9, transfers: 0, reliabilityScore: 86,
+      highlights: ['fewest_transfers'], durationMinutes: 35, walkingMinutes: 9, transfers: 0,
       transferRisk: 'low', reason: 'קו אחד בלבד — פחות סיכון להחמצת החלפה',
       legs: [
         {
@@ -158,20 +160,102 @@ export const fixturePlan: NavigationPlanResponse = {
         },
       ],
     },
+    {
+      id: 'route-fastest', label: 'fastest', highlights: ['fastest'], departureAt: at(4), arrivalAt: at(28),
+      durationMinutes: 24, walkingMinutes: 5, transfers: 2, transferRisk: 'medium',
+      reason: 'זמן הנסיעה הקצר ביותר מבין החלופות',
+      legs: [
+        {
+          id: 'leg-walk-fast', mode: 'walk', from: 'המיקום שלך', to: 'תחנת יהודית',
+          departureAt: at(4), arrivalAt: at(9), durationMinutes: 5, walkingMeters: 380,
+          status: 'scheduled_only', instruction: 'לכו 380 מטר לתחנת יהודית',
+          geometry: [
+            { latitude: 32.0835, longitude: 34.7970 },
+            { latitude: 32.0768, longitude: 34.7921 },
+          ],
+        },
+        {
+          id: 'leg-red-fast', mode: 'light_rail', line: 'R1', color: '#D32F2F', from: 'יהודית', to: 'אליפלט',
+          direction: 'בת ים', departureAt: at(10), arrivalAt: at(18), durationMinutes: 8,
+          status: 'scheduled_only', instruction: 'עלו על הקו האדום לכיוון בת ים',
+        },
+        {
+          id: 'leg-bus-fast-1', mode: 'bus', line: '44', from: 'אליפלט', to: 'שוק הפשפשים',
+          departureAt: at(19), arrivalAt: at(23), durationMinutes: 4, status: 'live',
+          instruction: 'עלו על קו 44 עד שוק הפשפשים',
+        },
+        {
+          id: 'leg-bus-fast-2', mode: 'bus', line: '10', from: 'שוק הפשפשים', to: 'יפו העתיקה',
+          departureAt: at(24), arrivalAt: at(28), durationMinutes: 4, status: 'scheduled_only',
+          instruction: 'החליפו לקו 10 עד יפו העתיקה',
+        },
+      ],
+    },
+    {
+      id: 'route-least-walking', label: 'least_walking', highlights: ['least_walking'], departureAt: at(5), arrivalAt: at(41),
+      durationMinutes: 36, walkingMinutes: 2, transfers: 1, transferRisk: 'low',
+      reason: 'מרחק ההליכה הקצר ביותר מבין החלופות',
+      legs: [
+        {
+          id: 'leg-walk-short', mode: 'walk', from: 'המיקום שלך', to: 'דרך נמיר',
+          departureAt: at(5), arrivalAt: at(7), durationMinutes: 2, walkingMeters: 130,
+          status: 'scheduled_only', instruction: 'לכו 130 מטר לתחנה בדרך נמיר',
+        },
+        {
+          id: 'leg-bus-short-1', mode: 'bus', line: '70', from: 'דרך נמיר', to: 'המסגר',
+          departureAt: at(8), arrivalAt: at(24), durationMinutes: 16, status: 'live',
+          instruction: 'עלו על קו 70 לכיוון התחנה המרכזית',
+        },
+        {
+          id: 'leg-bus-short-2', mode: 'bus', line: '46', from: 'המסגר', to: 'יפו העתיקה',
+          departureAt: at(26), arrivalAt: at(41), durationMinutes: 15, status: 'scheduled_only',
+          instruction: 'החליפו לקו 46 עד יפו העתיקה',
+        },
+      ],
+    },
+    {
+      id: 'route-accessible', label: 'accessible', highlights: ['accessible'], departureAt: at(6), arrivalAt: at(46),
+      durationMinutes: 40, walkingMinutes: 6, transfers: 0, accessibilityScore: 0.93,
+      transferRisk: 'low', reason: 'ציון הנגישות היחסי הגבוה ביותר בנתוני המסלול',
+      legs: [
+        {
+          id: 'leg-walk-accessible', mode: 'walk', from: 'המיקום שלך', to: 'מסוף ארלוזורוב',
+          departureAt: at(6), arrivalAt: at(12), durationMinutes: 6, walkingMeters: 320,
+          status: 'scheduled_only', instruction: 'לכו בדרך ללא מדרגות למסוף ארלוזורוב',
+        },
+        {
+          id: 'leg-bus-accessible', mode: 'bus', line: '10', from: 'מסוף ארלוזורוב', to: 'יפו העתיקה',
+          departureAt: at(14), arrivalAt: at(46), durationMinutes: 32, status: 'scheduled_only',
+          instruction: 'עלו על קו 10 עם נתון עלייה נגישה',
+        },
+      ],
+    },
   ],
 };
 
-export function fixturePlanFor(departureAt?: string): NavigationPlanResponse {
-  if (!departureAt) return fixturePlan;
+export function fixturePlanFor(
+  departureAt?: string,
+  preference?: ItineraryPreference,
+  accessible = false,
+): NavigationPlanResponse {
+  const available = accessible || preference === 'accessible'
+    ? fixturePlan.itineraries
+    : fixturePlan.itineraries.filter((itinerary) => itinerary.id !== 'route-accessible');
+  const itineraries = preference
+    ? orderFixtureItineraries(available, preference)
+    : available;
+  if (!departureAt) return { ...fixturePlan, itineraries };
   const target = new Date(departureAt);
   const firstDeparture = new Date(fixturePlan.itineraries[0]?.departureAt ?? '');
-  if (Number.isNaN(target.getTime()) || Number.isNaN(firstDeparture.getTime())) return fixturePlan;
+  if (Number.isNaN(target.getTime()) || Number.isNaN(firstDeparture.getTime())) {
+    return { ...fixturePlan, itineraries };
+  }
   const shift = target.getTime() - firstDeparture.getTime();
   const shifted = (value: string) => new Date(new Date(value).getTime() + shift).toISOString();
   return {
     ...fixturePlan,
     generatedAt: new Date().toISOString(),
-    itineraries: fixturePlan.itineraries.map((itinerary) => ({
+    itineraries: itineraries.map((itinerary) => ({
       ...itinerary,
       departureAt: shifted(itinerary.departureAt),
       arrivalAt: shifted(itinerary.arrivalAt),
@@ -182,6 +266,21 @@ export function fixturePlanFor(departureAt?: string): NavigationPlanResponse {
       })),
     })),
   };
+}
+
+function orderFixtureItineraries(
+  itineraries: Itinerary[],
+  preference: ItineraryPreference,
+) {
+  const score = (itinerary: Itinerary) => {
+    if (itinerary.highlights?.includes(preference)) return -1_000_000;
+    if (preference === 'fastest') return itinerary.durationMinutes;
+    if (preference === 'fewest_transfers') return itinerary.transfers * 10_000 + itinerary.durationMinutes;
+    if (preference === 'least_walking') return itinerary.walkingMinutes * 10_000 + itinerary.durationMinutes;
+    if (preference === 'accessible') return -(itinerary.accessibilityScore ?? -1) * 10_000 + itinerary.durationMinutes;
+    return itinerary.durationMinutes + itinerary.transfers * 8 + itinerary.walkingMinutes * 0.5;
+  };
+  return [...itineraries].sort((left, right) => score(left) - score(right));
 }
 
 export const fixtureReliability: ReliabilitySummary = {

@@ -1,4 +1,4 @@
-import type { Coordinate, SavedJourney } from '@derech/contracts';
+import type { Coordinate, ItineraryPreference, SavedJourney } from '@derech/contracts';
 
 import { useStorage } from '@/hooks/use-storage';
 import { isValidDepartureTime, normalizeWeekdays } from '@/saved/journey-schedule';
@@ -13,6 +13,7 @@ export interface SaveJourneyInput {
   departureTime: string;
   weekdays: number[];
   accessible: boolean;
+  preference?: ItineraryPreference;
   remindersEnabled: boolean;
   reminderNotificationIds?: string[];
 }
@@ -35,6 +36,7 @@ export function useSavedJourneys() {
       departureTime: input.departureTime,
       weekdays,
       accessible: input.accessible,
+      preference: input.preference ?? 'recommended',
       remindersEnabled: input.remindersEnabled,
       reminderNotificationIds: input.reminderNotificationIds,
       savedAt: existing?.savedAt ?? now,

@@ -2,6 +2,17 @@
   "areaVisibility": true,
   "platformEntriesLinking": true,
   "maxTransferDuration": "PT30M",
+  "transferRequests": [
+    {
+      "modes": "WALK"
+    },
+    {
+      "modes": "WALK",
+      "wheelchairAccessibility": {
+        "enabled": true
+      }
+    }
+  ],
   "osm": [
     {
       "source": "israel-and-palestine.osm.pbf",

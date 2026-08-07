@@ -1,4 +1,4 @@
-import type { Coordinate } from '@derech/contracts';
+import type { Coordinate, ItineraryPreference } from '@derech/contracts';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
@@ -16,6 +16,10 @@ import {
   cancelSavedJourneyReminders,
   scheduleSavedJourneyReminders,
 } from '@/notifications/saved-journey-reminders';
+import {
+  routePreferenceOptions,
+  validRoutePreference,
+} from '@/navigation/route-preferences';
 import { formatIsraelTime, israelWeekday, isValidDepartureTime } from '@/saved/journey-schedule';
 import { colors } from '@/theme/colors';
 import { formatClock } from '@/utils/format';
@@ -32,6 +36,7 @@ export function ResultsScreen() {
     destinationLabel?: string;
     departureAt?: string;
     accessible?: string;
+    preference?: string;
   }>();
   const online = useOnlineStatus();
   const [accessibilityPreference] = useStorage('settings.accessibility', false);
@@ -43,9 +48,12 @@ export function ResultsScreen() {
     { latitude: 32.0542, longitude: 34.7519 },
   );
   const requestedDepartureAt = validIsoDate(params.departureAt);
-  const accessible = params.accessible === undefined
+  const [routePreference, setRoutePreference] = useState<ItineraryPreference>(
+    validRoutePreference(params.preference),
+  );
+  const accessible = routePreference === 'accessible' || (params.accessible === undefined
     ? accessibilityPreference
-    : params.accessible === 'true';
+    : params.accessible === 'true');
   const [journeyTitle, setJourneyTitle] = useState(params.destinationLabel ?? 'הנסיעה הקבועה שלי');
   const [departureTime, setDepartureTime] = useState(
     requestedDepartureAt ? formatIsraelTime(new Date(requestedDepartureAt)) : '08:00',
@@ -62,6 +70,7 @@ export function ResultsScreen() {
     departureAt: requestedDepartureAt,
     accessible,
     maxWalkingMeters: 1200,
+    preference: routePreference,
   });
 
   function toggleWeekday(day: number) {
@@ -87,6 +96,7 @@ export function ResultsScreen() {
       departureTime,
       weekdays,
       accessible,
+      preference: routePreference,
       remindersEnabled: false,
       reminderNotificationIds: [] as string[],
     };
@@ -130,6 +140,40 @@ export function ResultsScreen() {
       <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
       {query.isLoading ? <LoadingState label="מחשבים מסלולים והחלפות…" /> : null}
       {query.error && !query.data ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
+      <View style={{ gap: 8 }}>
+        <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right' }}>מה חשוב יותר במסלול?</Text>
+        <View accessibilityRole="radiogroup" style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8 }}>
+          {routePreferenceOptions.map((item) => {
+            const selected = routePreference === item.value;
+            return (
+              <Pressable
+                key={item.value}
+                accessibilityRole="radio"
+                aria-checked={selected}
+                accessibilityState={{ checked: selected }}
+                onPress={() => setRoutePreference(item.value)}
+                style={{
+                  backgroundColor: selected ? colors.primary : colors.elevated,
+                  borderRadius: 999,
+                  borderWidth: 1,
+                  borderColor: selected ? colors.primary : colors.separator,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                }}
+              >
+                <Text style={{ color: selected ? colors.white : colors.primary, fontWeight: '800', fontSize: 12 }}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        {routePreference === 'accessible' ? (
+          <Text selectable style={{ color: colors.amber, fontSize: 11, lineHeight: 17, textAlign: 'right' }}>
+            נגישות מחושבת לפי המידע הקיים בלוחות הזמנים ובמפה. מידע חסר לא הופך מסלול למובטח כנגיש.
+          </Text>
+        ) : null}
+      </View>
       {query.data?.itineraries.map((itinerary) => (
         <RouteCard
           key={itinerary.id}
@@ -144,6 +188,7 @@ export function ResultsScreen() {
               destinationLon: String(destination.longitude),
               departureAt: requestedDepartureAt,
               accessible: String(accessible),
+              preference: routePreference,
             },
           })}
         />
@@ -226,7 +271,7 @@ export function ResultsScreen() {
       <View style={{ backgroundColor: colors.amberSoft, borderRadius: 18, borderCurve: 'continuous', padding: 15, gap: 5 }}>
         <Text selectable style={{ color: colors.amber, fontWeight: '800', textAlign: 'right' }}>למה יש מסלול “מומלץ”?</Text>
         <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>
-          הוא מאזן זמן, הליכה, החלפות ואמינות. תחזיות היסטוריות לא משפיעות על הדירוג לפני שהן עוברות בדיקות דיוק.
+          הוא מאזן זמן, הליכה והחלפות. אמינות היסטורית לא משפיעה על הדירוג לפני שהיא עוברת בדיקות דיוק על מידע עתידי.
         </Text>
       </View>
     </ScrollView>

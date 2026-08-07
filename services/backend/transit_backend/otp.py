@@ -12,7 +12,7 @@ ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
 PLAN_QUERY = """
 query DerechPlan {
   planConnection(
-    first: 1
+    first: 8
     origin: { location: { coordinate: { latitude: %(origin_lat).7f, longitude: %(origin_lon).7f } } }
     destination: { location: { coordinate: { latitude: %(destination_lat).7f, longitude: %(destination_lon).7f } } }
     dateTime: { %(date_time_field)s: "%(departure)s" }
@@ -29,6 +29,10 @@ query DerechPlan {
       node {
         start
         end
+        accessibilityScore
+        generalizedCost
+        numberOfTransfers
+        walkDistance
         legs {
           mode
           duration
@@ -109,7 +113,12 @@ class OtpClient:
                     raise OtpPlanError(
                         "לא נמצא מסלול בתחבורה הציבורית לבקשה הזו", status_code=422
                     )
-                return _map_plan(edges, request.maxWalkingMeters)
+                return _map_plan(
+                    edges,
+                    request.maxWalkingMeters,
+                    preference=request.preference.value,
+                    accessible=request.accessible,
+                )
             except httpx.HTTPError as error:
                 raise OtpPlanError("שירות תכנון המסלול אינו זמין כרגע", status_code=503) from error
         finally:
@@ -117,16 +126,77 @@ class OtpClient:
                 await http.aclose()
 
 
-def _map_plan(edges: list[dict[str, Any]], max_walking_meters: int) -> dict[str, Any]:
+PREFERENCE_ORDER = (
+    "recommended",
+    "fastest",
+    "fewest_transfers",
+    "least_walking",
+    "accessible",
+)
+
+
+def _map_plan(
+    edges: list[dict[str, Any]],
+    max_walking_meters: int,
+    *,
+    preference: str = "recommended",
+    accessible: bool = False,
+) -> dict[str, Any]:
     candidates = [_map_itinerary(edge["node"], index) for index, edge in enumerate(edges)]
-    itineraries = [
-        itinerary
-        for itinerary in candidates
-        if sum(leg.get("walkingMeters", 0) for leg in itinerary["legs"])
-        <= max_walking_meters
-    ][:5]
-    if not itineraries:
+    filtered = []
+    signatures = set()
+    for itinerary in candidates:
+        if itinerary["_walkingMeters"] > max_walking_meters:
+            continue
+        signature = _itinerary_signature(itinerary)
+        if signature in signatures:
+            continue
+        signatures.add(signature)
+        filtered.append(itinerary)
+    if not filtered:
         raise OtpPlanError("לא נמצא מסלול שעומד במגבלת ההליכה שבחרת", status_code=422)
+
+    winners = {
+        "recommended": min(filtered, key=lambda item: item["_otpCost"]),
+        "fastest": min(filtered, key=lambda item: (item["durationMinutes"], item["transfers"])),
+        "fewest_transfers": min(
+            filtered,
+            key=lambda item: (item["transfers"], item["durationMinutes"]),
+        ),
+        "least_walking": min(
+            filtered,
+            key=lambda item: (item["_walkingMeters"], item["durationMinutes"]),
+        ),
+    }
+    scored_accessible = [
+        item for item in filtered if item.get("accessibilityScore") is not None
+    ]
+    if accessible and scored_accessible:
+        winners["accessible"] = max(
+            scored_accessible,
+            key=lambda item: (
+                item["accessibilityScore"],
+                -item["durationMinutes"],
+            ),
+        )
+    for quality, winner in winners.items():
+        winner["_highlights"].append(quality)
+
+    requested = preference if preference in PREFERENCE_ORDER else "recommended"
+    quality_order = tuple(dict.fromkeys((requested, *PREFERENCE_ORDER)))
+    selected = []
+    selected_ids = set()
+    for quality in quality_order:
+        winner = winners.get(quality)
+        if winner and winner["id"] not in selected_ids:
+            selected.append(winner)
+            selected_ids.add(winner["id"])
+    for candidate in sorted(filtered, key=lambda item: _preference_key(item, requested)):
+        if candidate["id"] in selected_ids:
+            continue
+        selected.append(candidate)
+        selected_ids.add(candidate["id"])
+    itineraries = [_public_itinerary(item, requested) for item in selected[:5]]
     generated_at = datetime.now(ISRAEL_TZ).isoformat()
     return {
         "generatedAt": generated_at,
@@ -139,19 +209,82 @@ def _map_itinerary(node: dict[str, Any], index: int) -> dict[str, Any]:
     legs = [_map_leg(leg, leg_index) for leg_index, leg in enumerate(node["legs"])]
     transit_legs = sum(leg["mode"] != "walk" for leg in legs)
     walking_minutes = sum(leg["durationMinutes"] for leg in legs if leg["mode"] == "walk")
+    walking_meters = round(sum(leg.get("walkingMeters", 0) for leg in legs))
     duration = max(1, math.ceil((_parse_time(node["end"]) - _parse_time(node["start"])).total_seconds() / 60))
-    return {
+    transfers = node.get("numberOfTransfers")
+    if not isinstance(transfers, int):
+        transfers = max(0, transit_legs - 1)
+    otp_cost = node.get("generalizedCost")
+    if not isinstance(otp_cost, (int, float)):
+        otp_cost = duration * 60 + walking_minutes * 30 + transfers * 600
+    itinerary = {
         "id": f"otp-{index}-{int(_parse_time(node['start']).timestamp())}",
-        "label": "recommended" if index == 0 else "fastest",
         "departureAt": node["start"],
         "arrivalAt": node["end"],
         "durationMinutes": duration,
         "walkingMinutes": walking_minutes,
-        "transfers": max(0, transit_legs - 1),
+        "transfers": transfers,
         "transferRisk": "unknown",
-        "reason": "שקלול זמן, הליכה והחלפות מ-OpenTripPlanner",
         "legs": legs,
+        "_walkingMeters": walking_meters,
+        "_otpCost": float(otp_cost),
+        "_highlights": [],
     }
+    score = node.get("accessibilityScore")
+    if isinstance(score, (int, float)) and 0 <= score <= 1:
+        itinerary["accessibilityScore"] = round(float(score), 3)
+    return itinerary
+
+
+def _itinerary_signature(itinerary: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        itinerary["departureAt"],
+        itinerary["arrivalAt"],
+        tuple(
+            (leg["mode"], leg.get("line"), leg["from"], leg["to"])
+            for leg in itinerary["legs"]
+        ),
+    )
+
+
+def _preference_key(itinerary: dict[str, Any], preference: str) -> tuple[float, ...]:
+    if preference == "fastest":
+        return (itinerary["durationMinutes"], itinerary["transfers"], itinerary["_walkingMeters"])
+    if preference == "fewest_transfers":
+        return (itinerary["transfers"], itinerary["durationMinutes"], itinerary["_walkingMeters"])
+    if preference == "least_walking":
+        return (itinerary["_walkingMeters"], itinerary["durationMinutes"], itinerary["transfers"])
+    if preference == "accessible":
+        score = itinerary.get("accessibilityScore")
+        return (-(score if score is not None else -1), itinerary["transfers"], itinerary["durationMinutes"])
+    return (itinerary["_otpCost"], itinerary["durationMinutes"], itinerary["transfers"])
+
+
+def _public_itinerary(itinerary: dict[str, Any], requested: str) -> dict[str, Any]:
+    highlights = tuple(
+        quality for quality in PREFERENCE_ORDER if quality in itinerary["_highlights"]
+    )
+    label = requested if requested in highlights else (highlights[0] if highlights else "recommended")
+    public = {
+        key: value for key, value in itinerary.items() if not key.startswith("_")
+    }
+    public["label"] = label
+    public["highlights"] = list(highlights)
+    public["reason"] = _reason(highlights)
+    return public
+
+
+def _reason(highlights: tuple[str, ...]) -> str:
+    copy = {
+        "recommended": "האיזון הטוב ביותר בין זמן, הליכה והחלפות",
+        "fastest": "זמן הנסיעה הקצר ביותר מבין החלופות",
+        "fewest_transfers": "מספר ההחלפות הנמוך ביותר",
+        "least_walking": "מרחק ההליכה הקצר ביותר",
+        "accessible": "ציון הנגישות היחסי הגבוה ביותר בנתוני המסלול",
+    }
+    if not highlights:
+        return "חלופה נוספת שמנוע התחבורה מצא"
+    return " · ".join(copy[item] for item in highlights[:2])
 
 
 def _map_leg(leg: dict[str, Any], index: int) -> dict[str, Any]:

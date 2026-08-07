@@ -1,4 +1,4 @@
-import type { Coordinate, PlaceSearchItem, SavedJourney, SavedPlace } from '@derech/contracts';
+import type { Coordinate, ItineraryPreference, PlaceSearchItem, SavedJourney, SavedPlace } from '@derech/contracts';
 import { Link, router } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
@@ -15,7 +15,9 @@ import { useFavoriteStops } from '@/hooks/use-favorite-stops';
 import { useFavoriteLines } from '@/hooks/use-favorite-lines';
 import { useSavedJourneys } from '@/hooks/use-saved-journeys';
 import { useSavedPlaces } from '@/hooks/use-saved-places';
+import { useStorage } from '@/hooks/use-storage';
 import { usePassengerLocation } from '@/location/passenger-location';
+import { routePreferenceOptions } from '@/navigation/route-preferences';
 import { cancelSavedJourneyReminders } from '@/notifications/saved-journey-reminders';
 import { formatWeekdays, nextIsraeliOccurrence } from '@/saved/journey-schedule';
 import { colors } from '@/theme/colors';
@@ -35,6 +37,8 @@ export function HomeScreen() {
   const [destinationPlace, setDestinationPlace] = useState<PlaceSearchItem>();
   const [searchField, setSearchField] = useState<'origin' | 'destination'>('destination');
   const [submittedSearch, setSubmittedSearch] = useState<string>();
+  const [routePreference, setRoutePreference] = useState<ItineraryPreference>('recommended');
+  const [accessibilityPreference] = useStorage('settings.accessibility', false);
   const nearby = useNearby(passengerLocation.coordinate);
   const placeSearch = usePlaceSearch(submittedSearch);
   const { favorites } = useFavoriteStops();
@@ -106,6 +110,7 @@ export function HomeScreen() {
         destinationLabel: journey.destination.label,
         departureAt: departure.toISOString(),
         accessible: String(journey.accessible),
+        preference: journey.preference ?? 'recommended',
       },
     });
   }
@@ -126,6 +131,8 @@ export function HomeScreen() {
         destinationLon: String(destinationCoordinate.longitude),
         originLabel: origin,
         destinationLabel: destination,
+        preference: routePreference,
+        accessible: String(accessibilityPreference || routePreference === 'accessible'),
       },
     });
   }
@@ -283,13 +290,37 @@ export function HomeScreen() {
           </View>
         ) : null}
         <PrimaryButton disabled={!originCoordinate || !destinationCoordinate} onPress={openResults}>מצאו מסלול אמין</PrimaryButton>
-        <View style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' }}>
-          {['הכי מהיר', 'פחות החלפות', 'פחות הליכה', 'נגיש'].map((label) => (
-            <View key={label} style={{ backgroundColor: colors.primarySoft, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 7 }}>
-              <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>{label}</Text>
-            </View>
-          ))}
+        <View accessibilityRole="radiogroup" style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' }}>
+          {routePreferenceOptions.map((item) => {
+            const selected = routePreference === item.value;
+            return (
+              <Pressable
+                key={item.value}
+                accessibilityRole="radio"
+                aria-checked={selected}
+                accessibilityState={{ checked: selected }}
+                onPress={() => setRoutePreference(item.value)}
+                style={{
+                  backgroundColor: selected ? colors.primary : colors.primarySoft,
+                  borderRadius: 999,
+                  paddingHorizontal: 11,
+                  paddingVertical: 8,
+                  borderWidth: 1,
+                  borderColor: selected ? colors.primary : colors.separator,
+                }}
+              >
+                <Text style={{ color: selected ? colors.white : colors.primary, fontSize: 12, fontWeight: '800' }}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
+        {routePreference === 'accessible' ? (
+          <Text selectable style={{ color: colors.amber, fontSize: 11, lineHeight: 16, textAlign: 'right' }}>
+            נעדיף מסלולים עם נתוני נגישות טובים יותר. המידע הרשמי עשוי להיות חלקי, ולכן נציג את הציון ולא הבטחה.
+          </Text>
+        ) : null}
       </SectionCard>
 
       <TransitMap

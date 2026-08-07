@@ -17,6 +17,7 @@ import {
   cancelActiveJourneyAlerts,
   scheduleActiveJourneyAlerts,
 } from '@/notifications/active-journey-alerts';
+import { validRoutePreference } from '@/navigation/route-preferences';
 import { colors, modeColors } from '@/theme/colors';
 
 export function ActiveTripScreen() {
@@ -28,6 +29,7 @@ export function ActiveTripScreen() {
     destinationLon?: string;
     departureAt?: string;
     accessible?: string;
+    preference?: string;
   }>();
   const online = useOnlineStatus();
   const requestedOrigin = coordinateFromParams(params.originLat, params.originLon, defaultCoordinate);
@@ -46,6 +48,7 @@ export function ActiveTripScreen() {
     destination: destinationCoordinate,
     departureAt: validIsoDate(params.departureAt),
     accessible: params.accessible === 'true',
+    preference: validRoutePreference(params.preference),
   });
   const itinerary = useMemo(
     () => query.data?.itineraries.find((item) => item.id === params.id) ?? query.data?.itineraries[0],

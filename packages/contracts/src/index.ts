@@ -1,5 +1,12 @@
 export type TransitMode = 'walk' | 'bus' | 'rail' | 'light_rail';
 
+export type ItineraryPreference =
+  | 'recommended'
+  | 'fastest'
+  | 'fewest_transfers'
+  | 'least_walking'
+  | 'accessible';
+
 export type EvidenceStatus =
   | 'live'
   | 'confirmed'
@@ -102,13 +109,15 @@ export interface NavigationStep {
 
 export interface Itinerary {
   id: string;
-  label: 'recommended' | 'fastest' | 'fewest_transfers' | 'least_walking' | 'accessible';
+  label: ItineraryPreference;
+  highlights?: ItineraryPreference[];
   departureAt: string;
   arrivalAt: string;
   durationMinutes: number;
   walkingMinutes: number;
   transfers: number;
   reliabilityScore?: number;
+  accessibilityScore?: number;
   transferRisk: 'low' | 'medium' | 'high' | 'unknown';
   reason: string;
   legs: NavigationLeg[];
@@ -121,6 +130,7 @@ export interface NavigationPlanRequest {
   arriveBy?: boolean;
   accessible?: boolean;
   maxWalkingMeters?: number;
+  preference?: ItineraryPreference;
 }
 
 export interface NavigationPlanResponse {
@@ -296,6 +306,7 @@ export interface SavedJourney {
   departureTime: string;
   weekdays: number[];
   accessible: boolean;
+  preference?: ItineraryPreference;
   remindersEnabled: boolean;
   reminderNotificationIds?: string[];
   savedAt: string;
