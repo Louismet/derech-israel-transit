@@ -229,6 +229,23 @@ export const fixturePlan: NavigationPlanResponse = {
           id: 'leg-walk-1', mode: 'walk', from: 'המיקום שלך', to: 'תחנת יהודית',
           departureAt: at(3), arrivalAt: at(9), durationMinutes: 6, walkingMeters: 430,
           status: 'live', instruction: 'לכו 430 מטר לכניסה B של תחנת יהודית',
+          steps: [
+            {
+              instruction: 'צאו לכיוון רחוב הארבעה',
+              distanceMeters: 140,
+              coordinate: { latitude: 32.0818, longitude: 34.7958 },
+            },
+            {
+              instruction: 'פנו ימינה אל דרך מנחם בגין',
+              distanceMeters: 210,
+              coordinate: { latitude: 32.0789, longitude: 34.7936 },
+            },
+            {
+              instruction: 'המשיכו לכניסה B של תחנת יהודית',
+              distanceMeters: 80,
+              coordinate: { latitude: 32.0768, longitude: 34.7921 },
+            },
+          ],
           geometry: [
             { latitude: 32.0835, longitude: 34.7970 },
             { latitude: 32.0768, longitude: 34.7921 },

@@ -18,6 +18,9 @@ describe('fixture navigation planning', () => {
     expect(shifted.itineraries[0].legs[0].departureAt).toBe(requested);
     expect(shifted.itineraries[0].legs[2].arrivalAt).toBe('2026-08-09T05:31:00.000Z');
     expect(shifted.itineraries[0].minimumTransferSlackMinutes).toBe(3);
+    expect(shifted.itineraries[0].legs[0].steps).toHaveLength(3);
+    expect(shifted.itineraries[0].legs[0].steps?.map((step) => step.distanceMeters))
+      .toEqual([140, 210, 80]);
     expect(shifted.itineraries[0].durationMinutes).toBe(fixturePlan.itineraries[0].durationMinutes);
   });
 

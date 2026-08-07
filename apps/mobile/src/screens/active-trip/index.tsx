@@ -12,6 +12,7 @@ import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
 import { TransitMap } from '@/components/transit-map/index';
 import { TransferMarginNotice } from '@/components/transfer-margin-notice';
+import { WalkingStepGuide } from '@/components/walking-step-guide';
 import { useActiveJourney } from '@/hooks/use-active-journey';
 import {
   itineraryWithoutLiveEvidence,
@@ -25,6 +26,7 @@ import {
 } from '@/notifications/active-journey-alerts';
 import { selectActiveItinerary } from '@/navigation/active-itinerary-selection';
 import { validRoutePreference } from '@/navigation/route-preferences';
+import { walkingDistanceLabel, walkingStepProgress } from '@/navigation/walking-step-progress';
 import { colors, modeColors } from '@/theme/colors';
 
 export function ActiveTripScreen() {
@@ -90,6 +92,7 @@ export function ActiveTripScreen() {
   }), [availableItineraries, requestedItineraryId, rerouteRequested, reroutedItinerary, snapshot]);
   const step = Math.min(progress.currentStep, (itinerary?.legs.length ?? 1) - 1);
   const currentLeg = itinerary?.legs[Math.max(0, step)];
+  const walkingProgress = walkingStepProgress(currentLeg, progress.currentWalkingStep);
   const companion = useJourneyCompanion(currentLeg?.geometry);
 
   useEffect(() => {
@@ -222,8 +225,10 @@ export function ActiveTripScreen() {
           passenger={companion.position?.coordinate}
           geometry={currentLeg.geometry}
           routeColor={modeColors[currentLeg.mode]}
-          overlayTitle={currentLeg.instruction}
-          overlayDetail={`${currentLeg.durationMinutes} דק׳ לשלב הבא`}
+          overlayTitle={walkingProgress?.step.instruction ?? currentLeg.instruction}
+          overlayDetail={walkingProgress
+            ? `בעוד ${walkingDistanceLabel(walkingProgress.step.distanceMeters)}`
+            : `${currentLeg.durationMinutes} דק׳ לשלב הבא`}
         />
       ) : (
         <SectionCard title="המפה לא נשמרה" eyebrow="הגנה על המיקום שלך">
@@ -241,10 +246,25 @@ export function ActiveTripScreen() {
 
       <SectionCard eyebrow={`שלב ${step + 1} מתוך ${itinerary.legs.length}`} title="ההנחיה הבאה">
         <RouteLeg leg={currentLeg} isLast />
+        <WalkingStepGuide leg={currentLeg} stepIndex={progress.currentWalkingStep} />
         <TransferMarginNotice itinerary={itinerary} currentStep={step} />
-        <PrimaryButton disabled={step >= itinerary.legs.length - 1} onPress={() => progress.setCurrentStep(Math.min(step + 1, itinerary.legs.length - 1))}>
-          סימון השלב כהושלם
+        <PrimaryButton
+          disabled={!walkingProgress?.hasNext && step >= itinerary.legs.length - 1}
+          accessibilityLabel={walkingProgress?.hasNext ? 'מעבר להנחיית ההליכה הבאה' : 'סימון שלב הנסיעה כהושלם'}
+          onPress={() => {
+            if (walkingProgress?.hasNext) {
+              progress.setCurrentWalkingStep(walkingProgress.index + 1);
+              return;
+            }
+            progress.setCurrentStep(Math.min(step + 1, itinerary.legs.length - 1));
+          }}>
+          {walkingProgress?.hasNext ? 'להנחיית ההליכה הבאה' : 'סימון השלב כהושלם'}
         </PrimaryButton>
+        {walkingProgress ? (
+          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+            המעבר בין הנחיות ההליכה נעשה ידנית. האפליקציה לא מסמנת פנייה כהושלמה לפי המיקום בלי אישור שלך.
+          </Text>
+        ) : null}
         <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
           ההתקדמות נשמרת רק במכשיר, כדי לחזור לנסיעה לאחר סגירת האפליקציה.
         </Text>

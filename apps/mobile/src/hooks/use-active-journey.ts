@@ -12,6 +12,7 @@ import { cancelActiveJourneyAlerts } from '@/notifications/active-journey-alerts
 interface ActiveJourneyProgress {
   itineraryId: string;
   currentStep: number;
+  currentWalkingStep?: number;
   startedAt: string;
   updatedAt: string;
   alertsEnabled?: boolean;
@@ -26,6 +27,7 @@ export function useActiveJourney(itineraryId?: string) {
   const effectiveItineraryId = itineraryId ?? saved?.itineraryId;
   const matches = Boolean(effectiveItineraryId && saved?.itineraryId === effectiveItineraryId);
   const currentStep = matches ? saved?.currentStep ?? 0 : 0;
+  const currentWalkingStep = matches ? saved?.currentWalkingStep ?? 0 : 0;
 
   const storeSnapshot = useCallback(async (
     itinerary: Itinerary,
@@ -40,6 +42,7 @@ export function useActiveJourney(itineraryId?: string) {
     setSaved({
       itineraryId: itinerary.id,
       currentStep: resetProgress || !sameJourney ? 0 : saved.currentStep,
+      currentWalkingStep: resetProgress || !sameJourney ? 0 : saved.currentWalkingStep ?? 0,
       startedAt: resetProgress || !sameJourney ? now : saved.startedAt,
       updatedAt: now,
       alertsEnabled: !resetProgress && sameJourney ? saved.alertsEnabled : false,
@@ -70,10 +73,26 @@ export function useActiveJourney(itineraryId?: string) {
     setSaved({
       itineraryId: effectiveItineraryId,
       currentStep: Math.max(0, step),
+      currentWalkingStep: 0,
       startedAt: matches && saved ? saved.startedAt : now,
       updatedAt: now,
       alertsEnabled: preserveAlerts && matches ? saved?.alertsEnabled : false,
       alertNotificationIds: preserveAlerts && matches ? saved?.alertNotificationIds : undefined,
+      snapshot: matches ? saved?.snapshot : undefined,
+    });
+  }
+
+  function setCurrentWalkingStep(step: number) {
+    if (!effectiveItineraryId) return;
+    const now = new Date().toISOString();
+    setSaved({
+      itineraryId: effectiveItineraryId,
+      currentStep,
+      currentWalkingStep: Math.max(0, Math.floor(Number.isFinite(step) ? step : 0)),
+      startedAt: matches && saved ? saved.startedAt : now,
+      updatedAt: now,
+      alertsEnabled: matches ? saved?.alertsEnabled : false,
+      alertNotificationIds: matches ? saved?.alertNotificationIds : undefined,
       snapshot: matches ? saved?.snapshot : undefined,
     });
   }
@@ -84,6 +103,7 @@ export function useActiveJourney(itineraryId?: string) {
     setSaved({
       itineraryId: effectiveItineraryId,
       currentStep,
+      currentWalkingStep,
       startedAt: matches && saved ? saved.startedAt : now,
       updatedAt: now,
       alertsEnabled: notificationIds.length > 0,
@@ -98,7 +118,9 @@ export function useActiveJourney(itineraryId?: string) {
 
   return {
     currentStep,
+    currentWalkingStep,
     setCurrentStep,
+    setCurrentWalkingStep,
     clear,
     restored: matches,
     snapshot: matches ? saved?.snapshot : undefined,
