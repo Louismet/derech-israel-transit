@@ -82,7 +82,7 @@ from .report_store import (
     ReportRateLimitError,
     ReportStore,
 )
-from .reporting import POLICY, evaluate_report, proximity_bucket
+from .reporting import POLICY, evaluate_report, event_time_is_current, proximity_bucket
 from .schedule_index import (
     INDEX_FILE,
     JourneyPointContext,
@@ -1037,6 +1037,11 @@ def confirm_report(
         if proximity > POLICY.maximum_proximity_meters:
             raise HTTPException(status_code=422, detail="אפשר לאשר רק כשנמצאים ליד התחנה")
         received_at = datetime.now(UTC)
+        if not event_time_is_current(confirmation.occurredAt, now=received_at):
+            raise HTTPException(
+                status_code=422,
+                detail="שעת האישור אינה תואמת לזמן הקבלה בשרת",
+            )
         device_attested = _verify_device_integrity(
             actor_token=actor_token,
             action=DeviceIntegrityAction.REPORT_CONFIRM,

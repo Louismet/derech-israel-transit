@@ -13,6 +13,7 @@ class ReportEligibilityPolicy:
     non_arrival_start_minutes: int = 5
     non_arrival_end_minutes: int = 20
     expiry_minutes: int = 30
+    maximum_event_clock_skew_seconds: int = 120
 
 
 POLICY = ReportEligibilityPolicy()
@@ -36,6 +37,8 @@ def evaluate_report(
     now: datetime | None = None,
 ) -> ReportDecision:
     now = now or datetime.now(submission.occurredAt.tzinfo)
+    if not event_time_is_current(submission.occurredAt, now=now):
+        return _rejected("שעת הדיווח אינה תואמת לזמן הקבלה בשרת", expected_at)
     if submission.horizontalAccuracyMeters > POLICY.maximum_accuracy_meters:
         return _rejected("דיוק המיקום אינו מספיק כדי לאמת את הדיווח", expected_at)
     if proximity_meters > POLICY.maximum_proximity_meters:
@@ -76,3 +79,10 @@ def proximity_bucket(meters: float) -> str:
     if meters <= 100:
         return "51-100"
     return "101-250"
+
+
+def event_time_is_current(occurred_at: datetime, *, now: datetime) -> bool:
+    return (
+        abs((occurred_at - now).total_seconds())
+        <= POLICY.maximum_event_clock_skew_seconds
+    )

@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+
+import { quickReportAvailability, quickReportType } from './quick-report';
+
+const scheduledAt = '2026-08-07T08:00:00+03:00';
+const atMinute = (minute: number) => new Date(`2026-08-07T08:${String(minute).padStart(2, '0')}:00+03:00`);
+
+describe('quick report actions', () => {
+  it('only accepts the two reviewed quick-action parameters', () => {
+    expect(quickReportType('arrived')).toBe('arrived');
+    expect(quickReportType(['did_not_arrive', 'arrived'])).toBe('did_not_arrive');
+    expect(quickReportType('completely_full')).toBeUndefined();
+    expect(quickReportType(undefined)).toBeUndefined();
+  });
+
+  it('matches the server arrival and non-arrival time gates', () => {
+    expect(quickReportAvailability({ scheduledAt }, new Date('2026-08-07T07:49:59+03:00'))).toEqual([]);
+    expect(quickReportAvailability({ scheduledAt }, new Date('2026-08-07T07:50:00+03:00'))).toEqual([
+      { type: 'arrived', enabled: true, label: 'הגיע' },
+      { type: 'did_not_arrive', enabled: false, label: 'לא הגיע · זמין אחרי 5 דק׳' },
+    ]);
+    expect(quickReportAvailability({ scheduledAt }, atMinute(5))).toEqual([
+      { type: 'arrived', enabled: true, label: 'הגיע' },
+      { type: 'did_not_arrive', enabled: true, label: 'לא הגיע' },
+    ]);
+    expect(quickReportAvailability({ scheduledAt }, atMinute(16))).toEqual([
+      { type: 'did_not_arrive', enabled: true, label: 'לא הגיע' },
+    ]);
+    expect(quickReportAvailability({ scheduledAt }, atMinute(20))).toHaveLength(1);
+    expect(quickReportAvailability({ scheduledAt }, new Date('2026-08-07T08:20:01+03:00'))).toEqual([]);
+  });
+
+  it('fails closed for an invalid scheduled time', () => {
+    expect(quickReportAvailability({ scheduledAt: 'invalid' })).toEqual([]);
+  });
+});

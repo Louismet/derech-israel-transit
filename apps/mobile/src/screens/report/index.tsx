@@ -22,6 +22,7 @@ import {
   includeExactReportChoice,
   resolveReportChoice,
 } from '@/reporting/report-choice-selection';
+import { quickReportType } from '@/reporting/quick-report';
 import { colors } from '@/theme/colors';
 
 const reportTypes: ReportType[] = [
@@ -30,12 +31,26 @@ const reportTypes: ReportType[] = [
 ];
 
 export function ReportScreen() {
-  const params = useLocalSearchParams<{ journeyPointId?: string }>();
+  const params = useLocalSearchParams<{
+    journeyPointId?: string | string[];
+    reportType?: string | string[];
+  }>();
+  const journeyPointId = Array.isArray(params.journeyPointId)
+    ? params.journeyPointId[0]
+    : params.journeyPointId;
+  const requestedReportType = quickReportType(params.reportType);
   const passengerLocation = usePassengerLocation();
   const nearby = useNearby(passengerLocation.coordinate);
-  const journeyPoint = useJourneyPoint(params.journeyPointId);
+  const journeyPoint = useJourneyPoint(journeyPointId);
   const mutation = useSubmitReport();
-  const [selectedType, setSelectedType] = useState<ReportType>('arrived');
+  const reportTypeContext = `${journeyPointId ?? 'nearby'}:${requestedReportType ?? 'default'}`;
+  const [reportTypeSelection, setReportTypeSelection] = useState<{
+    context: string;
+    type: ReportType;
+  }>();
+  const selectedType = reportTypeSelection?.context === reportTypeContext
+    ? reportTypeSelection.type
+    : requestedReportType ?? 'arrived';
   const [selection, setSelection] = useState<{ context: string; arrivalId: string }>();
   const [localError, setLocalError] = useState<string>();
   const [confirmationError, setConfirmationError] = useState<string>();
@@ -52,7 +67,7 @@ export function ReportScreen() {
     ),
     [journeyPoint.data, nearby.data, online],
   );
-  const selectionContext = params.journeyPointId ?? 'nearby';
+  const selectionContext = journeyPointId ?? 'nearby';
   const explicitArrivalId = selection?.context === selectionContext
     ? selection.arrivalId
     : undefined;
@@ -62,16 +77,16 @@ export function ReportScreen() {
     requestedChoice,
     selected,
   } = useMemo(() => resolveReportChoice(choices, {
-    requestedJourneyPointId: params.journeyPointId,
+    requestedJourneyPointId: journeyPointId,
     explicitArrivalId,
-  }), [choices, explicitArrivalId, params.journeyPointId]);
+  }), [choices, explicitArrivalId, journeyPointId]);
   const activeReports = useActiveReports(online ? selected?.arrival.journeyPointId : undefined);
   const confirmationMutation = useConfirmReport();
   const exactTargetPending = Boolean(
-    params.journeyPointId && journeyPoint.isFetching && !requestedChoice,
+    journeyPointId && journeyPoint.isFetching && !requestedChoice,
   );
   const exactTargetFailed = Boolean(
-    params.journeyPointId && journeyPoint.isError && !requestedChoice,
+    journeyPointId && journeyPoint.isError && !requestedChoice,
   );
 
   async function submit() {
@@ -158,7 +173,7 @@ export function ReportScreen() {
           ? 'הנסיעה הפעילה נבחרה לפי המזהה הרשמי'
           : explicitChoice ? 'נסיעה אחרת נבחרה במפורש' : undefined}
       >
-        {!choices.length && !nearby.isFetching && !params.journeyPointId ? (
+        {!choices.length && !nearby.isFetching && !journeyPointId ? (
           <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
             בחרו את המיקום הנוכחי כדי לראות נסיעות שאפשר לאמת לידכם.
           </Text>
@@ -171,7 +186,7 @@ export function ReportScreen() {
             </Text>
           </View>
         ) : null}
-        {params.journeyPointId && !exactTargetPending && !requestedChoice && !explicitChoice ? (
+        {journeyPointId && !exactTargetPending && !requestedChoice && !explicitChoice ? (
           <View accessibilityRole="alert" style={{ backgroundColor: colors.amberSoft, borderRadius: 15, padding: 12, gap: 4 }}>
             <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>
               {exactTargetFailed
@@ -270,7 +285,12 @@ export function ReportScreen() {
         ) : null}
       </SectionCard>
 
-      <SectionCard title="מה ראיתם?">
+      <SectionCard
+        title="מה ראיתם?"
+        eyebrow={requestedReportType
+          ? `נבחר מראש: ${reportCopy[requestedReportType].label} · אפשר לשנות לפני השליחה`
+          : undefined}
+      >
         <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 9 }}>
           {reportTypes.map((type) => {
             const active = type === selectedType;
@@ -279,7 +299,7 @@ export function ReportScreen() {
                 key={type}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
-                onPress={() => setSelectedType(type)}
+                onPress={() => setReportTypeSelection({ context: reportTypeContext, type })}
                 style={({ pressed }) => ({
                   width: '48%',
                   minHeight: 78,

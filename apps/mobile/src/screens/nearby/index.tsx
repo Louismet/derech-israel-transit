@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { ArrivalRow } from '@/components/arrival-row';
 import { JourneyAlertButton } from '@/components/journey-alert-button';
+import { JourneyQuickReportActions } from '@/components/journey-quick-report-actions';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
@@ -81,6 +82,7 @@ export function NearbyScreen() {
                 <View key={arrival.id}>
                   {index ? <View style={{ height: 1, backgroundColor: colors.separator }} /> : null}
                   <ArrivalRow arrival={displayArrival} />
+                  <JourneyQuickReportActions arrival={arrival} online={online} />
                   <JourneyAlertButton arrival={arrival} online={online} />
                 </View>
               );

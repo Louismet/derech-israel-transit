@@ -8,5 +8,6 @@ export async function invalidatePassengerEvidenceQueries(
     queryClient.invalidateQueries({ queryKey: ['journey-point', journeyPointId] }),
     queryClient.invalidateQueries({ queryKey: ['journey-points'] }),
     queryClient.invalidateQueries({ queryKey: ['nearby'] }),
+    queryClient.invalidateQueries({ queryKey: ['stop-departures'] }),
   ]);
 }

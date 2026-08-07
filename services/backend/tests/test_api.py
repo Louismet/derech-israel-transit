@@ -1704,6 +1704,18 @@ def test_report_is_server_validated_persisted_and_independently_confirmed(
         "horizontalAccuracyMeters": 20,
     }
 
+    stale_report = client.post(
+        "/v1/reports",
+        json={
+            **body,
+            "occurredAt": (now - timedelta(minutes=3)).isoformat(),
+        },
+        headers={"X-Report-Actor": "z" * 64},
+    )
+    assert stale_report.status_code == 200
+    assert stale_report.json()["accepted"] is False
+    assert "זמן הקבלה בשרת" in stale_report.json()["message"]
+
     report = client.post(
         "/v1/reports", json=body, headers={"X-Report-Actor": "a" * 64}
     )
@@ -1733,6 +1745,19 @@ def test_report_is_server_validated_persisted_and_independently_confirmed(
         "independentConfirmations": 0,
         "agreementStatus": "awaiting",
     }
+
+    stale_confirmation = client.post(
+        f"/v1/reports/{report.json()['id']}/confirmations",
+        json={
+            "agrees": True,
+            "occurredAt": (now - timedelta(minutes=3)).isoformat(),
+            "location": {"latitude": 32.0801, "longitude": 34.7801},
+            "horizontalAccuracyMeters": 20,
+        },
+        headers={"X-Report-Actor": "b" * 64},
+    )
+    assert stale_confirmation.status_code == 422
+    assert "זמן הקבלה בשרת" in stale_confirmation.json()["detail"]
 
     duplicate = client.post(
         "/v1/reports",

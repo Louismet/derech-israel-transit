@@ -3,6 +3,7 @@ import { Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'rea
 
 import { ArrivalRow } from '@/components/arrival-row';
 import { JourneyAlertButton } from '@/components/journey-alert-button';
+import { JourneyQuickReportActions } from '@/components/journey-quick-report-actions';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
@@ -86,6 +87,7 @@ export function StopScreen() {
                   <View key={arrival.journeyPointId}>
                     {index ? <View style={{ backgroundColor: colors.separator, height: 1 }} /> : null}
                     <ArrivalRow arrival={arrival} />
+                    <JourneyQuickReportActions arrival={query.data!.arrivals[index]} online={online} />
                     <JourneyAlertButton arrival={query.data!.arrivals[index]} online={online} />
                   </View>
                 ))}

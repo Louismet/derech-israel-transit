@@ -53,6 +53,43 @@ def test_non_arrival_is_eligible_after_five_minutes() -> None:
     assert receipt.accepted is True
 
 
+@pytest.mark.parametrize("offset_seconds", [-121, 121])
+def test_report_cannot_backdate_or_preload_the_event_time(offset_seconds) -> None:
+    now = datetime.now(UTC)
+    report = submission(
+        occurredAt=now + timedelta(seconds=offset_seconds),
+        expectedAt=now,
+    )
+
+    receipt = evaluate_report(
+        report,
+        expected_at=now,
+        proximity_meters=30,
+        now=now,
+    )
+
+    assert receipt.accepted is False
+    assert receipt.message == "שעת הדיווח אינה תואמת לזמן הקבלה בשרת"
+
+
+@pytest.mark.parametrize("offset_seconds", [-120, 120])
+def test_report_accepts_the_bounded_clock_skew(offset_seconds) -> None:
+    now = datetime.now(UTC)
+    report = submission(
+        occurredAt=now + timedelta(seconds=offset_seconds),
+        expectedAt=now,
+    )
+
+    receipt = evaluate_report(
+        report,
+        expected_at=now,
+        proximity_meters=30,
+        now=now,
+    )
+
+    assert receipt.accepted is True
+
+
 def test_far_location_is_rejected_and_near_distance_is_bucketed() -> None:
     report = submission()
     far = evaluate_report(report, expected_at=report.expectedAt, proximity_meters=251)
