@@ -3,6 +3,7 @@ import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import cbor2
 import pytest
@@ -160,6 +161,14 @@ def test_public_attestation_path_matches_expo_hashing(monkeypatch) -> None:
     verifier = AppleAppAttestVerifier(app_id=APP_ID, environment="development")
     attestation, key_id = _generated_attestation(challenge="fresh-challenge")
     monkeypatch.setattr(verifier, "_verify_certificate_chain", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        verifier.receipt_verifier,
+        "verify",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            created_at=NOW,
+            expires_at=NOW + timedelta(days=30),
+        ),
+    )
 
     registration = verifier.verify_attestation(
         attestation,

@@ -21,6 +21,7 @@ __pycache__/
 Thumbs.db
 tmp/
 services/backend/data/
+services/backend/secrets/
 services/backend/models/*.cbm
 infra/otp/graph.obj
 infra/otp/data/*.zip

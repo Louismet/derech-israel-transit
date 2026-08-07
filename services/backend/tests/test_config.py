@@ -1,4 +1,6 @@
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from transit_backend.config import Settings
 
@@ -80,3 +82,31 @@ def test_recurring_forecast_requires_explicit_enablement_history_and_schedule(tm
     assert configured.prediction_forecast_configured is True
     configured.schedule_index_enabled = False
     assert configured.prediction_forecast_configured is False
+
+
+def test_app_attest_risk_requires_complete_backend_only_credentials(tmp_path) -> None:
+    private_key_path = tmp_path / "AuthKey_TEST123.p8"
+    private_key_path.write_bytes(
+        ec.generate_private_key(ec.SECP256R1()).private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    configured = Settings(
+        _env_file=None,
+        apple_app_attest_risk_enabled=True,
+        apple_app_attest_app_id="TEAM123456.il.derech.transit",
+        apple_app_attest_team_id="TEAM123456",
+        apple_app_attest_key_id="KEY123",
+        apple_app_attest_private_key_path=private_key_path,
+        report_actor_hash_key="report-actor-secret-" * 3,
+    )
+
+    assert configured.apple_app_attest_risk_configured is True
+
+    configured.apple_app_attest_team_id = "מזההלאתקין"
+    assert configured.apple_app_attest_risk_configured is False
+    configured.apple_app_attest_team_id = "TEAM123456"
+    private_key_path.unlink()
+    assert configured.apple_app_attest_risk_configured is False

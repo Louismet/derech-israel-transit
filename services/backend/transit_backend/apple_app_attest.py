@@ -15,6 +15,12 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ObjectIdentifier
 
+from .apple_app_attest_receipt import (
+    DEFAULT_RECEIPT_ROOT_CERTIFICATE,
+    AppleAppAttestReceiptError,
+    AppleAppAttestReceiptVerifier,
+)
+
 APPLE_NONCE_EXTENSION = ObjectIdentifier("1.2.840.113635.100.8.2")
 APPLE_APP_ATTEST_EKU = ObjectIdentifier("1.2.840.113635.100.4.24")
 APPLE_APP_ATTEST_ROOT_SHA256 = (
@@ -39,6 +45,9 @@ class VerifiedAppAttestRegistration:
     public_key_spki: bytes
     receipt: bytes
     environment: Literal["development", "production"]
+    client_data_hash: bytes = b""
+    receipt_created_at: datetime | None = None
+    receipt_expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +62,7 @@ class AppleAppAttestVerifier:
         app_id: str,
         environment: Literal["development", "production"],
         root_certificate_path: str | Path = DEFAULT_ROOT_CERTIFICATE,
+        receipt_root_certificate_path: str | Path = DEFAULT_RECEIPT_ROOT_CERTIFICATE,
     ) -> None:
         if not app_id or "." not in app_id:
             raise ValueError("Apple App Attest app ID must include the App ID prefix and bundle ID")
@@ -67,6 +77,11 @@ class AppleAppAttestVerifier:
         fingerprint = self.root_certificate.fingerprint(hashes.SHA256()).hex()
         if not hmac.compare_digest(fingerprint, APPLE_APP_ATTEST_ROOT_SHA256):
             raise ValueError("Apple App Attest root certificate fingerprint did not match")
+        self.receipt_verifier = AppleAppAttestReceiptVerifier(
+            app_id=app_id,
+            environment=environment,
+            root_certificate_path=receipt_root_certificate_path,
+        )
 
     def verify_attestation(
         self,
@@ -171,13 +186,29 @@ class AppleAppAttestVerifier:
         if not hmac.compare_digest(credential_id, decoded_key_id):
             raise AppleAppAttestVerificationError("Apple credential ID did not match")
 
+        public_key_spki = public_key.public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        try:
+            verified_receipt = self.receipt_verifier.verify(
+                receipt,
+                expected_public_key_spki=public_key_spki,
+                expected_client_hash=client_data_hash,
+                expected_type="ATTEST",
+                now=now,
+            )
+        except AppleAppAttestReceiptError as error:
+            raise AppleAppAttestVerificationError(
+                "Apple App Attest receipt did not verify"
+            ) from error
         return VerifiedAppAttestRegistration(
-            public_key_spki=public_key.public_bytes(
-                serialization.Encoding.DER,
-                serialization.PublicFormat.SubjectPublicKeyInfo,
-            ),
+            public_key_spki=public_key_spki,
             receipt=receipt,
             environment=self.environment,
+            client_data_hash=client_data_hash,
+            receipt_created_at=verified_receipt.created_at,
+            receipt_expires_at=verified_receipt.expires_at,
         )
 
     def verify_assertion(

@@ -59,6 +59,19 @@ class Settings(BaseSettings):
         / "certificates"
         / "apple-app-attestation-root.pem"
     )
+    apple_app_attest_receipt_root_certificate_path: Path = (
+        Path(__file__).resolve().parent
+        / "certificates"
+        / "apple-root-ca-g3.pem"
+    )
+    apple_app_attest_risk_enabled: bool = False
+    apple_app_attest_team_id: str | None = None
+    apple_app_attest_key_id: str | None = None
+    apple_app_attest_private_key_path: Path | None = Field(default=None, repr=False)
+    apple_app_attest_risk_timeout_seconds: float = Field(default=15, gt=0, le=60)
+    apple_app_attest_risk_interval_seconds: int = Field(default=300, ge=60, le=3600)
+    apple_app_attest_risk_batch_size: int = Field(default=50, ge=1, le=500)
+    apple_app_attest_risk_lease_seconds: int = Field(default=300, ge=60, le=3600)
     accountability_enabled: bool = False
     outcome_store_path: Path = DEFAULT_DATA_DIR / "journey-outcomes.sqlite3"
     accountability_worker_interval_seconds: int = Field(default=900, ge=60, le=3600)
@@ -126,6 +139,7 @@ class Settings(BaseSettings):
             self.apple_app_attest_app_id
             and "." in self.apple_app_attest_app_id
             and self.apple_app_attest_root_certificate_path.is_file()
+            and self.apple_app_attest_receipt_root_certificate_path.is_file()
         )
 
     @property
@@ -136,6 +150,25 @@ class Settings(BaseSettings):
                 self.google_play_integrity_configured
                 or self.apple_app_attest_configured
             )
+        )
+
+    @property
+    def apple_app_attest_risk_configured(self) -> bool:
+        return bool(
+            self.apple_app_attest_risk_enabled
+            and self.apple_app_attest_configured
+            and self.report_actor_hash_key
+            and len(self.report_actor_hash_key) >= 32
+            and self.apple_app_attest_team_id
+            and 6 <= len(self.apple_app_attest_team_id.strip()) <= 64
+            and self.apple_app_attest_team_id.strip().isascii()
+            and self.apple_app_attest_team_id.strip().isalnum()
+            and self.apple_app_attest_key_id
+            and 6 <= len(self.apple_app_attest_key_id.strip()) <= 64
+            and self.apple_app_attest_key_id.strip().isascii()
+            and self.apple_app_attest_key_id.strip().isalnum()
+            and self.apple_app_attest_private_key_path
+            and self.apple_app_attest_private_key_path.is_file()
         )
 
     @property

@@ -19,6 +19,22 @@ services:
       - "8000:8000"
     volumes:
       - ../services/backend/data:/app/data:ro
+      - ../services/backend/secrets:/run/secrets:ro
+      - siri-runtime:/app/runtime
+    restart: unless-stopped
+
+  app-attest-risk-worker:
+    profiles: ["app-attest-risk"]
+    build:
+      context: ../services/backend
+    command: ["python", "-m", "transit_backend.apple_app_attest_risk_worker"]
+    env_file:
+      - ../services/backend/.env
+    environment:
+      APPLE_APP_ATTEST_RISK_ENABLED: "true"
+      DEVICE_INTEGRITY_STORE_PATH: /app/runtime/device-integrity.sqlite3
+    volumes:
+      - ../services/backend/secrets:/run/secrets:ro
       - siri-runtime:/app/runtime
     restart: unless-stopped
 

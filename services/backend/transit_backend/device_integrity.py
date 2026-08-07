@@ -12,7 +12,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 import httpx
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
@@ -89,6 +89,17 @@ class IosAppAttestKey:
 class IosAppAttestRegistrationReceipt:
     environment: Literal["development", "production"]
     registered_at: datetime
+
+
+@dataclass(frozen=True)
+class DueIosRiskAssessment:
+    key_id_hash: str
+    public_key_spki: bytes
+    receipt: bytes
+    client_data_hash: bytes
+    environment: Literal["development", "production"]
+    attempt_count: int
+    receipt_expires_at: datetime
 
 
 class DeviceIntegrityStore:
@@ -275,17 +286,25 @@ class DeviceIntegrityStore:
                 )
             connection.execute(
                 """
-                UPDATE ios_app_attest_keys SET revoked_at = ?
+                UPDATE ios_app_attest_keys
+                SET revoked_at = ?, receipt_encrypted = ?,
+                    client_data_hash = NULL, receipt_created_at = NULL,
+                    receipt_not_before = NULL, receipt_expires_at = NULL,
+                    risk_metric = NULL, risk_last_assessed_at = NULL,
+                    risk_next_assessment_at = NULL, risk_attempt_count = 0,
+                    risk_last_error = NULL
                 WHERE actor_hash = ? AND revoked_at IS NULL
                 """,
-                (_iso(instant), actor_hash),
+                (_iso(instant), self.receipt_cipher.encrypt(b""), actor_hash),
             )
             connection.execute(
                 """
                 INSERT INTO ios_app_attest_keys(
                   key_id_hash, actor_hash, public_key_spki, receipt_encrypted,
-                  environment, assertion_counter, registered_at
-                ) VALUES (?, ?, ?, ?, ?, 0, ?)
+                  environment, assertion_counter, registered_at,
+                  client_data_hash, receipt_created_at, receipt_expires_at,
+                  risk_next_assessment_at
+                ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
                 """,
                 (
                     key_id_hash,
@@ -294,6 +313,18 @@ class DeviceIntegrityStore:
                     self.receipt_cipher.encrypt(registration.receipt),
                     registration.environment,
                     _iso(instant),
+                    registration.client_data_hash or None,
+                    (
+                        _iso(registration.receipt_created_at)
+                        if registration.receipt_created_at
+                        else None
+                    ),
+                    (
+                        _iso(registration.receipt_expires_at)
+                        if registration.receipt_expires_at
+                        else None
+                    ),
+                    _iso(instant) if registration.client_data_hash else None,
                 ),
             )
         return IosAppAttestRegistrationReceipt(
@@ -354,6 +385,147 @@ class DeviceIntegrityStore:
                     "Apple App Attest assertion counter changed concurrently"
                 )
 
+    def claim_due_ios_risk_assessments(
+        self,
+        *,
+        now: datetime,
+        environment: Literal["development", "production"],
+        limit: int = 50,
+        lease_seconds: int = 300,
+    ) -> tuple[DueIosRiskAssessment, ...]:
+        if not 1 <= limit <= 500:
+            raise ValueError("Apple risk batch size must be between 1 and 500")
+        if not 60 <= lease_seconds <= 3600:
+            raise ValueError("Apple risk lease must be between 60 and 3600 seconds")
+        instant = _aware_utc(now)
+        lease_until = instant + timedelta(seconds=lease_seconds)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                """
+                SELECT key_id_hash, public_key_spki, receipt_encrypted,
+                       client_data_hash, environment, risk_attempt_count,
+                       receipt_expires_at
+                FROM ios_app_attest_keys
+                WHERE revoked_at IS NULL
+                  AND environment = ?
+                  AND client_data_hash IS NOT NULL
+                  AND receipt_expires_at > ?
+                  AND risk_next_assessment_at IS NOT NULL
+                  AND risk_next_assessment_at <= ?
+                ORDER BY risk_next_assessment_at, registered_at
+                LIMIT ?
+                """,
+                (environment, _iso(instant), _iso(instant), limit),
+            ).fetchall()
+            for row in rows:
+                changed = connection.execute(
+                    """
+                    UPDATE ios_app_attest_keys
+                    SET risk_next_assessment_at = ?,
+                        risk_attempt_count = risk_attempt_count + 1
+                    WHERE key_id_hash = ? AND revoked_at IS NULL
+                      AND risk_next_assessment_at <= ?
+                    """,
+                    (_iso(lease_until), row[0], _iso(instant)),
+                ).rowcount
+                if changed != 1:
+                    raise DeviceIntegrityVerificationError(
+                        "Apple risk assessment lease changed concurrently"
+                    )
+        assessments = []
+        for row in rows:
+            try:
+                receipt = self.receipt_cipher.decrypt(row[2])
+            except InvalidToken as error:
+                raise DeviceIntegrityVerificationError(
+                    "Apple risk receipt could not be decrypted"
+                ) from error
+            assessments.append(
+                DueIosRiskAssessment(
+                    key_id_hash=row[0],
+                    public_key_spki=row[1],
+                    receipt=receipt,
+                    client_data_hash=row[3],
+                    environment=row[4],
+                    attempt_count=row[5] + 1,
+                    receipt_expires_at=_parse_iso(row[6]),
+                )
+            )
+        return tuple(assessments)
+
+    def record_ios_risk_success(
+        self,
+        *,
+        key_id_hash: str,
+        receipt: bytes,
+        metric: int,
+        receipt_created_at: datetime,
+        receipt_not_before: datetime,
+        receipt_expires_at: datetime,
+        now: datetime,
+    ) -> None:
+        if not 0 <= metric <= 1_000_000:
+            raise ValueError("Apple risk metric was out of range")
+        instant = _aware_utc(now)
+        next_assessment_at = max(receipt_not_before, instant + timedelta(minutes=5))
+        changed = 0
+        with self._connect() as connection:
+            changed = connection.execute(
+                """
+                UPDATE ios_app_attest_keys
+                SET receipt_encrypted = ?, risk_metric = ?,
+                    receipt_created_at = ?, receipt_not_before = ?,
+                    receipt_expires_at = ?, risk_last_assessed_at = ?,
+                    risk_next_assessment_at = ?, risk_attempt_count = 0,
+                    risk_last_error = NULL
+                WHERE key_id_hash = ? AND revoked_at IS NULL
+                """,
+                (
+                    self.receipt_cipher.encrypt(receipt),
+                    metric,
+                    _iso(receipt_created_at),
+                    _iso(receipt_not_before),
+                    _iso(receipt_expires_at),
+                    _iso(instant),
+                    _iso(next_assessment_at),
+                    key_id_hash,
+                ),
+            ).rowcount
+        if changed != 1:
+            raise DeviceIntegrityVerificationError(
+                "Apple risk assessment key was not active"
+            )
+
+    def record_ios_risk_failure(
+        self,
+        *,
+        key_id_hash: str,
+        error_code: str,
+        next_attempt_at: datetime,
+        now: datetime,
+    ) -> None:
+        if not 1 <= len(error_code) <= 64 or not error_code.isascii():
+            raise ValueError("Apple risk error code was invalid")
+        instant = _aware_utc(now)
+        retry_at = _aware_utc(next_attempt_at)
+        if retry_at <= instant:
+            raise ValueError("Apple risk retry must be in the future")
+        with self._connect() as connection:
+            changed = connection.execute(
+                """
+                UPDATE ios_app_attest_keys
+                SET risk_last_assessed_at = ?, risk_next_assessment_at = ?,
+                    risk_last_error = ?
+                WHERE key_id_hash = ? AND revoked_at IS NULL
+                """,
+                (_iso(instant), _iso(retry_at), error_code, key_id_hash),
+            ).rowcount
+        if changed != 1:
+            raise DeviceIntegrityVerificationError(
+                "Apple risk assessment key was not active"
+            )
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=30)
         connection.execute("PRAGMA journal_mode=WAL")
@@ -389,7 +561,16 @@ class DeviceIntegrityStore:
                   assertion_counter INTEGER NOT NULL DEFAULT 0 CHECK(assertion_counter >= 0),
                   registered_at TEXT NOT NULL,
                   last_asserted_at TEXT,
-                  revoked_at TEXT
+                  revoked_at TEXT,
+                  client_data_hash BLOB,
+                  receipt_created_at TEXT,
+                  receipt_not_before TEXT,
+                  receipt_expires_at TEXT,
+                  risk_metric INTEGER CHECK(risk_metric IS NULL OR risk_metric >= 0),
+                  risk_last_assessed_at TEXT,
+                  risk_next_assessment_at TEXT,
+                  risk_attempt_count INTEGER NOT NULL DEFAULT 0,
+                  risk_last_error TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_ios_app_attest_actor
                   ON ios_app_attest_keys(actor_hash, registered_at DESC);
@@ -425,6 +606,26 @@ class DeviceIntegrityStore:
                       ON integrity_challenges(expires_at);
                     """
                 )
+            ios_columns = {
+                row[1]
+                for row in connection.execute("PRAGMA table_info(ios_app_attest_keys)")
+            }
+            additions = {
+                "client_data_hash": "BLOB",
+                "receipt_created_at": "TEXT",
+                "receipt_not_before": "TEXT",
+                "receipt_expires_at": "TEXT",
+                "risk_metric": "INTEGER",
+                "risk_last_assessed_at": "TEXT",
+                "risk_next_assessment_at": "TEXT",
+                "risk_attempt_count": "INTEGER NOT NULL DEFAULT 0",
+                "risk_last_error": "TEXT",
+            }
+            for column, definition in additions.items():
+                if column not in ios_columns:
+                    connection.execute(
+                        f"ALTER TABLE ios_app_attest_keys ADD COLUMN {column} {definition}"
+                    )
 
 
 class GooglePlayIntegrityVerifier:

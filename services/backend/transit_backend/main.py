@@ -129,6 +129,9 @@ apple_app_attest_verifier = (
         app_id=settings.apple_app_attest_app_id or "",
         environment=settings.apple_app_attest_environment,
         root_certificate_path=settings.apple_app_attest_root_certificate_path,
+        receipt_root_certificate_path=(
+            settings.apple_app_attest_receipt_root_certificate_path
+        ),
     )
     if settings.apple_app_attest_configured
     else None

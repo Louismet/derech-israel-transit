@@ -119,11 +119,20 @@ GOOGLE_PLAY_REQUIRE_LICENSED=true
 # Apple App ID prefix (often the Team ID) plus the bundle identifier
 APPLE_APP_ATTEST_APP_ID=APPIDPREFIX.il.derech.transit
 APPLE_APP_ATTEST_ENVIRONMENT=development
+# Separate backend-only DeviceCheck signing key; never expose the .p8 to the app.
+APPLE_APP_ATTEST_RISK_ENABLED=false
+APPLE_APP_ATTEST_TEAM_ID=TEAMID1234
+APPLE_APP_ATTEST_KEY_ID=KEYID12345
+APPLE_APP_ATTEST_PRIVATE_KEY_PATH=/run/secrets/AuthKey_KEYID12345.p8
 ```
 
 Link the Play app to the same Google Cloud project, enable the Play Integrity API, give the backend service account permission to decode verdicts, and mount its JSON read-only at the configured backend path. Never put that JSON in the mobile app, repository, image, or client environment. Test a Play-distributed Android build; sideloaded builds may not receive a licensed verdict.
 
 Enable App Attest for the iOS App ID in Apple Developer, keep the entitlement environment identical on the app and backend, and use `production` for TestFlight/App Store. App Attest keys do not survive reinstall or device migration, so the app creates and registers a new key only when needed. Apple validation follows the [official server-validation flow](https://developer.apple.com/documentation/devicecheck/validating-apps-that-connect-to-your-server) and is continuously checked against [Apple's published attestation vector](https://developer.apple.com/documentation/devicecheck/attestation-object-validation-guide). The bundled root is pinned to [Apple's App Attestation Root CA](https://www.apple.com/certificateauthority/Apple_App_Attestation_Root_CA.pem).
+
+For fraud-risk monitoring, create a DeviceCheck signing key in Apple Developer and place its downloaded `.p8` only in `services/backend/secrets/` (this directory is ignored by Git). The risk worker sends Apple's encrypted, Base64-encoded receipt to the endpoint matching `APPLE_APP_ATTEST_ENVIRONMENT`, authenticates with a short-lived ES256 token, and accepts a response only after independently validating the signed receipt chain, App ID, environment, client hash, attested public key, creation time, refresh window, expiry, and metric. Start it with `docker compose --profile app-attest-risk up -d app-attest-risk-worker` from `infra/` after setting `APPLE_APP_ATTEST_RISK_ENABLED=true`.
+
+Apple describes the returned value as an approximate count of unique App Attest keys created for this app on that device during the previous 30 days. It is a monitoring signal, not proof of fraud: reinstall, restore, or ownership transfer can increase it. Derech therefore stores the latest receipt encrypted, replaces it after a successful refresh, deletes receipt/risk data as soon as a key is superseded, logs only batch totals, and never exposes the value to passengers. A high value does not block a report, reduce contributor reputation, or create a cancellation; it only feeds future aggregate coordinated-abuse review. Refreshes are attempted only after Apple's `Not Before` time, stop after expiry, and fail safely with bounded retries while passenger evidence remains unchanged. See Apple's [fraud-risk assessment contract](https://developer.apple.com/documentation/devicecheck/assessing-fraud-risk) and [DeviceCheck security guidance](https://developer.apple.com/documentation/devicecheck).
 
 Keep the cross-platform beta in `shadow` until Play-distributed Android and development plus TestFlight iPhone builds pass real-device tests. Unsupported devices and failed checks remain ordinary unattested community evidence in shadow mode and can never pass the high-impact `strong` gate. Move to `enforced` only after measuring legitimate failure rates and adding coordinated-abuse monitoring; enforcement blocks devices that cannot produce a platform proof.
 

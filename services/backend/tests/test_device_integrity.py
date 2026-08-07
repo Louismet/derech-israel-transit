@@ -410,6 +410,19 @@ def test_ios_key_store_hashes_identifiers_encrypts_receipts_and_prevents_transfe
         registration=replacement,
         now=NOW + timedelta(minutes=2),
     )
+    with sqlite3.connect(store.path) as connection:
+        revoked = connection.execute(
+            """
+            SELECT receipt_encrypted, client_data_hash, receipt_created_at,
+                   receipt_expires_at, risk_metric, risk_next_assessment_at,
+                   risk_attempt_count, risk_last_error, revoked_at
+            FROM ios_app_attest_keys WHERE key_id_hash = ?
+            """,
+            (store.hash_ios_key_id("ios-key-one"),),
+        ).fetchone()
+    assert store.receipt_cipher.decrypt(revoked[0]) == b""
+    assert revoked[1:8] == (None, None, None, None, None, 0, None)
+    assert datetime.fromisoformat(revoked[8]) == NOW + timedelta(minutes=2)
     with pytest.raises(DeviceIntegrityVerificationError, match="not registered"):
         store.ios_key(actor_token=ACTOR_A, key_id="ios-key-one")
     assert store.ios_key(actor_token=ACTOR_A, key_id="ios-key-two").environment == "production"
@@ -616,3 +629,223 @@ def test_legacy_challenge_database_is_migrated_for_ios_registration(tmp_path) ->
         now=NOW,
     )
     assert challenge.action == "ios.register"
+
+
+def test_ios_risk_receipts_are_claimed_encrypted_and_refreshed_on_schedule(tmp_path) -> None:
+    store = DeviceIntegrityStore(
+        tmp_path / "integrity.sqlite3",
+        actor_hash_key="server-secret-" * 4,
+    )
+    registration = VerifiedAppAttestRegistration(
+        public_key_spki=b"verified-public-key",
+        receipt=b"original-encrypted-receipt",
+        environment="development",
+        client_data_hash=b"client-data-hash",
+        receipt_created_at=NOW,
+        receipt_expires_at=NOW + timedelta(days=60),
+    )
+    store.register_ios_key(
+        actor_token=ACTOR_A,
+        key_id="ios-risk-key",
+        registration=registration,
+        now=NOW,
+    )
+
+    assert store.claim_due_ios_risk_assessments(
+        now=NOW,
+        environment="production",
+    ) == ()
+    claimed = store.claim_due_ios_risk_assessments(
+        now=NOW,
+        environment="development",
+    )
+    assert len(claimed) == 1
+    assert claimed[0].receipt == b"original-encrypted-receipt"
+    assert claimed[0].client_data_hash == b"client-data-hash"
+    assert claimed[0].attempt_count == 1
+    assert store.claim_due_ios_risk_assessments(
+        now=NOW,
+        environment="development",
+    ) == ()
+
+    retry_at = NOW + timedelta(minutes=30)
+    store.record_ios_risk_failure(
+        key_id_hash=claimed[0].key_id_hash,
+        error_code="AppleRiskNetworkError",
+        next_attempt_at=retry_at,
+        now=NOW,
+    )
+    assert store.claim_due_ios_risk_assessments(
+        now=retry_at - timedelta(seconds=1),
+        environment="development",
+    ) == ()
+    retried = store.claim_due_ios_risk_assessments(
+        now=retry_at,
+        environment="development",
+    )
+    assert retried[0].attempt_count == 2
+
+    refreshed_at = retry_at
+    not_before = refreshed_at + timedelta(days=1)
+    expires_at = refreshed_at + timedelta(days=60)
+    store.record_ios_risk_success(
+        key_id_hash=retried[0].key_id_hash,
+        receipt=b"refreshed-private-receipt",
+        metric=4,
+        receipt_created_at=refreshed_at,
+        receipt_not_before=not_before,
+        receipt_expires_at=expires_at,
+        now=refreshed_at,
+    )
+    with sqlite3.connect(store.path) as connection:
+        row = connection.execute(
+            """
+            SELECT receipt_encrypted, risk_metric, risk_attempt_count,
+                   risk_last_error, risk_next_assessment_at
+            FROM ios_app_attest_keys WHERE key_id_hash = ?
+            """,
+            (retried[0].key_id_hash,),
+        ).fetchone()
+    assert row[0] != b"refreshed-private-receipt"
+    assert store.receipt_cipher.decrypt(row[0]) == b"refreshed-private-receipt"
+    assert row[1:4] == (4, 0, None)
+    assert datetime.fromisoformat(row[4]) == not_before
+    assert store.claim_due_ios_risk_assessments(
+        now=not_before - timedelta(seconds=1),
+        environment="development",
+    ) == ()
+    assert store.claim_due_ios_risk_assessments(
+        now=not_before,
+        environment="development",
+    )[0].receipt == b"refreshed-private-receipt"
+    store.record_ios_risk_success(
+        key_id_hash=retried[0].key_id_hash,
+        receipt=b"second-refreshed-receipt",
+        metric=5,
+        receipt_created_at=not_before,
+        receipt_not_before=not_before,
+        receipt_expires_at=expires_at,
+        now=not_before,
+    )
+    with sqlite3.connect(store.path) as connection:
+        scheduled = connection.execute(
+            """
+            SELECT receipt_not_before, risk_next_assessment_at
+            FROM ios_app_attest_keys WHERE key_id_hash = ?
+            """,
+            (retried[0].key_id_hash,),
+        ).fetchone()
+    assert datetime.fromisoformat(scheduled[0]) == not_before
+    assert datetime.fromisoformat(scheduled[1]) == not_before + timedelta(minutes=5)
+
+
+def test_ios_risk_store_validates_leases_failures_and_encryption(tmp_path) -> None:
+    store = DeviceIntegrityStore(
+        tmp_path / "integrity.sqlite3",
+        actor_hash_key="server-secret-" * 4,
+    )
+    with pytest.raises(ValueError, match="batch size"):
+        store.claim_due_ios_risk_assessments(
+            now=NOW,
+            environment="development",
+            limit=0,
+        )
+    with pytest.raises(ValueError, match="lease"):
+        store.claim_due_ios_risk_assessments(
+            now=NOW,
+            environment="development",
+            lease_seconds=10,
+        )
+    with pytest.raises(ValueError, match="error code"):
+        store.record_ios_risk_failure(
+            key_id_hash="missing",
+            error_code="",
+            next_attempt_at=NOW + timedelta(minutes=1),
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="future"):
+        store.record_ios_risk_failure(
+            key_id_hash="missing",
+            error_code="Failure",
+            next_attempt_at=NOW,
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="out of range"):
+        store.record_ios_risk_success(
+            key_id_hash="missing",
+            receipt=b"receipt",
+            metric=-1,
+            receipt_created_at=NOW,
+            receipt_not_before=NOW + timedelta(days=1),
+            receipt_expires_at=NOW + timedelta(days=2),
+            now=NOW,
+        )
+
+    registration = VerifiedAppAttestRegistration(
+        public_key_spki=b"verified-public-key",
+        receipt=b"receipt",
+        environment="development",
+        client_data_hash=b"client-data-hash",
+        receipt_created_at=NOW,
+        receipt_expires_at=NOW + timedelta(days=60),
+    )
+    store.register_ios_key(
+        actor_token=ACTOR_A,
+        key_id="corrupt-risk-key",
+        registration=registration,
+        now=NOW,
+    )
+    with sqlite3.connect(store.path) as connection:
+        connection.execute(
+            "UPDATE ios_app_attest_keys SET receipt_encrypted = ?",
+            (b"corrupt",),
+        )
+    with pytest.raises(DeviceIntegrityVerificationError, match="decrypted"):
+        store.claim_due_ios_risk_assessments(
+            now=NOW,
+            environment="development",
+        )
+
+
+def test_previous_ios_key_schema_is_extended_without_losing_rows(tmp_path) -> None:
+    path = tmp_path / "previous.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE integrity_challenges (
+              id TEXT PRIMARY KEY,
+              actor_hash TEXT NOT NULL,
+              action TEXT NOT NULL CHECK(action IN (
+                'ios.register','report.submit','report.confirm'
+              )),
+              body_hash TEXT NOT NULL,
+              challenge TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              expires_at TEXT NOT NULL,
+              consumed_at TEXT
+            );
+            CREATE TABLE ios_app_attest_keys (
+              key_id_hash TEXT PRIMARY KEY,
+              actor_hash TEXT NOT NULL,
+              public_key_spki BLOB NOT NULL,
+              receipt_encrypted BLOB NOT NULL,
+              environment TEXT NOT NULL,
+              assertion_counter INTEGER NOT NULL DEFAULT 0,
+              registered_at TEXT NOT NULL,
+              last_asserted_at TEXT,
+              revoked_at TEXT
+            );
+            """
+        )
+    store = DeviceIntegrityStore(path, actor_hash_key="server-secret-" * 4)
+    with sqlite3.connect(store.path) as connection:
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(ios_app_attest_keys)")
+        }
+    assert {
+        "client_data_hash",
+        "receipt_expires_at",
+        "risk_metric",
+        "risk_next_assessment_at",
+        "risk_attempt_count",
+    }.issubset(columns)
