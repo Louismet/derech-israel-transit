@@ -4,6 +4,7 @@ import { Text, View } from 'react-native';
 import { EvidenceBadge } from '@/components/evidence-badge';
 import { ModeMark } from '@/components/mode-mark';
 import { OfficialServiceAlerts } from '@/components/official-service-alerts';
+import { PredictionRiskAdvisoryCard } from '@/components/prediction-risk-advisory-card';
 import {
   communityEvidencePresentation,
   type CommunityEvidenceTone,
@@ -41,22 +42,7 @@ export function ArrivalRow({ arrival }: { arrival: Arrival }) {
         </View>
       </View>
       <OfficialServiceAlerts notices={arrival.officialServiceAlerts} />
-      {arrival.riskAdvisory ? (
-        <View
-          accessibilityLabel={`סיכון מוגבר: ${arrival.riskAdvisory.message}`}
-          style={{ backgroundColor: colors.amberSoft, borderRadius: 14, padding: 10, gap: 6 }}
-        >
-          <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <EvidenceBadge status="higher_risk" compact />
-            <Text selectable style={{ color: colors.amber, fontSize: 11, fontWeight: '800', textAlign: 'right' }}>
-              {arrival.riskAdvisory.sourceLabel}
-            </Text>
-          </View>
-          <Text selectable style={{ color: colors.label, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
-            {arrival.riskAdvisory.message}
-          </Text>
-        </View>
-      ) : null}
+      {arrival.riskAdvisory ? <PredictionRiskAdvisoryCard advisory={arrival.riskAdvisory} /> : null}
       {communityEvidence.map((notice) => {
         const presentation = communityEvidencePresentation(notice);
         const tone = communityEvidenceTone(presentation.tone);

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   fixtureIssuePatternsFor,
   fixtureNationalIssuePatterns,
+  fixtureNearby,
   fixtureOperatorReliability,
   fixturePlan,
   fixturePlanFor,
@@ -119,5 +120,21 @@ describe('fixture navigation planning', () => {
       unknownCount: 45,
     });
     expect(fixtureOperatorReliability.operators[2].measurementStatus).toBe('learning');
+  });
+
+  it('keeps prediction warnings auditable without publishing a probability', () => {
+    const advisory = fixtureNearby
+      .flatMap((point) => point.arrivals)
+      .find((arrival) => arrival.riskAdvisory)
+      ?.riskAdvisory;
+
+    expect(advisory).toMatchObject({
+      status: 'higher_risk',
+      exactEvidenceCount: 12,
+      routeEvidenceCount: 286,
+      modelVersion: '1.0.0',
+    });
+    expect(advisory?.message).toContain('אינה הודעת ביטול');
+    expect(advisory).not.toHaveProperty('probability');
   });
 });
