@@ -53,10 +53,22 @@ describe('fixture navigation planning', () => {
   });
 
   it('keeps reliability and passenger patterns scoped to the selected route', () => {
-    expect(fixtureReliabilityFor('route-480').lineLabel).toBe('480');
-    expect(fixtureReliabilityFor('route-66')).toMatchObject({
+    const measured = fixtureReliabilityFor('route-480');
+    const learning = fixtureReliabilityFor('route-66');
+    expect(measured.lineLabel).toBe('480');
+    expect(measured.delayDistribution?.buckets).toHaveLength(6);
+    expect(measured.delayDistribution?.buckets.reduce(
+      (total, bucket) => total + bucket.count,
+      0,
+    )).toBe(measured.delayDistribution?.sampleSize);
+    expect(measured.delayDistribution?.definition).toContain('לא תקן רשמי');
+    expect(learning).toMatchObject({
       lineId: 'route-66',
       lineLabel: '66',
+      sampleSize: 0,
+      measurementStatus: 'learning',
+    });
+    expect(learning.delayDistribution).toMatchObject({
       sampleSize: 0,
       measurementStatus: 'learning',
     });

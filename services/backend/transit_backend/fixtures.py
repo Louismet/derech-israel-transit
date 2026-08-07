@@ -383,6 +383,22 @@ def reliability(line_id: str) -> dict:
             {"label": "מועמדות לרפאים", "value": 17, "unit": "count"},
             {"label": "דיווחי עומס מלא", "value": 23, "unit": "count"},
         ],
+        "delayDistribution": {
+            "sampleSize": 1104,
+            "measurementStatus": "eligible",
+            "definition": (
+                "חלוקה תיאורית של דרך, לא תקן רשמי. מבוססת רק על תצפיות רשמיות "
+                "שבהן הרכב זוהה בתחנה."
+            ),
+            "buckets": [
+                {"id": "early", "label": "הקדימה ביותר מדקה", "count": 62, "percent": 5.6},
+                {"id": "near_schedule", "label": "מדקה לפני עד 2 דקות אחרי", "count": 376, "percent": 34.1},
+                {"id": "delay_2_5", "label": "2–5 דקות אחרי", "count": 304, "percent": 27.5},
+                {"id": "delay_5_10", "label": "5–10 דקות אחרי", "count": 224, "percent": 20.3},
+                {"id": "delay_10_20", "label": "10–20 דקות אחרי", "count": 104, "percent": 9.4},
+                {"id": "delay_over_20", "label": "יותר מ־20 דקות אחרי", "count": 34, "percent": 3.1},
+            ],
+        },
         "byHour": [
             {"hour": 7, "observedPercent": 96, "medianDelayMinutes": 3.1},
             {"hour": 8, "observedPercent": 91, "medianDelayMinutes": 6.8},

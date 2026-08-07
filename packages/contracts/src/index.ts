@@ -302,6 +302,26 @@ export interface ReliabilityMetric {
   trendDirection?: 'higher_is_better' | 'lower_is_better';
 }
 
+export type DelayDistributionBucketId =
+  | 'early'
+  | 'near_schedule'
+  | 'delay_2_5'
+  | 'delay_5_10'
+  | 'delay_10_20'
+  | 'delay_over_20';
+
+export interface DelayDistribution {
+  sampleSize: number;
+  measurementStatus: 'learning' | 'eligible';
+  definition: string;
+  buckets: Array<{
+    id: DelayDistributionBucketId;
+    label: string;
+    count: number;
+    percent: number;
+  }>;
+}
+
 export interface ReliabilitySummary {
   lineId: string;
   lineLabel: string;
@@ -315,6 +335,7 @@ export interface ReliabilitySummary {
   unknownCount?: number;
   conflictingCount?: number;
   metrics: ReliabilityMetric[];
+  delayDistribution?: DelayDistribution;
   byHour: Array<{
     hour: number;
     observedPercent: number | null;

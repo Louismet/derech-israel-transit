@@ -1306,6 +1306,52 @@ def test_indexed_route_search_and_empty_reliability_are_official_not_fixture(
             {"label": "מועמדות לאי-הפעלה", "value": None, "unit": "count"},
             {"label": "נסיעות ללא מספיק ראיות", "value": None, "unit": "count"},
         ],
+        "delayDistribution": {
+            "sampleSize": 0,
+            "measurementStatus": "learning",
+            "definition": (
+                "חלוקה תיאורית של דרך, לא תקן רשמי. מבוססת רק על תצפיות רשמיות "
+                "שבהן הרכב זוהה בתחנה."
+            ),
+            "buckets": [
+                {
+                    "id": "early",
+                    "label": "הקדימה ביותר מדקה",
+                    "count": 0,
+                    "percent": 0,
+                },
+                {
+                    "id": "near_schedule",
+                    "label": "מדקה לפני עד 2 דקות אחרי",
+                    "count": 0,
+                    "percent": 0,
+                },
+                {
+                    "id": "delay_2_5",
+                    "label": "2–5 דקות אחרי",
+                    "count": 0,
+                    "percent": 0,
+                },
+                {
+                    "id": "delay_5_10",
+                    "label": "5–10 דקות אחרי",
+                    "count": 0,
+                    "percent": 0,
+                },
+                {
+                    "id": "delay_10_20",
+                    "label": "10–20 דקות אחרי",
+                    "count": 0,
+                    "percent": 0,
+                },
+                {
+                    "id": "delay_over_20",
+                    "label": "יותר מ־20 דקות אחרי",
+                    "count": 0,
+                    "percent": 0,
+                },
+            ],
+        },
         "byHour": [],
     }
     assert client.get("/v1/reliability/missing").status_code == 404
@@ -1620,6 +1666,21 @@ def test_real_reliability_keeps_unknowns_and_coverage_receipts(tmp_path, monkeyp
     assert body["metrics"][0]["value"] == 100
     assert body["metrics"][1]["value"] == 2
     assert body["measurementStatus"] == "eligible"
+    assert body["delayDistribution"]["sampleSize"] == 20
+    assert body["delayDistribution"]["measurementStatus"] == "learning"
+    assert sum(
+        bucket["count"] for bucket in body["delayDistribution"]["buckets"]
+    ) == 20
+    assert next(
+        bucket
+        for bucket in body["delayDistribution"]["buckets"]
+        if bucket["id"] == "near_schedule"
+    ) == {
+        "id": "near_schedule",
+        "label": "מדקה לפני עד 2 דקות אחרי",
+        "count": 20,
+        "percent": 100,
+    }
     assert "comparisonPeriodLabel" not in body
     assert all("trend" not in metric for metric in body["metrics"])
     operator_body = client.get("/v1/accountability/operators").json()
@@ -1697,6 +1758,13 @@ def test_real_reliability_compares_two_eligible_periods(tmp_path, monkeypatch) -
         "trend": -2,
         "trendDirection": "lower_is_better",
     }
+    assert body["delayDistribution"]["measurementStatus"] == "eligible"
+    assert body["delayDistribution"]["sampleSize"] == 40
+    assert next(
+        bucket
+        for bucket in body["delayDistribution"]["buckets"]
+        if bucket["id"] == "near_schedule"
+    )["percent"] == 100
 
     operator_response = client.get("/v1/accountability/operators?mode=bus")
     operator_body = operator_response.json()
@@ -1733,6 +1801,44 @@ def test_real_reliability_compares_two_eligible_periods(tmp_path, monkeypatch) -
     }
     assert client.get("/v1/accountability/operators?mode=rail").json()["operators"] == []
     assert client.get("/v1/accountability/operators?mode=walk").status_code == 422
+
+
+def test_delay_distribution_buckets_are_exhaustive_and_non_overlapping() -> None:
+    boundary_samples = (-61, -60, 120, 121, 300, 301, 600, 601, 1200, 1201) * 3
+    period = main_module._RouteReliabilityPeriod(
+        hours=(),
+        scheduled=30,
+        resolved=30,
+        operated=30,
+        ghost_candidates=0,
+        unknown=0,
+        conflicting=0,
+        delay_samples=boundary_samples,
+    )
+
+    distribution = main_module._delay_distribution(period)
+
+    assert distribution["sampleSize"] == 30
+    assert distribution["measurementStatus"] == "eligible"
+    assert [bucket["id"] for bucket in distribution["buckets"]] == [
+        "early",
+        "near_schedule",
+        "delay_2_5",
+        "delay_5_10",
+        "delay_10_20",
+        "delay_over_20",
+    ]
+    assert [bucket["count"] for bucket in distribution["buckets"]] == [3, 6, 6, 6, 6, 3]
+    assert [bucket["percent"] for bucket in distribution["buckets"]] == [
+        10,
+        20,
+        20,
+        20,
+        20,
+        10,
+    ]
+    assert sum(bucket["count"] for bucket in distribution["buckets"]) == 30
+    assert "לא תקן רשמי" in distribution["definition"]
 
 
 def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeypatch) -> None:

@@ -29,6 +29,7 @@ import {
   type SourceStatusTone,
 } from './view-model';
 import { AreaAccountability } from './area-accountability';
+import { DelayDistributionSection } from './delay-distribution-section';
 import { OperatorReliabilitySection } from './operator-reliability-section';
 
 export function ReliabilityScreen() {
@@ -284,6 +285,8 @@ export function ReliabilityScreen() {
               {data.comparisonPeriodLabel}. מגמה מוצגת רק כשבשתי התקופות יש מדגם וכיסוי ראיות מספיקים.
             </Text>
           ) : null}
+
+          <DelayDistributionSection distribution={data.delayDistribution} />
 
           {data.byHour.length ? (
             <SectionCard title="מה קורה בשעות העומס?" eyebrow="אחוז נסיעות שנצפו">

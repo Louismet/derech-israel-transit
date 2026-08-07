@@ -106,6 +106,18 @@ _RELIABILITY_PERIOD_DAYS = 28
 _RELIABILITY_MINIMUM_SCHEDULED = 30
 _RELIABILITY_MINIMUM_COVERAGE = 0.30
 _RELIABILITY_MINIMUM_DELAY_SAMPLES = 30
+_DELAY_DISTRIBUTION_BUCKETS = (
+    ("early", "הקדימה ביותר מדקה"),
+    ("near_schedule", "מדקה לפני עד 2 דקות אחרי"),
+    ("delay_2_5", "2–5 דקות אחרי"),
+    ("delay_5_10", "5–10 דקות אחרי"),
+    ("delay_10_20", "10–20 דקות אחרי"),
+    ("delay_over_20", "יותר מ־20 דקות אחרי"),
+)
+_DELAY_DISTRIBUTION_DEFINITION = (
+    "חלוקה תיאורית של דרך, לא תקן רשמי. מבוססת רק על תצפיות רשמיות "
+    "שבהן הרכב זוהה בתחנה."
+)
 
 
 @dataclass(frozen=True)
@@ -838,6 +850,7 @@ def line_reliability(line_id: str = Path(min_length=1, max_length=128)) -> dict:
                     "unit": "count",
                 },
             ],
+            "delayDistribution": _delay_distribution(current),
             "byHour": [
                 {
                     "hour": item.hour,
@@ -875,6 +888,47 @@ def _route_reliability_period(
             if record.actual_delay_seconds is not None
         ),
     )
+
+
+def _delay_distribution(period: _RouteReliabilityPeriod) -> dict:
+    counts = {bucket_id: 0 for bucket_id, _ in _DELAY_DISTRIBUTION_BUCKETS}
+    for delay_seconds in period.delay_samples:
+        if delay_seconds < -60:
+            bucket_id = "early"
+        elif delay_seconds <= 120:
+            bucket_id = "near_schedule"
+        elif delay_seconds <= 300:
+            bucket_id = "delay_2_5"
+        elif delay_seconds <= 600:
+            bucket_id = "delay_5_10"
+        elif delay_seconds <= 1200:
+            bucket_id = "delay_10_20"
+        else:
+            bucket_id = "delay_over_20"
+        counts[bucket_id] += 1
+    sample_size = len(period.delay_samples)
+    return {
+        "sampleSize": sample_size,
+        "measurementStatus": (
+            "eligible"
+            if period.eligible and sample_size >= _RELIABILITY_MINIMUM_DELAY_SAMPLES
+            else "learning"
+        ),
+        "definition": _DELAY_DISTRIBUTION_DEFINITION,
+        "buckets": [
+            {
+                "id": bucket_id,
+                "label": label,
+                "count": counts[bucket_id],
+                "percent": (
+                    round(counts[bucket_id] / sample_size * 100, 1)
+                    if sample_size
+                    else 0
+                ),
+            }
+            for bucket_id, label in _DELAY_DISTRIBUTION_BUCKETS
+        ],
+    }
 
 
 def _rounded_difference(current: float, previous: float, *, digits: int) -> float:
@@ -1080,6 +1134,15 @@ def _learning_reliability(route: dict) -> dict:
             {"label": "מועמדות לאי-הפעלה", "value": None, "unit": "count"},
             {"label": "נסיעות ללא מספיק ראיות", "value": None, "unit": "count"},
         ],
+        "delayDistribution": {
+            "sampleSize": 0,
+            "measurementStatus": "learning",
+            "definition": _DELAY_DISTRIBUTION_DEFINITION,
+            "buckets": [
+                {"id": bucket_id, "label": label, "count": 0, "percent": 0}
+                for bucket_id, label in _DELAY_DISTRIBUTION_BUCKETS
+            ],
+        },
         "byHour": [],
     }
 
