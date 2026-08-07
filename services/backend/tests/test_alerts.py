@@ -11,8 +11,11 @@ from transit_backend.alert_store import AlertLimitError, AlertStore, AlertStoreE
 from transit_backend.models import JourneyAlertSubmission
 from transit_backend.prediction_activation import OperationRiskAdvisory
 from transit_backend.push_worker import (
+    EXPO_PUSH_URL,
+    EXPO_RECEIPTS_URL,
     ExpoPushClient,
     deliver_due_alerts,
+    reconcile_due_push_receipts,
     resolve_current_statuses,
 )
 from transit_backend.schedule_index import JourneyPointContext
@@ -52,12 +55,13 @@ def _submission(journey="jp:2026-08-07:trip-18:1", lead=5):
     )
 
 
-def _store(path, *, maximum=20):
+def _store(path, *, maximum=20, retention=7):
     return AlertStore(
         path,
         actor_hash_key="alert-actor-secret-" * 3,
         push_token_encryption_key=Fernet.generate_key().decode(),
         maximum_active_alerts=maximum,
+        record_retention_days=retention,
     )
 
 
@@ -134,6 +138,13 @@ def test_push_worker_marks_expo_ticket_results_without_logging_tokens(tmp_path) 
         actor_token="b" * 64,
         received_at=NOW,
     )
+    third_journey = "jp:2026-08-07:trip-20:1"
+    third = store.subscribe(
+        _submission(third_journey),
+        _context(journey=third_journey, minutes=60),
+        actor_token="c" * 64,
+        received_at=NOW,
+    )
     requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -175,6 +186,7 @@ def test_push_worker_marks_expo_ticket_results_without_logging_tokens(tmp_path) 
         ).fetchone()[0]
     assert statuses[first.id] == "sent"
     assert statuses[second.id] == "failed"
+    assert statuses[third.id] == "failed"
     assert failure == "DeviceNotRegistered"
     assert deliver_due_alerts(store, client, now=NOW + timedelta(minutes=26)) == ()
 
@@ -357,6 +369,299 @@ def test_push_live_check_and_prediction_failure_fall_back_to_the_normal_reminder
 
     assert "riskStatus" not in requests[0][0]["data"]
     assert requests[0][0]["title"] == "דרך · קו 18 מתקרב"
+
+
+def test_push_receipt_is_checked_after_fifteen_minutes_and_audited(tmp_path) -> None:
+    path = tmp_path / "receipts.sqlite3"
+    store = _store(path)
+    store.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    requested_receipts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == EXPO_PUSH_URL:
+            return httpx.Response(
+                200,
+                json={"data": [{"status": "ok", "id": "receipt-ticket-1"}]},
+            )
+        assert str(request.url) == EXPO_RECEIPTS_URL
+        requested_receipts.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"data": {"receipt-ticket-1": {"status": "ok"}}},
+        )
+
+    client = ExpoPushClient(transport=httpx.MockTransport(handler))
+    accepted_at = NOW + timedelta(minutes=25)
+    delivery = deliver_due_alerts(store, client, now=accepted_at)[0]
+
+    assert delivery.ticket_id == "receipt-ticket-1"
+    assert reconcile_due_push_receipts(
+        store, client, now=accepted_at + timedelta(minutes=14)
+    ).requested == 0
+    run = reconcile_due_push_receipts(
+        store, client, now=accepted_at + timedelta(minutes=15)
+    )
+
+    assert run.provider_accepted == 1
+    assert requested_receipts == [{"ids": ["receipt-ticket-1"]}]
+    with sqlite3.connect(path) as connection:
+        row = connection.execute(
+            "SELECT status, attempt_count, error_code FROM push_delivery_receipts"
+        ).fetchone()
+        token_bytes = connection.execute(
+            "SELECT length(push_token_ciphertext) FROM journey_alerts"
+        ).fetchone()[0]
+    assert row == ("provider_accepted", 1, None)
+    assert token_bytes == 0
+
+
+def test_device_not_registered_invalidates_other_pending_alerts_for_that_token(
+    tmp_path,
+) -> None:
+    path = tmp_path / "unregistered.sqlite3"
+    store = _store(path)
+    first = store.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    second_journey = "jp:2026-08-07:trip-19:1"
+    second = store.subscribe(
+        _submission(second_journey, lead=5),
+        _context(journey=second_journey, minutes=60),
+        actor_token=ACTOR,
+        received_at=NOW,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == EXPO_PUSH_URL:
+            return httpx.Response(
+                200,
+                json={"data": [{"status": "ok", "id": "unregistered-ticket"}]},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "unregistered-ticket": {
+                        "status": "error",
+                        "message": "provider rejected the token",
+                        "details": {"error": "DeviceNotRegistered"},
+                    }
+                }
+            },
+        )
+
+    client = ExpoPushClient(transport=httpx.MockTransport(handler))
+    accepted_at = NOW + timedelta(minutes=25)
+    deliver_due_alerts(store, client, now=accepted_at)
+    run = reconcile_due_push_receipts(
+        store, client, now=accepted_at + timedelta(minutes=15)
+    )
+
+    assert run.provider_rejected == 1
+    assert run.invalidated_alerts == 1
+    with sqlite3.connect(path) as connection:
+        statuses = dict(connection.execute("SELECT id, status FROM journey_alerts"))
+        code = connection.execute(
+            "SELECT error_code FROM push_delivery_receipts"
+        ).fetchone()[0]
+    assert statuses[first.id] == "sent"
+    assert statuses[second.id] == "failed"
+    assert code == "DeviceNotRegistered"
+
+
+def test_missing_and_failed_receipt_checks_retry_without_duplicate_delivery(tmp_path) -> None:
+    path = tmp_path / "receipt-retry.sqlite3"
+    store = _store(path)
+    store.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    receipt_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal receipt_calls
+        if str(request.url) == EXPO_PUSH_URL:
+            return httpx.Response(
+                200,
+                json={"data": [{"status": "ok", "id": "retry-ticket"}]},
+            )
+        receipt_calls += 1
+        if receipt_calls == 1:
+            return httpx.Response(503, json={"errors": [{"code": "UNAVAILABLE"}]})
+        return httpx.Response(200, json={"data": {}})
+
+    client = ExpoPushClient(transport=httpx.MockTransport(handler))
+    accepted_at = NOW + timedelta(minutes=25)
+    deliver_due_alerts(store, client, now=accepted_at)
+    first_check = accepted_at + timedelta(minutes=15)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        reconcile_due_push_receipts(store, client, now=first_check)
+    assert reconcile_due_push_receipts(
+        store, client, now=first_check + timedelta(minutes=4)
+    ).requested == 0
+    deferred = reconcile_due_push_receipts(
+        store, client, now=first_check + timedelta(minutes=5)
+    )
+    assert deferred.deferred == 1
+
+    missing = reconcile_due_push_receipts(
+        store, client, now=accepted_at + timedelta(hours=23)
+    )
+    assert missing.missing == 1
+    assert store.due(now=accepted_at + timedelta(minutes=30)) == ()
+    with sqlite3.connect(path) as connection:
+        status, attempts, error = connection.execute(
+            "SELECT status, attempt_count, error_code FROM push_delivery_receipts"
+        ).fetchone()
+    assert (status, attempts, error) == (
+        "missing",
+        3,
+        "ReceiptMissingAfter23Hours",
+    )
+
+
+def test_alert_retention_removes_encrypted_token_before_receipt_audit(tmp_path) -> None:
+    path = tmp_path / "retention.sqlite3"
+    store = _store(path, retention=7)
+    store.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    client = ExpoPushClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={"data": [{"status": "ok", "id": "retention-ticket"}]},
+            )
+        )
+    )
+    accepted_at = NOW + timedelta(minutes=25)
+    deliver_due_alerts(store, client, now=accepted_at)
+    store.resolve_push_receipt(
+        "retention-ticket",
+        status="provider_accepted",
+        checked_at=accepted_at + timedelta(minutes=15),
+    )
+
+    assert store.purge_expired(now=NOW + timedelta(days=8)) == (1, 0)
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM journey_alerts").fetchone()[0] == 0
+        assert (
+            connection.execute("SELECT COUNT(*) FROM push_delivery_receipts").fetchone()[0]
+            == 1
+        )
+    assert store.purge_expired(now=NOW + timedelta(days=31)) == (0, 1)
+    with pytest.raises(ValueError, match="retention"):
+        _store(tmp_path / "bad-retention.sqlite3", retention=31)
+
+
+def test_existing_alert_database_is_migrated_for_receipts_and_token_hashes(tmp_path) -> None:
+    path = tmp_path / "legacy-alerts.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE journey_alerts(
+              id TEXT PRIMARY KEY,
+              actor_hash TEXT NOT NULL,
+              journey_point_id TEXT NOT NULL,
+              route_label TEXT NOT NULL,
+              stop_name TEXT NOT NULL,
+              headsign TEXT,
+              scheduled_at TEXT NOT NULL,
+              send_at TEXT NOT NULL,
+              lead_minutes INTEGER NOT NULL,
+              push_token_ciphertext BLOB NOT NULL,
+              status TEXT NOT NULL CHECK(status IN ('pending', 'sent', 'failed')),
+              failure_code TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(actor_hash, journey_point_id)
+            );
+            """
+        )
+
+    _store(path)
+
+    with sqlite3.connect(path) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(journey_alerts)")}
+        receipt_table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'push_delivery_receipts'"
+        ).fetchone()
+    assert "push_token_hash" in columns
+    assert receipt_table == (1,)
+
+
+def test_receipt_client_rejects_oversized_and_malformed_batches() -> None:
+    client = ExpoPushClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"data": []})
+        )
+    )
+    assert client.get_receipts(()) == {}
+    with pytest.raises(ValueError, match="1000"):
+        client.get_receipts(tuple(str(index) for index in range(1001)))
+    with pytest.raises(TypeError, match="invalid push receipt batch"):
+        client.get_receipts(("ticket",))
+
+    invalid_receipt = ExpoPushClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={"data": {"ticket": {"status": "unknown"}}},
+            )
+        )
+    )
+    with pytest.raises(TypeError, match="invalid push receipt"):
+        invalid_receipt.get_receipts(("ticket",))
+
+
+def test_receipt_store_rejects_invalid_state_transitions(tmp_path) -> None:
+    store = _store(tmp_path / "receipt-guards.sqlite3")
+    receipt = store.subscribe(
+        _submission(),
+        _context(),
+        actor_token=ACTOR,
+        received_at=NOW,
+    )
+    with pytest.raises(ValueError, match="ticket identifier"):
+        store.record_push_accepted(receipt.id, "", accepted_at=NOW)
+    with pytest.raises(ValueError, match="1000 tickets"):
+        store.due_push_receipts(now=NOW, limit=0)
+    with pytest.raises(ValueError, match="Unknown Expo receipt"):
+        store.resolve_push_receipt("unknown", status="invalid", checked_at=NOW)
+    assert (
+        store.resolve_push_receipt(
+            "unknown",
+            status="provider_accepted",
+            checked_at=NOW,
+        )
+        == 0
+    )
+    with pytest.raises(ValueError, match="must be in the future"):
+        store.defer_push_receipt(
+            "unknown",
+            checked_at=NOW,
+            next_check_at=NOW,
+        )
+
+    store.mark_sent(receipt.id, sent_at=NOW + timedelta(minutes=1))
+    with pytest.raises(AlertStoreError, match="no longer pending"):
+        store.record_push_accepted(
+            receipt.id,
+            "late-ticket",
+            accepted_at=NOW + timedelta(minutes=2),
+        )
+
+    context = _context(journey="jp:2026-08-07:trip-20:1")
+    alert_store = _store(tmp_path / "invalid-ticket.sqlite3")
+    alert_store.subscribe(
+        _submission(context.journey_point_id),
+        context,
+        actor_token=ACTOR,
+        received_at=NOW,
+    )
+    alert = alert_store.due(now=NOW + timedelta(minutes=25))[0]
+    invalid_ticket_client = ExpoPushClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"data": ["not-an-object"]})
+        )
+    )
+    with pytest.raises(RuntimeError, match="invalid push ticket"):
+        invalid_ticket_client.send((alert,))
 
 
 def test_push_token_model_validation() -> None:

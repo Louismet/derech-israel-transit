@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     expo_access_token: str | None = Field(default=None, repr=False)
     alert_worker_interval_seconds: int = Field(default=15, ge=5, le=60)
     alert_maximum_active_per_device: int = Field(default=20, ge=1, le=100)
+    alert_record_retention_days: int = Field(default=7, ge=1, le=30)
     google_place_search_enabled: bool = False
     google_maps_server_api_key: str | None = Field(default=None, repr=False)
     google_place_search_cache_path: Path = DEFAULT_DATA_DIR / "google-place-search.sqlite3"

@@ -2,7 +2,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
@@ -19,6 +19,7 @@ from .siri import SiriClient, SiriGateway
 from .siri_store import SiriAuditStore
 
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
+EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts"
 LOGGER = logging.getLogger("derech.push-alerts")
 
 
@@ -27,6 +28,24 @@ class PushDelivery:
     alert_id: str
     accepted: bool
     code: str | None = None
+    ticket_id: str | None = None
+
+
+@dataclass(frozen=True)
+class PushReceipt:
+    ticket_id: str
+    accepted: bool
+    code: str | None = None
+
+
+@dataclass(frozen=True)
+class PushReceiptRun:
+    requested: int
+    provider_accepted: int
+    provider_rejected: int
+    deferred: int
+    missing: int
+    invalidated_alerts: int
 
 
 class ExpoPushClient:
@@ -58,14 +77,59 @@ class ExpoPushClient:
         tickets = response.json().get("data")
         if not isinstance(tickets, list) or len(tickets) != len(alerts):
             raise RuntimeError("Expo returned an invalid push ticket batch")
-        return tuple(
-            PushDelivery(
-                alert_id=alert.id,
-                accepted=ticket.get("status") == "ok",
-                code=(ticket.get("details") or {}).get("error") or ticket.get("message"),
+        if not all(isinstance(ticket, dict) for ticket in tickets):
+            raise RuntimeError("Expo returned an invalid push ticket")
+        deliveries = []
+        for alert, ticket in zip(alerts, tickets, strict=True):
+            ticket_id = ticket.get("id")
+            accepted = bool(
+                ticket.get("status") == "ok"
+                and isinstance(ticket_id, str)
+                and 0 < len(ticket_id.strip()) <= 200
             )
-            for alert, ticket in zip(alerts, tickets, strict=True)
-        )
+            deliveries.append(
+                PushDelivery(
+                    alert_id=alert.id,
+                    accepted=accepted,
+                    code=_provider_error_code(
+                        ticket,
+                        fallback=(
+                            "MissingTicketId" if ticket.get("status") == "ok" else "PushRejected"
+                        ),
+                    ),
+                    ticket_id=ticket_id if accepted else None,
+                )
+            )
+        return tuple(deliveries)
+
+    def get_receipts(self, ticket_ids: tuple[str, ...]) -> dict[str, PushReceipt]:
+        if not ticket_ids:
+            return {}
+        if len(ticket_ids) > 1000:
+            raise ValueError("Expo accepts at most 1000 push receipt identifiers")
+        response = self.client.post(EXPO_RECEIPTS_URL, json={"ids": list(ticket_ids)})
+        response.raise_for_status()
+        data = response.json().get("data")
+        if not isinstance(data, dict):
+            raise TypeError("Expo returned an invalid push receipt batch")
+        receipts: dict[str, PushReceipt] = {}
+        for ticket_id in ticket_ids:
+            receipt = data.get(ticket_id)
+            if receipt is None:
+                continue
+            if not isinstance(receipt, dict) or receipt.get("status") not in {"ok", "error"}:
+                raise TypeError("Expo returned an invalid push receipt")
+            receipts[ticket_id] = PushReceipt(
+                ticket_id=ticket_id,
+                accepted=receipt["status"] == "ok",
+                code=_provider_error_code(
+                    receipt,
+                    fallback=(
+                        "ProviderRejected" if receipt["status"] == "error" else None
+                    ),
+                ),
+            )
+        return receipts
 
 
 def deliver_due_alerts(
@@ -77,7 +141,7 @@ def deliver_due_alerts(
     current_statuses: dict[str, str] | None = None,
     alerts: tuple[DueJourneyAlert, ...] | None = None,
 ) -> tuple[PushDelivery, ...]:
-    instant = now or datetime.now(UTC)
+    instant = _aware_utc(now or datetime.now(UTC))
     due_alerts = alerts if alerts is not None else store.due(now=instant)
     advisories: dict[str, OperationRiskAdvisory] = {}
     if prediction_store is not None:
@@ -100,8 +164,12 @@ def deliver_due_alerts(
                 advisories[alert.id] = advisory
     deliveries = client.send(due_alerts, advisories=advisories)
     for delivery in deliveries:
-        if delivery.accepted:
-            store.mark_sent(delivery.alert_id, sent_at=instant)
+        if delivery.accepted and delivery.ticket_id:
+            store.record_push_accepted(
+                delivery.alert_id,
+                delivery.ticket_id,
+                accepted_at=instant,
+            )
         else:
             store.mark_failed(
                 delivery.alert_id,
@@ -109,6 +177,70 @@ def deliver_due_alerts(
                 failure_code=delivery.code or "PushRejected",
             )
     return deliveries
+
+
+def reconcile_due_push_receipts(
+    store: AlertStore,
+    client: ExpoPushClient,
+    *,
+    now: datetime | None = None,
+) -> PushReceiptRun:
+    instant = _aware_utc(now or datetime.now(UTC))
+    candidates = store.due_push_receipts(now=instant)
+    if not candidates:
+        return PushReceiptRun(0, 0, 0, 0, 0, 0)
+    try:
+        receipts = client.get_receipts(tuple(item.ticket_id for item in candidates))
+    except Exception:
+        for candidate in candidates:
+            store.defer_push_receipt(
+                candidate.ticket_id,
+                checked_at=instant,
+                next_check_at=instant
+                + _receipt_retry_delay(candidate.attempt_count, base_minutes=5),
+                error_code="ReceiptRequestFailed",
+            )
+        raise
+    accepted = rejected = deferred = missing = invalidated = 0
+    for candidate in candidates:
+        receipt = receipts.get(candidate.ticket_id)
+        if receipt is not None:
+            status = "provider_accepted" if receipt.accepted else "provider_rejected"
+            invalidated += store.resolve_push_receipt(
+                candidate.ticket_id,
+                status=status,
+                checked_at=instant,
+                error_code=receipt.code or (None if receipt.accepted else "ProviderRejected"),
+            )
+            accepted += int(receipt.accepted)
+            rejected += int(not receipt.accepted)
+        elif instant >= candidate.receipt_expires_at:
+            store.resolve_push_receipt(
+                candidate.ticket_id,
+                status="missing",
+                checked_at=instant,
+                error_code="ReceiptMissingAfter23Hours",
+            )
+            missing += 1
+        else:
+            store.defer_push_receipt(
+                candidate.ticket_id,
+                checked_at=instant,
+                next_check_at=min(
+                    candidate.receipt_expires_at,
+                    instant
+                    + _receipt_retry_delay(candidate.attempt_count, base_minutes=15),
+                ),
+            )
+            deferred += 1
+    return PushReceiptRun(
+        requested=len(candidates),
+        provider_accepted=accepted,
+        provider_rejected=rejected,
+        deferred=deferred,
+        missing=missing,
+        invalidated_alerts=invalidated,
+    )
 
 
 async def resolve_current_statuses(
@@ -172,6 +304,7 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
         actor_hash_key=settings.alert_actor_hash_key or "",
         push_token_encryption_key=settings.push_token_encryption_key or "",
         maximum_active_alerts=settings.alert_maximum_active_per_device,
+        record_retention_days=settings.alert_record_retention_days,
     )
     client = ExpoPushClient(access_token=settings.expo_access_token)
     prediction_store = (
@@ -207,9 +340,10 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
         and settings.siri_configured
         else None
     )
+    retention_due_at = datetime.min.replace(tzinfo=UTC)
     while True:
+        instant = datetime.now(UTC)
         try:
-            instant = datetime.now(UTC)
             alerts = store.due(now=instant)
             statuses: dict[str, str] = {}
             if alerts and schedule_index is not None and siri_gateway is not None:
@@ -236,6 +370,25 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
                 LOGGER.info("push_alert_batch count=%s", len(deliveries))
         except Exception:
             LOGGER.exception("push_alert_batch_failed")
+        try:
+            receipt_run = reconcile_due_push_receipts(store, client, now=instant)
+            if receipt_run.requested:
+                LOGGER.info("push_receipt_batch %s", receipt_run)
+        except Exception:
+            LOGGER.exception("push_receipt_batch_failed")
+        if instant >= retention_due_at:
+            try:
+                removed_alerts, removed_receipts = store.purge_expired(now=instant)
+                if removed_alerts or removed_receipts:
+                    LOGGER.info(
+                        "push_alert_retention removed_alerts=%s removed_receipts=%s",
+                        removed_alerts,
+                        removed_receipts,
+                    )
+            except Exception:
+                LOGGER.exception("push_alert_retention_failed")
+            finally:
+                retention_due_at = instant + timedelta(hours=1)
         time.sleep(settings.alert_worker_interval_seconds)
 
 
@@ -264,6 +417,27 @@ def _push_payload(
         "sound": "default",
         "data": data,
     }
+
+
+def _receipt_retry_delay(attempt_count: int, *, base_minutes: int) -> timedelta:
+    exponent = min(max(0, attempt_count), 4)
+    return timedelta(minutes=min(120, base_minutes * (2**exponent)))
+
+
+def _provider_error_code(
+    payload: dict[str, object],
+    *,
+    fallback: str | None,
+) -> str | None:
+    details = payload.get("details")
+    error = details.get("error") if isinstance(details, dict) else None
+    return error if isinstance(error, str) and error else fallback
+
+
+def _aware_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 if __name__ == "__main__":  # pragma: no cover

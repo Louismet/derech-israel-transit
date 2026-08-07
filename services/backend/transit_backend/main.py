@@ -98,6 +98,7 @@ alert_store = (
         actor_hash_key=settings.alert_actor_hash_key or "",
         push_token_encryption_key=settings.push_token_encryption_key or "",
         maximum_active_alerts=settings.alert_maximum_active_per_device,
+        record_retention_days=settings.alert_record_retention_days,
     )
     if settings.alerts_configured
     else None
