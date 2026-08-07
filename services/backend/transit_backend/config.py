@@ -72,6 +72,13 @@ class Settings(BaseSettings):
     apple_app_attest_risk_interval_seconds: int = Field(default=300, ge=60, le=3600)
     apple_app_attest_risk_batch_size: int = Field(default=50, ge=1, le=500)
     apple_app_attest_risk_lease_seconds: int = Field(default=300, ge=60, le=3600)
+    coordination_monitoring_enabled: bool = False
+    coordination_monitoring_path: Path = DEFAULT_DATA_DIR / "coordination-monitoring.sqlite3"
+    coordination_monitoring_interval_seconds: int = Field(default=900, ge=300, le=3600)
+    coordination_monitoring_revisit_hours: int = Field(default=24, ge=1, le=168)
+    coordination_monitoring_minimum_baseline_samples: int = Field(default=8, ge=4, le=26)
+    coordination_monitoring_retention_days: int = Field(default=180, ge=30, le=730)
+    coordination_fingerprint_retention_days: int = Field(default=30, ge=1, le=90)
     accountability_enabled: bool = False
     outcome_store_path: Path = DEFAULT_DATA_DIR / "journey-outcomes.sqlite3"
     accountability_worker_interval_seconds: int = Field(default=900, ge=60, le=3600)
@@ -169,6 +176,17 @@ class Settings(BaseSettings):
             and self.apple_app_attest_key_id.strip().isalnum()
             and self.apple_app_attest_private_key_path
             and self.apple_app_attest_private_key_path.is_file()
+        )
+
+    @property
+    def coordination_monitoring_configured(self) -> bool:
+        return bool(
+            self.coordination_monitoring_enabled
+            and self.report_store_path.is_file()
+            and self.report_actor_hash_key
+            and len(self.report_actor_hash_key) >= 32
+            and self.coordination_fingerprint_retention_days
+            <= self.coordination_monitoring_retention_days
         )
 
     @property

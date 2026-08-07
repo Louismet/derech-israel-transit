@@ -134,6 +134,22 @@ For fraud-risk monitoring, create a DeviceCheck signing key in Apple Developer a
 
 Apple describes the returned value as an approximate count of unique App Attest keys created for this app on that device during the previous 30 days. It is a monitoring signal, not proof of fraud: reinstall, restore, or ownership transfer can increase it. Derech therefore stores the latest receipt encrypted, replaces it after a successful refresh, deletes receipt/risk data as soon as a key is superseded, logs only batch totals, and never exposes the value to passengers. A high value does not block a report, reduce contributor reputation, or create a cancellation; it only feeds future aggregate coordinated-abuse review. Refreshes are attempted only after Apple's `Not Before` time, stop after expiry, and fail safely with bounded retries while passenger evidence remains unchanged. See Apple's [fraud-risk assessment contract](https://developer.apple.com/documentation/devicecheck/assessing-fraud-risk) and [DeviceCheck security guidance](https://developer.apple.com/documentation/devicecheck).
 
+### Privacy-preserving coordination monitoring
+
+The coordination worker revisits closed one-hour windows and measures only aggregate behaviour: report and confirmation volume, distinct pseudonymous app instances, repeated reciprocal confirmation pairs across several journey points, later contradictions with official evidence, and the distribution of Apple risk metrics among participating iPhones. It never reads or stores exact passenger coordinates or IP addresses. The output contains counts, an official journey-point identifier for the largest cluster, and—only when at least four instances repeatedly coordinate—a server-keyed group fingerprint that cannot recover its members. That fingerprint is deleted after 30 days; aggregate snapshots default to 180 days.
+
+Each local hour-of-week learns its own baseline from at least eight earlier equivalent windows. A window enters `review` only when at least two independent signals exceed conservative median/MAD thresholds and their absolute evidence minimums. One signal becomes `observe`; insufficient history remains `learning`. These states are private operational review cues: they never block a report, change contributor reputation, weaken community evidence, notify passengers, or create an official cancellation. Start the worker from `infra/` with `docker compose --profile coordination-monitoring up -d coordination-monitoring-worker` only after report persistence is active. It safely re-evaluates the previous 24 hours as official truth matures.
+
+```dotenv
+COORDINATION_MONITORING_ENABLED=true
+COORDINATION_MONITORING_PATH=/app/runtime/coordination-monitoring.sqlite3
+COORDINATION_MONITORING_INTERVAL_SECONDS=900
+COORDINATION_MONITORING_REVISIT_HOURS=24
+COORDINATION_MONITORING_MINIMUM_BASELINE_SAMPLES=8
+COORDINATION_MONITORING_RETENTION_DAYS=180
+COORDINATION_FINGERPRINT_RETENTION_DAYS=30
+```
+
 Keep the cross-platform beta in `shadow` until Play-distributed Android and development plus TestFlight iPhone builds pass real-device tests. Unsupported devices and failed checks remain ordinary unattested community evidence in shadow mode and can never pass the high-impact `strong` gate. Move to `enforced` only after measuring legitimate failure rates and adding coordinated-abuse monitoring; enforcement blocks devices that cannot produce a platform proof.
 
 Repeated crowding, pass-without-stopping, prediction, platform, route-change, and accessibility reports are aggregated separately from journey-operation outcomes. Multiple reports about one vehicle at one stop count as one incident. A public stop pattern remains `learning` until at least three separate incidents each have two independent agreeing confirmations; area patterns require five. These counts do not claim a service rate until scheduled stop-call denominators and participation coverage are available.

@@ -38,6 +38,22 @@ services:
       - siri-runtime:/app/runtime
     restart: unless-stopped
 
+  coordination-monitoring-worker:
+    profiles: ["coordination-monitoring"]
+    build:
+      context: ../services/backend
+    command: ["python", "-m", "transit_backend.coordination_monitoring_worker"]
+    env_file:
+      - ../services/backend/.env
+    environment:
+      COORDINATION_MONITORING_ENABLED: "true"
+      REPORT_STORE_PATH: /app/runtime/passenger-reports.sqlite3
+      DEVICE_INTEGRITY_STORE_PATH: /app/runtime/device-integrity.sqlite3
+      COORDINATION_MONITORING_PATH: /app/runtime/coordination-monitoring.sqlite3
+    volumes:
+      - siri-runtime:/app/runtime
+    restart: unless-stopped
+
   accountability-worker:
     profiles: ["accountability"]
     build:

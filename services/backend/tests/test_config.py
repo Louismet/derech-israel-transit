@@ -118,3 +118,22 @@ def test_app_attest_risk_requires_complete_backend_only_credentials(tmp_path) ->
     configured.apple_app_attest_team_id = "TEAM123456"
     private_key_path.unlink()
     assert configured.apple_app_attest_risk_configured is False
+
+
+def test_coordination_monitoring_requires_existing_reports_and_private_key(tmp_path) -> None:
+    reports = tmp_path / "reports.sqlite3"
+    reports.touch()
+    configured = Settings(
+        _env_file=None,
+        coordination_monitoring_enabled=True,
+        report_store_path=reports,
+        report_actor_hash_key="report-actor-secret-" * 3,
+    )
+
+    assert configured.coordination_monitoring_configured is True
+
+    configured.report_actor_hash_key = None
+    assert configured.coordination_monitoring_configured is False
+    configured.report_actor_hash_key = "report-actor-secret-" * 3
+    reports.unlink()
+    assert configured.coordination_monitoring_configured is False

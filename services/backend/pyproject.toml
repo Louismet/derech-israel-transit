@@ -43,6 +43,7 @@ derech-prediction-activation = "transit_backend.prediction_activation_cli:main"
 derech-prediction-activation-worker = "transit_backend.prediction_activation_worker:main"
 derech-push-alert-worker = "transit_backend.push_worker:main"
 derech-app-attest-risk-worker = "transit_backend.apple_app_attest_risk_worker:main"
+derech-coordination-monitoring-worker = "transit_backend.coordination_monitoring_worker:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
