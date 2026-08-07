@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '@/api/client';
 import { DEFAULT_FIXTURE_COORDINATE } from '@/location/passenger-location';
+import { boundedJourneyPointIds } from '@/reporting/active-report-candidates';
 
 import { invalidatePassengerEvidenceQueries } from './passenger-evidence-queries';
 
@@ -184,6 +185,17 @@ export function useActiveReports(journeyPointId?: string) {
   });
 }
 
+export function useActiveReportCandidates(journeyPointIds: string[]) {
+  const normalized = boundedJourneyPointIds(journeyPointIds);
+  return useQuery({
+    queryKey: ['active-passenger-report-candidates', normalized],
+    queryFn: ({ signal }) => api.activeReportCandidates(normalized, signal),
+    enabled: normalized.length > 0,
+    refetchInterval: api.fixtureMode ? false : 15_000,
+    staleTime: 10_000,
+  });
+}
+
 interface ConfirmReportVariables {
   reportId: string;
   journeyPointId: string;
@@ -201,9 +213,16 @@ export function useConfirmReport() {
         ['active-passenger-reports', variables.journeyPointId],
         (current) => current?.filter((report) => report.id !== variables.reportId) ?? [],
       );
+      queryClient.setQueriesData<ActivePassengerReport[]>(
+        { queryKey: ['active-passenger-report-candidates'] },
+        (current) => current?.filter((report) => report.id !== variables.reportId) ?? [],
+      );
       if (!api.fixtureMode) {
         void queryClient.invalidateQueries({
           queryKey: ['active-passenger-reports', variables.journeyPointId],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ['active-passenger-report-candidates'],
         });
         void invalidatePassengerEvidenceQueries(queryClient, variables.journeyPointId);
       }

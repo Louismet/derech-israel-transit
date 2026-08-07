@@ -43,6 +43,7 @@ import {
   fixtureStopSearch,
 } from '@/data/fixtures';
 import { getReportActorToken } from '@/privacy/report-actor';
+import { boundedJourneyPointIds } from '@/reporting/active-report-candidates';
 import {
   reportConfirmationBodyHash,
   reportSubmissionBodyHash,
@@ -99,6 +100,36 @@ async function registerIosIntegrityKey(
     headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
     body: JSON.stringify(body),
   });
+}
+
+function fixtureActiveReportCandidate(
+  journeyPointId: string,
+  now: number,
+  fallback: boolean,
+): ActivePassengerReport | undefined {
+  const notice = fixtureJourneyPointFor(journeyPointId)?.arrival.communityEvidence
+    ?.find((candidate) => Date.parse(candidate.expiresAt) > now);
+  if (notice) {
+    return {
+      id: `fixture-community-${journeyPointId}-${notice.type}`,
+      journeyPointId,
+      type: notice.type,
+      occurredAt: notice.occurredAt,
+      expiresAt: notice.expiresAt,
+      independentConfirmations: Math.max(0, notice.supporterCount - 1),
+      agreementStatus: notice.agreementStatus,
+    };
+  }
+  if (!fallback) return undefined;
+  return {
+    id: `fixture-community-${journeyPointId}-completely_full`,
+    journeyPointId,
+    type: 'completely_full',
+    occurredAt: new Date(now - 2 * 60_000).toISOString(),
+    expiresAt: new Date(now + 20 * 60_000).toISOString(),
+    independentConfirmations: 1,
+    agreementStatus: 'awaiting',
+  };
 }
 
 export const api = {
@@ -309,20 +340,37 @@ export const api = {
   async activeReports(journeyPointId: string, signal?: AbortSignal): Promise<ActivePassengerReport[]> {
     if (!API_URL) {
       const now = Date.now();
-      return [{
-        id: `fixture-community-${journeyPointId}`,
-        journeyPointId,
-        type: 'completely_full',
-        occurredAt: new Date(now - 2 * 60_000).toISOString(),
-        expiresAt: new Date(now + 20 * 60_000).toISOString(),
-        independentConfirmations: 1,
-        agreementStatus: 'awaiting',
-      }];
+      const candidate = fixtureActiveReportCandidate(journeyPointId, now, true);
+      return candidate ? [candidate] : [];
     }
     const actorToken = await getReportActorToken();
     const params = new URLSearchParams({ journeyPointId });
     return request<ActivePassengerReport[]>(`/v1/reports/active?${params}`, {
+      cache: 'no-store',
       headers: { 'X-Report-Actor': actorToken },
+      signal,
+    });
+  },
+
+  async activeReportCandidates(
+    journeyPointIds: string[],
+    signal?: AbortSignal,
+  ): Promise<ActivePassengerReport[]> {
+    const boundedIds = boundedJourneyPointIds(journeyPointIds);
+    if (!boundedIds.length) return [];
+    if (!API_URL) {
+      const now = Date.now();
+      return boundedIds.flatMap((journeyPointId) => {
+        const candidate = fixtureActiveReportCandidate(journeyPointId, now, false);
+        return candidate ? [candidate] : [];
+      });
+    }
+    const actorToken = await getReportActorToken();
+    return request<ActivePassengerReport[]>('/v1/reports/active/current', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
+      body: JSON.stringify({ journeyPointIds: boundedIds }),
       signal,
     });
   },

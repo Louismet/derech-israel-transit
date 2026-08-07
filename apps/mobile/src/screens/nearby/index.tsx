@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { ArrivalRow } from '@/components/arrival-row';
@@ -10,9 +10,14 @@ import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
 import { modeCopy } from '@/content/he';
 import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
-import { useNearby, useStopSearch } from '@/hooks/use-transit-data';
+import {
+  useActiveReportCandidates,
+  useNearby,
+  useStopSearch,
+} from '@/hooks/use-transit-data';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
 import { usePassengerLocation } from '@/location/passenger-location';
+import { activeReportsByJourney } from '@/reporting/active-report-candidates';
 import { colors } from '@/theme/colors';
 import { formatDistance } from '@/utils/format';
 
@@ -23,6 +28,19 @@ export function NearbyScreen() {
   const stopSearch = useStopSearch(stopSearchTerm);
   const favorites = useFavoriteStops();
   const online = useOnlineStatus();
+  const visibleJourneyPointIds = useMemo(
+    () => query.data?.flatMap((point) => (
+      point.arrivals.map((arrival) => arrival.journeyPointId)
+    )) ?? [],
+    [query.data],
+  );
+  const activeReports = useActiveReportCandidates(
+    online ? visibleJourneyPointIds : [],
+  );
+  const activeReportsByJourneyPoint = useMemo(
+    () => activeReportsByJourney(online ? activeReports.data : undefined),
+    [activeReports.data, online],
+  );
   const normalizedStopSearch = stopSearchTerm.trim().replace(/\s+/g, ' ');
   return (
     <ScrollView
@@ -160,7 +178,11 @@ export function NearbyScreen() {
                 <View key={arrival.id}>
                   {index ? <View style={{ height: 1, backgroundColor: colors.separator }} /> : null}
                   <ArrivalRow arrival={displayArrival} />
-                  <JourneyQuickReportActions arrival={arrival} online={online} />
+                  <JourneyQuickReportActions
+                    activeReport={activeReportsByJourneyPoint.get(arrival.journeyPointId)}
+                    arrival={arrival}
+                    online={online}
+                  />
                   <JourneyAlertButton arrival={arrival} online={online} />
                 </View>
               );

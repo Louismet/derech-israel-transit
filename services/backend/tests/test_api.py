@@ -1783,6 +1783,7 @@ def test_report_is_server_validated_persisted_and_independently_confirmed(
         headers={"X-Report-Actor": "b" * 64},
     )
     assert other_active.status_code == 200
+    assert other_active.headers["cache-control"] == "no-store"
     assert other_active.json()[0] == {
         "id": report.json()["id"],
         "journeyPointId": body["journeyPointId"],
@@ -1792,6 +1793,26 @@ def test_report_is_server_validated_persisted_and_independently_confirmed(
         "independentConfirmations": 0,
         "agreementStatus": "awaiting",
     }
+    active_batch = client.post(
+        "/v1/reports/active/current",
+        json={
+            "journeyPointIds": [
+                body["journeyPointId"],
+                "jp:2026-08-07:missing:1",
+                body["journeyPointId"],
+            ]
+        },
+        headers={"X-Report-Actor": "b" * 64},
+    )
+    assert active_batch.status_code == 200
+    assert active_batch.headers["cache-control"] == "no-store"
+    assert active_batch.json() == other_active.json()
+    own_batch = client.post(
+        "/v1/reports/active/current",
+        json={"journeyPointIds": [body["journeyPointId"]]},
+        headers={"X-Report-Actor": "a" * 64},
+    )
+    assert own_batch.json() == []
 
     stale_confirmation = client.post(
         f"/v1/reports/{report.json()['id']}/confirmations",

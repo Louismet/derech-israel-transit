@@ -18,6 +18,7 @@ import {
 } from '@/hooks/use-transit-data';
 import { usePassengerLocation } from '@/location/passenger-location';
 import { ActiveReportCard } from '@/reporting/active-report-card';
+import { prioritizedActiveReports } from '@/reporting/active-report-candidates';
 import {
   includeExactReportChoice,
   resolveReportChoice,
@@ -32,9 +33,13 @@ const reportTypes: ReportType[] = [
 
 export function ReportScreen() {
   const params = useLocalSearchParams<{
+    focusReportId?: string | string[];
     journeyPointId?: string | string[];
     reportType?: string | string[];
   }>();
+  const focusReportId = Array.isArray(params.focusReportId)
+    ? params.focusReportId[0]
+    : params.focusReportId;
   const journeyPointId = Array.isArray(params.journeyPointId)
     ? params.journeyPointId[0]
     : params.journeyPointId;
@@ -81,6 +86,10 @@ export function ReportScreen() {
     explicitArrivalId,
   }), [choices, explicitArrivalId, journeyPointId]);
   const activeReports = useActiveReports(online ? selected?.arrival.journeyPointId : undefined);
+  const displayedActiveReports = useMemo(
+    () => prioritizedActiveReports(activeReports.data, focusReportId),
+    [activeReports.data, focusReportId],
+  );
   const confirmationMutation = useConfirmReport();
   const exactTargetPending = Boolean(
     journeyPointId && journeyPoint.isFetching && !requestedChoice,
@@ -233,12 +242,14 @@ export function ReportScreen() {
 
       <SectionCard
         title="מה דיווחו נוסעים אחרים?"
-        eyebrow="רק דיווחים פעילים על הנסיעה שנבחרה"
+        eyebrow={focusReportId
+          ? 'הדיווח שבחרתם מופיע ראשון · המיקום ייבדק רק אחרי תגובתכם'
+          : 'רק דיווחים פעילים על הנסיעה שנבחרה'}
       >
         {activeReports.isFetching && !activeReports.data ? (
           <ActivityIndicator color={colors.primary} />
         ) : null}
-        {activeReports.data?.map((report) => (
+        {displayedActiveReports.map((report) => (
           <ActiveReportCard
             key={report.id}
             report={report}
@@ -251,7 +262,7 @@ export function ReportScreen() {
             כדי לראות ולאמת דיווחים של נוסעים אחרים, צריך להתחבר לאינטרנט.
           </Text>
         ) : null}
-        {selected && activeReports.data && !activeReports.data.length ? (
+        {selected && activeReports.data && !displayedActiveReports.length ? (
           <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
             אין כרגע דיווח פעיל של נוסע אחר על הנסיעה הזו. דיווח עצמי לעולם לא מוצג לך לאישור.
           </Text>

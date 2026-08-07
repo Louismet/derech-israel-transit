@@ -164,6 +164,40 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
     assert visible[0].report_id == receipt.id
     assert visible[0].agreement_status == "awaiting"
 
+    second_time = NOW + timedelta(minutes=1)
+    second_report = _submission(
+        "jp:2026-08-07:trip-19:1",
+        occurredAt=second_time,
+        expectedAt=second_time,
+    )
+    second_receipt = store.submit(
+        second_report,
+        evaluate_report(
+            second_report,
+            expected_at=second_time,
+            proximity_meters=25,
+            now=second_time,
+        ),
+        actor_token=ACTOR_C,
+        received_at=second_time,
+    )
+    candidates = store.active_report_candidates_for_actor(
+        (report.journeyPointId, second_report.journeyPointId, report.journeyPointId),
+        actor_token=ACTOR_B,
+        now=second_time,
+    )
+    assert [candidate.report_id for candidate in candidates] == [
+        second_receipt.id,
+        receipt.id,
+    ]
+    assert store.active_report_candidates_for_actor(
+        (), actor_token=ACTOR_B, now=NOW
+    ) == ()
+    with pytest.raises(ValueError, match="between 1 and 32"):
+        store.active_report_candidates_for_actor(
+            (report.journeyPointId,), actor_token=ACTOR_B, now=NOW, limit=0
+        )
+
     with pytest.raises(OwnReportConfirmationError):
         store.confirm(
             receipt.id,
@@ -281,6 +315,67 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
         (disputed_submission.journeyPointId,),
         now=NOW + timedelta(minutes=31),
     )[disputed_submission.journeyPointId] == ()
+
+
+def test_active_report_candidates_choose_latest_visible_report_per_journey(tmp_path) -> None:
+    store = ReportStore(tmp_path / "reports.sqlite3", actor_hash_key="server-secret-" * 4)
+    first = _submission("jp:2026-08-07:trip-21:1")
+    first_receipt = store.submit(
+        first,
+        _decision(first),
+        actor_token=ACTOR_A,
+        received_at=NOW,
+    )
+    newer_time = NOW + timedelta(minutes=1)
+    newer = _submission(
+        first.journeyPointId,
+        occurredAt=newer_time,
+        expectedAt=newer_time,
+    )
+    newer_receipt = store.submit(
+        newer,
+        evaluate_report(
+            newer,
+            expected_at=newer_time,
+            proximity_meters=25,
+            now=newer_time,
+        ),
+        actor_token=ACTOR_C,
+        received_at=newer_time,
+    )
+    second_time = NOW + timedelta(minutes=2)
+    second = _submission(
+        "jp:2026-08-07:trip-22:1",
+        occurredAt=second_time,
+        expectedAt=second_time,
+    )
+    second_receipt = store.submit(
+        second,
+        evaluate_report(
+            second,
+            expected_at=second_time,
+            proximity_meters=25,
+            now=second_time,
+        ),
+        actor_token=ACTOR_D,
+        received_at=second_time,
+    )
+
+    candidates = store.active_report_candidates_for_actor(
+        (first.journeyPointId, second.journeyPointId),
+        actor_token=ACTOR_B,
+        now=second_time,
+    )
+    assert [candidate.report_id for candidate in candidates] == [
+        second_receipt.id,
+        newer_receipt.id,
+    ]
+    own_newest_filtered = store.active_report_candidates_for_actor(
+        (first.journeyPointId,),
+        actor_token=ACTOR_C,
+        now=second_time,
+    )
+    assert [candidate.report_id for candidate in own_newest_filtered] == [first_receipt.id]
 
 
 def test_strong_report_requires_attested_reporter_confirmers_and_verified_history(

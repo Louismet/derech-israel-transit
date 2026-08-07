@@ -262,19 +262,67 @@ class ReportStore:
                 """,
                 (journey_point_id, _iso(now), actor_hash, actor_hash, limit),
             ).fetchall()
+        return tuple(_active_passenger_report(row) for row in rows)
+
+    def active_report_candidates_for_actor(
+        self,
+        journey_point_ids: Iterable[str],
+        *,
+        actor_token: str,
+        now: datetime,
+        limit: int = 32,
+    ) -> tuple[ActivePassengerReport, ...]:
+        """Return at most one personalized confirmation candidate per journey."""
+        if not 1 <= limit <= 32:
+            raise ValueError("Active report candidate limit must be between 1 and 32")
+        point_ids = tuple(dict.fromkeys(journey_point_ids))
+        if not point_ids:
+            return ()
+        actor_hash = self.hash_actor_token(actor_token)
+        rows: list[sqlite3.Row] = []
+        with self._connect() as connection:
+            for chunk in _chunks(point_ids):
+                placeholders = ",".join("?" for _ in chunk)
+                rows.extend(
+                    connection.execute(
+                        f"""
+                        WITH visible_reports AS (
+                          SELECT r.id, r.journey_point_id, r.report_type,
+                                 r.occurred_at, r.expires_at,
+                                 COALESCE(SUM(CASE WHEN c.agrees = 1 THEN 1 ELSE 0 END), 0)
+                                   AS agreeing_confirmations,
+                                 COALESCE(SUM(CASE WHEN c.agrees = 0 THEN 1 ELSE 0 END), 0)
+                                   AS disagreeing_confirmations,
+                                 ROW_NUMBER() OVER (
+                                   PARTITION BY r.journey_point_id
+                                   ORDER BY r.occurred_at DESC, r.id DESC
+                                 ) AS candidate_rank
+                          FROM reports r
+                          LEFT JOIN confirmations c ON c.report_id = r.id
+                          WHERE r.journey_point_id IN ({placeholders})
+                            AND r.expires_at > ?
+                            AND r.superseded_at IS NULL
+                            AND r.eligibility_strength IN ('eligible', 'strong')
+                            AND r.actor_hash <> ?
+                            AND NOT EXISTS (
+                              SELECT 1 FROM confirmations mine
+                              WHERE mine.report_id = r.id AND mine.actor_hash = ?
+                            )
+                          GROUP BY r.id
+                        )
+                        SELECT id, journey_point_id, report_type, occurred_at, expires_at,
+                               agreeing_confirmations, disagreeing_confirmations
+                        FROM visible_reports
+                        WHERE candidate_rank = 1
+                        ORDER BY occurred_at DESC, id DESC
+                        LIMIT ?
+                        """,
+                        (*chunk, _iso(now), actor_hash, actor_hash, limit),
+                    ).fetchall()
+                )
         return tuple(
-            ActivePassengerReport(
-                report_id=row[0],
-                journey_point_id=row[1],
-                report_type=row[2],
-                occurred_at=_parse_iso(row[3]),
-                expires_at=_parse_iso(row[4]),
-                independent_confirmations=row[5],
-                agreement_status=(
-                    "disputed" if row[6] else "supported" if row[5] >= 2 else "awaiting"
-                ),
-            )
-            for row in rows
+            _active_passenger_report(row)
+            for row in sorted(rows, key=lambda row: (row[3], row[0]), reverse=True)[:limit]
         )
 
     def active_evidence_for_journey_points(
@@ -903,6 +951,26 @@ def _iso(value: datetime) -> str:
 
 def _parse_iso(value: str) -> datetime:
     return _aware_utc(datetime.fromisoformat(value))
+
+
+def _active_passenger_report(row: sqlite3.Row) -> ActivePassengerReport:
+    agreeing_confirmations = row[5]
+    disagreeing_confirmations = row[6]
+    return ActivePassengerReport(
+        report_id=row[0],
+        journey_point_id=row[1],
+        report_type=row[2],
+        occurred_at=_parse_iso(row[3]),
+        expires_at=_parse_iso(row[4]),
+        independent_confirmations=agreeing_confirmations,
+        agreement_status=(
+            "disputed"
+            if disagreeing_confirmations
+            else "supported"
+            if agreeing_confirmations >= 2
+            else "awaiting"
+        ),
+    )
 
 
 def _journey_key(journey_point_id: str) -> str:

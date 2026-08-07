@@ -1,4 +1,5 @@
 import { useLocalSearchParams } from 'expo-router';
+import { useMemo } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { ArrivalRow } from '@/components/arrival-row';
@@ -13,7 +14,8 @@ import {
   useOnlineStatus,
 } from '@/hooks/use-connectivity';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
-import { useStopDepartures } from '@/hooks/use-transit-data';
+import { useActiveReportCandidates, useStopDepartures } from '@/hooks/use-transit-data';
+import { activeReportsByJourney } from '@/reporting/active-report-candidates';
 import { colors } from '@/theme/colors';
 
 export function StopScreen() {
@@ -25,6 +27,17 @@ export function StopScreen() {
   const data = query.data
     ? stopDeparturesWithoutLiveEvidence(query.data, online)
     : undefined;
+  const visibleJourneyPointIds = useMemo(
+    () => query.data?.arrivals.map((arrival) => arrival.journeyPointId) ?? [],
+    [query.data],
+  );
+  const activeReports = useActiveReportCandidates(
+    online ? visibleJourneyPointIds : [],
+  );
+  const activeReportsByJourneyPoint = useMemo(
+    () => activeReportsByJourney(online ? activeReports.data : undefined),
+    [activeReports.data, online],
+  );
 
   return (
     <ScrollView
@@ -87,7 +100,11 @@ export function StopScreen() {
                   <View key={arrival.journeyPointId}>
                     {index ? <View style={{ backgroundColor: colors.separator, height: 1 }} /> : null}
                     <ArrivalRow arrival={arrival} />
-                    <JourneyQuickReportActions arrival={query.data!.arrivals[index]} online={online} />
+                    <JourneyQuickReportActions
+                      activeReport={activeReportsByJourneyPoint.get(arrival.journeyPointId)}
+                      arrival={query.data!.arrivals[index]}
+                      online={online}
+                    />
                     <JourneyAlertButton arrival={query.data!.arrivals[index]} online={online} />
                   </View>
                 ))}

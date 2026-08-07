@@ -76,6 +76,7 @@ from .otp import OtpClient, OtpPlanError
 from .outcomes import aggregate_reliability
 from .prediction_activation import ActivationPolicy, PredictionActivationStore
 from .report_store import (
+    ActivePassengerReport,
     DuplicateConfirmationError,
     DuplicateReportError,
     ExpiredReportError,
@@ -1002,26 +1003,35 @@ def register_ios_app_attest_key(
 
 @app.get("/v1/reports/active", response_model=list[ActivePassengerReportResponse])
 def active_passenger_reports(
+    response: Response,
     journey_point_id: str = Query(alias="journeyPointId", min_length=3, max_length=128),
     actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
 ) -> list[ActivePassengerReportResponse]:
+    response.headers["Cache-Control"] = "no-store"
     reports = _require_report_store().active_reports_for_actor(
         journey_point_id,
         actor_token=actor_token,
         now=datetime.now(UTC),
     )
-    return [
-        ActivePassengerReportResponse(
-            id=report.report_id,
-            journeyPointId=report.journey_point_id,
-            type=report.report_type,
-            occurredAt=report.occurred_at,
-            expiresAt=report.expires_at,
-            independentConfirmations=report.independent_confirmations,
-            agreementStatus=report.agreement_status,
-        )
-        for report in reports
-    ]
+    return [_active_report_response(report) for report in reports]
+
+
+@app.post(
+    "/v1/reports/active/current",
+    response_model=list[ActivePassengerReportResponse],
+)
+def current_active_passenger_reports(
+    request: JourneyPointBatchRequest,
+    response: Response,
+    actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
+) -> list[ActivePassengerReportResponse]:
+    response.headers["Cache-Control"] = "no-store"
+    reports = _require_report_store().active_report_candidates_for_actor(
+        request.journeyPointIds,
+        actor_token=actor_token,
+        now=datetime.now(UTC),
+    )
+    return [_active_report_response(report) for report in reports]
 
 
 @app.get("/v1/contributors/me/reputation", response_model=ContributorReputationResponse)
@@ -1596,6 +1606,20 @@ def _require_report_store() -> ReportStore:
     if report_store is None:
         raise HTTPException(status_code=503, detail="שמירת דיווחי נוסעים טרם הוגדרה בשרת")
     return report_store
+
+
+def _active_report_response(
+    report: ActivePassengerReport,
+) -> ActivePassengerReportResponse:
+    return ActivePassengerReportResponse(
+        id=report.report_id,
+        journeyPointId=report.journey_point_id,
+        type=report.report_type,
+        occurredAt=report.occurred_at,
+        expiresAt=report.expires_at,
+        independentConfirmations=report.independent_confirmations,
+        agreementStatus=report.agreement_status,
+    )
 
 
 def _report_context(journey_point_id: str) -> JourneyPointContext:
