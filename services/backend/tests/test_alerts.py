@@ -582,6 +582,8 @@ def test_existing_alert_database_is_migrated_for_receipts_and_token_hashes(tmp_p
             "AND name = 'push_delivery_receipts'"
         ).fetchone()
     assert "push_token_hash" in columns
+    assert "delivery_attempt_count" in columns
+    assert "next_attempt_at" in columns
     assert receipt_table == (1,)
 
 
@@ -662,6 +664,78 @@ def test_receipt_store_rejects_invalid_state_transitions(tmp_path) -> None:
     )
     with pytest.raises(RuntimeError, match="invalid push ticket"):
         invalid_ticket_client.send((alert,))
+
+
+def test_temporary_push_failure_uses_exponential_retry_then_delivers(tmp_path) -> None:
+    path = tmp_path / "delivery-retry.sqlite3"
+    store = _store(path)
+    store.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(503, json={"errors": [{"code": "UNAVAILABLE"}]})
+        return httpx.Response(
+            200,
+            json={"data": [{"status": "ok", "id": "recovered-ticket"}]},
+        )
+
+    client = ExpoPushClient(transport=httpx.MockTransport(handler))
+    first_attempt = NOW + timedelta(minutes=25)
+    with pytest.raises(httpx.HTTPStatusError):
+        deliver_due_alerts(store, client, now=first_attempt)
+
+    assert store.due(now=first_attempt + timedelta(seconds=29)) == ()
+    retry = store.due(now=first_attempt + timedelta(seconds=30))
+    assert retry[0].delivery_attempt_count == 1
+    delivered = deliver_due_alerts(
+        store,
+        client,
+        now=first_attempt + timedelta(seconds=30),
+        alerts=retry,
+    )
+
+    assert delivered[0].ticket_id == "recovered-ticket"
+    with sqlite3.connect(path) as connection:
+        status, attempts, error, token_length = connection.execute(
+            """
+            SELECT status, delivery_attempt_count, failure_code,
+                   length(push_token_ciphertext)
+            FROM journey_alerts
+            """
+        ).fetchone()
+    assert (status, attempts, error, token_length) == ("sent", 1, None, 0)
+
+
+def test_permanent_push_failure_and_expired_window_erase_tokens(tmp_path) -> None:
+    rejected_path = tmp_path / "delivery-rejected.sqlite3"
+    rejected = _store(rejected_path)
+    rejected.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    client = ExpoPushClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(400, json={"errors": [{"code": "BAD_REQUEST"}]})
+        )
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        deliver_due_alerts(rejected, client, now=NOW + timedelta(minutes=25))
+    with sqlite3.connect(rejected_path) as connection:
+        rejected_row = connection.execute(
+            "SELECT status, failure_code, length(push_token_ciphertext) FROM journey_alerts"
+        ).fetchone()
+    assert rejected_row == ("failed", "PushHttp400", 0)
+
+    expired_path = tmp_path / "delivery-expired.sqlite3"
+    expired = _store(expired_path)
+    expired.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    assert expired.expire_delivery_windows(now=NOW + timedelta(minutes=59)) == 0
+    assert expired.expire_delivery_windows(now=NOW + timedelta(minutes=60)) == 1
+    with sqlite3.connect(expired_path) as connection:
+        expired_row = connection.execute(
+            "SELECT status, failure_code, length(push_token_ciphertext) FROM journey_alerts"
+        ).fetchone()
+    assert expired_row == ("failed", "DeliveryWindowExpired", 0)
 
 
 def test_push_token_model_validation() -> None:

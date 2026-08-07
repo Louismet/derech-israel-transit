@@ -162,7 +162,26 @@ def deliver_due_alerts(
                 advisory = None
             if advisory is not None:
                 advisories[alert.id] = advisory
-    deliveries = client.send(due_alerts, advisories=advisories)
+    try:
+        deliveries = client.send(due_alerts, advisories=advisories)
+    except Exception as error:
+        retryable, code = _delivery_error_policy(error)
+        for alert in due_alerts:
+            if retryable:
+                store.defer_delivery(
+                    alert.id,
+                    attempted_at=instant,
+                    next_attempt_at=instant
+                    + _delivery_retry_delay(alert.delivery_attempt_count),
+                    failure_code=code,
+                )
+            else:
+                store.mark_failed(
+                    alert.id,
+                    failed_at=instant,
+                    failure_code=code,
+                )
+        raise
     for delivery in deliveries:
         if delivery.accepted and delivery.ticket_id:
             store.record_push_accepted(
@@ -341,8 +360,21 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
         else None
     )
     retention_due_at = datetime.min.replace(tzinfo=UTC)
+    delivery_expiry_due_at = datetime.min.replace(tzinfo=UTC)
     while True:
         instant = datetime.now(UTC)
+        if instant >= delivery_expiry_due_at:
+            try:
+                expired_deliveries = store.expire_delivery_windows(now=instant)
+                if expired_deliveries:
+                    LOGGER.warning(
+                        "push_alert_delivery_window_expired count=%s",
+                        expired_deliveries,
+                    )
+            except Exception:
+                LOGGER.exception("push_alert_delivery_expiry_failed")
+            finally:
+                delivery_expiry_due_at = instant + timedelta(minutes=1)
         try:
             alerts = store.due(now=instant)
             statuses: dict[str, str] = {}
@@ -422,6 +454,20 @@ def _push_payload(
 def _receipt_retry_delay(attempt_count: int, *, base_minutes: int) -> timedelta:
     exponent = min(max(0, attempt_count), 4)
     return timedelta(minutes=min(120, base_minutes * (2**exponent)))
+
+
+def _delivery_retry_delay(attempt_count: int) -> timedelta:
+    exponent = min(max(0, attempt_count), 5)
+    return timedelta(seconds=min(900, 30 * (2**exponent)))
+
+
+def _delivery_error_policy(error: Exception) -> tuple[bool, str]:
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        return status == 429 or status >= 500, f"PushHttp{status}"
+    if isinstance(error, httpx.TransportError):
+        return True, "PushNetworkError"
+    return True, "PushProtocolError"
 
 
 def _provider_error_code(

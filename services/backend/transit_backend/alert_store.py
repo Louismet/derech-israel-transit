@@ -29,6 +29,7 @@ class DueJourneyAlert:
     stop_name: str
     headsign: str | None
     scheduled_at: datetime
+    delivery_attempt_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -108,8 +109,9 @@ class AlertStore:
                 INSERT INTO journey_alerts(
                   id, actor_hash, journey_point_id, route_label, stop_name, headsign,
                   scheduled_at, send_at, lead_minutes, push_token_ciphertext,
-                  push_token_hash, status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                  push_token_hash, status, delivery_attempt_count, next_attempt_at,
+                  created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, NULL, ?, ?)
                 ON CONFLICT(actor_hash, journey_point_id) DO UPDATE SET
                   route_label = excluded.route_label,
                   stop_name = excluded.stop_name,
@@ -120,6 +122,8 @@ class AlertStore:
                   push_token_ciphertext = excluded.push_token_ciphertext,
                   push_token_hash = excluded.push_token_hash,
                   status = 'pending',
+                  delivery_attempt_count = 0,
+                  next_attempt_at = NULL,
                   failure_code = NULL,
                   updated_at = excluded.updated_at
                 """,
@@ -156,10 +160,12 @@ class AlertStore:
             rows = connection.execute(
                 """
                 SELECT id, push_token_ciphertext, journey_point_id, route_label,
-                       stop_name, headsign, scheduled_at
+                       stop_name, headsign, scheduled_at, delivery_attempt_count
                 FROM journey_alerts
-                WHERE status = 'pending' AND send_at <= ? AND scheduled_at > ?
-                ORDER BY send_at LIMIT ?
+                WHERE status = 'pending'
+                  AND COALESCE(next_attempt_at, send_at) <= ?
+                  AND scheduled_at > ?
+                ORDER BY COALESCE(next_attempt_at, send_at) LIMIT ?
                 """,
                 (_iso(instant), _iso(instant - timedelta(minutes=30)), limit),
             ).fetchall()
@@ -172,6 +178,7 @@ class AlertStore:
                 stop_name=row[4],
                 headsign=row[5],
                 scheduled_at=_parse_iso(row[6]),
+                delivery_attempt_count=row[7],
             )
             for row in rows
         )
@@ -195,6 +202,7 @@ class AlertStore:
             updated = connection.execute(
                 """
                 UPDATE journey_alerts SET status = 'sent', failure_code = NULL,
+                                          next_attempt_at = NULL,
                                           push_token_ciphertext = X'', updated_at = ?
                 WHERE id = ? AND status = 'pending'
                 """,
@@ -349,6 +357,47 @@ class AlertStore:
             ).rowcount
         return alerts, receipts
 
+    def defer_delivery(
+        self,
+        alert_id: str,
+        *,
+        attempted_at: datetime,
+        next_attempt_at: datetime,
+        failure_code: str,
+    ) -> None:
+        instant = _aware_utc(attempted_at)
+        next_attempt = _aware_utc(next_attempt_at)
+        if next_attempt <= instant:
+            raise ValueError("The next push delivery attempt must be in the future")
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE journey_alerts SET
+                  delivery_attempt_count = delivery_attempt_count + 1,
+                  next_attempt_at = ?, failure_code = ?, updated_at = ?
+                WHERE id = ? AND status = 'pending'
+                """,
+                (
+                    _iso(next_attempt),
+                    _sanitize_code(failure_code),
+                    _iso(instant),
+                    alert_id,
+                ),
+            )
+
+    def expire_delivery_windows(self, *, now: datetime) -> int:
+        instant = _aware_utc(now)
+        with self._connect() as connection:
+            return connection.execute(
+                """
+                UPDATE journey_alerts SET status = 'failed',
+                  failure_code = 'DeliveryWindowExpired', push_token_ciphertext = X'',
+                  next_attempt_at = NULL, updated_at = ?
+                WHERE status = 'pending' AND scheduled_at <= ?
+                """,
+                (_iso(instant), _iso(instant - timedelta(minutes=30))),
+            ).rowcount
+
     def mark_failed(
         self,
         alert_id: str,
@@ -368,6 +417,7 @@ class AlertStore:
             connection.execute(
                 """
                 UPDATE journey_alerts SET status = 'failed', failure_code = ?,
+                                          next_attempt_at = NULL,
                                           push_token_ciphertext = X'', updated_at = ?
                 WHERE id = ? AND status = 'pending'
                 """,
@@ -377,6 +427,7 @@ class AlertStore:
                 cursor = connection.execute(
                     """
                     UPDATE journey_alerts SET status = 'failed', failure_code = ?,
+                                              next_attempt_at = NULL,
                                               push_token_ciphertext = X'', updated_at = ?
                     WHERE push_token_hash = ? AND status = 'pending'
                     """,
@@ -392,6 +443,7 @@ class AlertStore:
             connection.execute(
                 """
                 UPDATE journey_alerts SET status = ?, failure_code = ?,
+                                          next_attempt_at = NULL,
                                           push_token_ciphertext = X'', updated_at = ?
                 WHERE id = ? AND status = 'pending'
                 """,
@@ -421,6 +473,8 @@ class AlertStore:
                   push_token_ciphertext BLOB NOT NULL,
                   push_token_hash TEXT,
                   status TEXT NOT NULL CHECK(status IN ('pending', 'sent', 'failed')),
+                  delivery_attempt_count INTEGER NOT NULL DEFAULT 0,
+                  next_attempt_at TEXT,
                   failure_code TEXT,
                   created_at TEXT NOT NULL,
                   updated_at TEXT NOT NULL,
@@ -452,9 +506,20 @@ class AlertStore:
             }
             if "push_token_hash" not in columns:
                 connection.execute("ALTER TABLE journey_alerts ADD COLUMN push_token_hash TEXT")
+            if "delivery_attempt_count" not in columns:
+                connection.execute(
+                    "ALTER TABLE journey_alerts ADD COLUMN "
+                    "delivery_attempt_count INTEGER NOT NULL DEFAULT 0"
+                )
+            if "next_attempt_at" not in columns:
+                connection.execute("ALTER TABLE journey_alerts ADD COLUMN next_attempt_at TEXT")
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS journey_alerts_push_token_idx "
                 "ON journey_alerts(push_token_hash, status)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS journey_alerts_retry_idx "
+                "ON journey_alerts(status, next_attempt_at, send_at)"
             )
 
     def _connect(self) -> sqlite3.Connection:
