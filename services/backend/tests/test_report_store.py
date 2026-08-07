@@ -233,6 +233,76 @@ def test_rate_limit_and_validation_fail_closed(tmp_path) -> None:
         )
 
 
+def test_maintenance_unlinks_old_actors_without_deleting_evidence(tmp_path) -> None:
+    path = tmp_path / "maintenance.sqlite3"
+    store = ReportStore(
+        path,
+        actor_hash_key="server-secret-" * 4,
+        reputation_retention_days=30,
+    )
+    report = _submission()
+    receipt = store.submit(
+        report,
+        _decision(report),
+        actor_token=ACTOR_A,
+        received_at=NOW,
+    )
+    store.confirm(
+        receipt.id,
+        _confirmation(),
+        actor_token=ACTOR_B,
+        proximity_bucket="0-50",
+        received_at=NOW,
+    )
+    store.reconcile_official_reputation((_resolution(),), resolved_at=NOW)
+    old = (NOW - timedelta(days=31)).isoformat()
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE reports SET received_at = ?", (old,))
+        connection.execute("UPDATE confirmations SET confirmed_at = ?", (old,))
+        connection.execute("UPDATE actor_attempts SET attempted_at = ?", (old,))
+        connection.execute(
+            "UPDATE contributor_reputation_events SET resolved_at = ?",
+            (old,),
+        )
+
+    result = store.maintain(now=NOW)
+
+    assert result.attempts_removed == 2
+    assert result.reputation_events_removed == 2
+    assert result.report_actors_unlinked == 1
+    assert result.confirmation_actors_unlinked == 1
+    assert result.changed_count == 6
+    assert store.evidence_for_journey("jp:2026-08-07:trip-18")[0].agreeing_confirmations == 1
+    with sqlite3.connect(path) as connection:
+        report_actor = connection.execute("SELECT actor_hash FROM reports").fetchone()[0]
+        confirmation_actor = connection.execute(
+            "SELECT actor_hash FROM confirmations"
+        ).fetchone()[0]
+    assert report_actor == f"retired:report:{receipt.id}"
+    assert confirmation_actor.startswith("retired:confirmation:")
+    assert store.maintain(now=NOW).changed_count == 0
+
+
+def test_maintenance_keeps_current_actor_links_and_attempts(tmp_path) -> None:
+    path = tmp_path / "current.sqlite3"
+    store = ReportStore(
+        path,
+        actor_hash_key="server-secret-" * 4,
+        reputation_retention_days=30,
+    )
+    report = _submission()
+    store.submit(report, _decision(report), actor_token=ACTOR_A, received_at=NOW)
+
+    result = store.maintain(now=NOW)
+
+    assert result.changed_count == 0
+    with sqlite3.connect(path) as connection:
+        actor_hash = connection.execute("SELECT actor_hash FROM reports").fetchone()[0]
+        attempts = connection.execute("SELECT COUNT(*) FROM actor_attempts").fetchone()[0]
+    assert actor_hash == store.hash_actor_token(ACTOR_A)
+    assert attempts == 1
+
+
 def test_reputation_uses_only_later_official_truth_and_one_event_per_journey(tmp_path) -> None:
     path = tmp_path / "reports.sqlite3"
     store = ReportStore(path, actor_hash_key="server-secret-" * 4)

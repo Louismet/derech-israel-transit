@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from .accountability import AccountabilityPipeline, AccountabilityRun
 from .accountability_runtime import build_accountability_pipeline
 from .config import get_settings
+from .report_store import ReportMaintenance
 
 ISRAEL_TIME = ZoneInfo("Asia/Jerusalem")
 LOGGER = logging.getLogger("derech.accountability")
@@ -30,6 +31,17 @@ def run_once(
     return pipeline.resolve_window(start, end, now=instant)
 
 
+def run_report_maintenance(
+    pipeline: AccountabilityPipeline,
+    *,
+    now: datetime | None = None,
+) -> ReportMaintenance | None:
+    store = pipeline.report_store
+    if store is None:
+        return None
+    return store.maintain(now=_aware_utc(now or datetime.now(UTC)))
+
+
 def main() -> None:  # pragma: no cover - long-running operations entry point
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = get_settings()
@@ -37,9 +49,11 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
         raise SystemExit("ACCOUNTABILITY_ENABLED must be true before the worker can run")
     pipeline = build_accountability_pipeline(settings)
     while True:
+        instant = datetime.now(UTC)
         try:
             run = run_once(
                 pipeline,
+                now=instant,
                 revisit_hours=settings.accountability_revisit_hours,
             )
             LOGGER.info(
@@ -48,6 +62,15 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
             )
         except Exception:
             LOGGER.exception("accountability_run_failed")
+        try:
+            maintenance = run_report_maintenance(pipeline, now=instant)
+            if maintenance and maintenance.changed_count:
+                LOGGER.info(
+                    "report_maintenance %s",
+                    json.dumps(asdict(maintenance), ensure_ascii=False),
+                )
+        except Exception:
+            LOGGER.exception("report_maintenance_failed")
         time.sleep(settings.accountability_worker_interval_seconds)
 
 

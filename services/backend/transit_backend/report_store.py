@@ -82,6 +82,23 @@ class ContributorReputation:
     history_eligible: bool
 
 
+@dataclass(frozen=True)
+class ReportMaintenance:
+    attempts_removed: int
+    reputation_events_removed: int
+    report_actors_unlinked: int
+    confirmation_actors_unlinked: int
+
+    @property
+    def changed_count(self) -> int:
+        return (
+            self.attempts_removed
+            + self.reputation_events_removed
+            + self.report_actors_unlinked
+            + self.confirmation_actors_unlinked
+        )
+
+
 class ReportStore:
     def __init__(
         self,
@@ -386,6 +403,44 @@ class ReportStore:
             status=status,
             status_label=label,
             history_eligible=history_eligible,
+        )
+
+    def maintain(self, *, now: datetime) -> ReportMaintenance:
+        """Remove short-lived abuse data and unlink actors after the reputation window."""
+        instant = _aware_utc(now)
+        actor_link_cutoff = _iso(
+            instant - timedelta(days=self.reputation_retention_days)
+        )
+        attempt_cutoff = _iso(instant - timedelta(days=1))
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            attempts = connection.execute(
+                "DELETE FROM actor_attempts WHERE attempted_at < ?",
+                (attempt_cutoff,),
+            ).rowcount
+            reputation = connection.execute(
+                "DELETE FROM contributor_reputation_events WHERE resolved_at < ?",
+                (actor_link_cutoff,),
+            ).rowcount
+            reports = connection.execute(
+                """
+                UPDATE reports SET actor_hash = 'retired:report:' || id
+                WHERE received_at < ? AND actor_hash NOT LIKE 'retired:%'
+                """,
+                (actor_link_cutoff,),
+            ).rowcount
+            confirmations = connection.execute(
+                """
+                UPDATE confirmations SET actor_hash = 'retired:confirmation:' || id
+                WHERE confirmed_at < ? AND actor_hash NOT LIKE 'retired:%'
+                """,
+                (actor_link_cutoff,),
+            ).rowcount
+        return ReportMaintenance(
+            attempts_removed=attempts,
+            reputation_events_removed=reputation,
+            report_actors_unlinked=reports,
+            confirmation_actors_unlinked=confirmations,
         )
 
     def reconcile_official_reputation(
