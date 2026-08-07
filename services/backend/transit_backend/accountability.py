@@ -16,6 +16,7 @@ from .outcomes import (
 from .report_store import ReportStore
 from .schedule_index import ScheduleIndex
 from .siri_store import SiriAuditStore
+from .sqlite_runtime import sqlite_connection
 
 RESOLVER_VERSION = "journey-resolver-v2"
 
@@ -237,10 +238,8 @@ class OutcomeStore:
                     "ALTER TABLE outcome_revisions ADD COLUMN direction_id INTEGER"
                 )
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=10)
-        connection.row_factory = sqlite3.Row
-        return connection
+    def _connect(self):
+        return sqlite_connection(self.path, timeout=10, row_factory=sqlite3.Row)
 
 
 class AccountabilityPipeline:

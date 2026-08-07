@@ -1,6 +1,5 @@
 import hashlib
 import hmac
-import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,6 +9,7 @@ from cryptography.fernet import Fernet
 
 from .models import JourneyAlertReceipt, JourneyAlertSubmission
 from .schedule_index import JourneyPointContext
+from .sqlite_runtime import sqlite_connection
 
 
 class AlertStoreError(RuntimeError):
@@ -522,8 +522,8 @@ class AlertStore:
                 "ON journey_alerts(status, next_attempt_at, send_at)"
             )
 
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.path, timeout=10)
+    def _connect(self):
+        return sqlite_connection(self.path, timeout=10)
 
 
 def _aware_utc(value: datetime) -> datetime:

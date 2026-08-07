@@ -1,5 +1,4 @@
 import json
-import sqlite3
 import zipfile
 from datetime import date, datetime, timedelta
 
@@ -17,6 +16,7 @@ from transit_backend.schedule_index import (
     _service_windows,
     build_schedule_index,
 )
+from transit_backend.sqlite_runtime import sqlite_connection
 
 
 def _write_source(path):
@@ -175,7 +175,8 @@ def test_monitoring_refs_require_an_available_index(tmp_path):
         index.monitoring_refs(["gtfs-stop-one"])
 
     legacy = tmp_path / "legacy.sqlite3"
-    sqlite3.connect(legacy).close()
+    with sqlite_connection(legacy):
+        pass
     with pytest.raises(ScheduleIndexError, match="rebuilt"):
         ScheduleIndex(legacy).journey_occurrences(
             datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
@@ -199,15 +200,15 @@ def test_invalid_archives_times_and_cross_midnight_windows_are_rejected(tmp_path
 
 
 def test_batching_time_and_stop_selection_helpers():
-    connection = sqlite3.connect(":memory:")
-    connection.execute("CREATE TABLE values_table(value INTEGER)")
-    assert _insert_batches(
-        connection,
-        "INSERT INTO values_table VALUES (?)",
-        ((value,) for value in range(5)),
-        batch_size=2,
-    ) == 5
-    assert connection.execute("SELECT COUNT(*) FROM values_table").fetchone()[0] == 5
+    with sqlite_connection(":memory:") as connection:
+        connection.execute("CREATE TABLE values_table(value INTEGER)")
+        assert _insert_batches(
+            connection,
+            "INSERT INTO values_table VALUES (?)",
+            ((value,) for value in range(5)),
+            batch_size=2,
+        ) == 5
+        assert connection.execute("SELECT COUNT(*) FROM values_table").fetchone()[0] == 5
 
     naive = datetime(2026, 8, 10, 8, 0)  # noqa: DTZ001 - verifies naive input handling
     assert _israel_time(naive).utcoffset().total_seconds() == 10_800

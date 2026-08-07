@@ -1,4 +1,3 @@
-import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -8,6 +7,7 @@ from cryptography.fernet import Fernet
 from transit_backend.schedule_index import ScheduledJourneyOccurrence
 from transit_backend.siri import SiriSnapshot, SiriStopVisit
 from transit_backend.siri_store import SiriAuditStore
+from transit_backend.sqlite_runtime import sqlite_connection
 
 NOW = datetime(2026, 8, 7, 9, tzinfo=UTC)
 
@@ -46,7 +46,7 @@ def _snapshot(*, payload=b"official xml", payload_hash="a" * 64) -> SiriSnapshot
 
 
 def _count(path, table):
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         return connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
 
@@ -168,7 +168,7 @@ def test_builds_targeted_official_evidence_from_visits_and_stop_health(tmp_path)
 
 def test_existing_health_store_is_migrated_to_targeted_refs(tmp_path) -> None:
     path = tmp_path / "legacy.sqlite3"
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.execute(
             """
             CREATE TABLE source_checks(
@@ -180,6 +180,6 @@ def test_existing_health_store_is_migrated_to_targeted_refs(tmp_path) -> None:
             """
         )
     SiriAuditStore(path)
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(source_checks)")}
     assert "requested_refs" in columns

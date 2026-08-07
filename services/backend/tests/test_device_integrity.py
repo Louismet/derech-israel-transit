@@ -1,5 +1,4 @@
 import base64
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -32,6 +31,7 @@ from transit_backend.models import (
     ReportSubmission,
     ReportType,
 )
+from transit_backend.sqlite_runtime import sqlite_connection
 
 NOW = datetime(2026, 8, 7, 5, 30, tzinfo=UTC)
 ACTOR_A = "a" * 64
@@ -105,7 +105,7 @@ def test_challenge_is_actor_bound_request_bound_single_use_and_expires(tmp_path)
         now=NOW,
     )
     assert len(challenge.challenge) == 43
-    with sqlite3.connect(store.path) as connection:
+    with sqlite_connection(store.path) as connection:
         persisted_binding = connection.execute(
             "SELECT body_hash FROM integrity_challenges WHERE id = ?",
             (challenge.id,),
@@ -382,7 +382,7 @@ def test_ios_key_store_hashes_identifiers_encrypts_receipts_and_prevents_transfe
     )
     assert repeated.registered_at == first.registered_at
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite_connection(store.path) as connection:
         row = connection.execute(
             "SELECT key_id_hash, actor_hash, receipt_encrypted FROM ios_app_attest_keys"
         ).fetchone()
@@ -410,7 +410,7 @@ def test_ios_key_store_hashes_identifiers_encrypts_receipts_and_prevents_transfe
         registration=replacement,
         now=NOW + timedelta(minutes=2),
     )
-    with sqlite3.connect(store.path) as connection:
+    with sqlite_connection(store.path) as connection:
         revoked = connection.execute(
             """
             SELECT receipt_encrypted, client_data_hash, receipt_created_at,
@@ -602,7 +602,7 @@ def test_ios_service_normalizes_apple_errors_and_missing_configuration(tmp_path)
 
 def test_legacy_challenge_database_is_migrated_for_ios_registration(tmp_path) -> None:
     path = tmp_path / "legacy.sqlite3"
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.executescript(
             """
             CREATE TABLE integrity_challenges (
@@ -697,7 +697,7 @@ def test_ios_risk_receipts_are_claimed_encrypted_and_refreshed_on_schedule(tmp_p
         receipt_expires_at=expires_at,
         now=refreshed_at,
     )
-    with sqlite3.connect(store.path) as connection:
+    with sqlite_connection(store.path) as connection:
         row = connection.execute(
             """
             SELECT receipt_encrypted, risk_metric, risk_attempt_count,
@@ -727,7 +727,7 @@ def test_ios_risk_receipts_are_claimed_encrypted_and_refreshed_on_schedule(tmp_p
         receipt_expires_at=expires_at,
         now=not_before,
     )
-    with sqlite3.connect(store.path) as connection:
+    with sqlite_connection(store.path) as connection:
         scheduled = connection.execute(
             """
             SELECT receipt_not_before, risk_next_assessment_at
@@ -812,7 +812,7 @@ def test_ios_risk_store_validates_leases_failures_and_encryption(tmp_path) -> No
         registration=registration,
         now=NOW,
     )
-    with sqlite3.connect(store.path) as connection:
+    with sqlite_connection(store.path) as connection:
         connection.execute(
             "UPDATE ios_app_attest_keys SET receipt_encrypted = ?",
             (b"corrupt",),
@@ -826,7 +826,7 @@ def test_ios_risk_store_validates_leases_failures_and_encryption(tmp_path) -> No
 
 def test_previous_ios_key_schema_is_extended_without_losing_rows(tmp_path) -> None:
     path = tmp_path / "previous.sqlite3"
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.executescript(
             """
             CREATE TABLE integrity_challenges (
@@ -855,7 +855,7 @@ def test_previous_ios_key_schema_is_extended_without_losing_rows(tmp_path) -> No
             """
         )
     store = DeviceIntegrityStore(path, actor_hash_key="server-secret-" * 4)
-    with sqlite3.connect(store.path) as connection:
+    with sqlite_connection(store.path) as connection:
         columns = {
             row[1] for row in connection.execute("PRAGMA table_info(ios_app_attest_keys)")
         }

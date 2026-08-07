@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from .outcomes import JourneyResolution, ResolvedOutcome
 from .schedule_index import ScheduledJourneyOccurrence
+from .sqlite_runtime import sqlite_connection
 
 ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
 MODEL_NAME = "hierarchical-operation-risk"
@@ -612,10 +613,8 @@ class PredictionAuditStore:
             for row in rows
         ]
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path)
-        connection.row_factory = sqlite3.Row
-        return connection
+    def _connect(self):
+        return sqlite_connection(self.path, row_factory=sqlite3.Row)
 
 
 def _features(record: JourneyResolution) -> dict[str, str | int]:

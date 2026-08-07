@@ -1,6 +1,5 @@
 import asyncio
 import json
-import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
@@ -20,6 +19,7 @@ from transit_backend.push_worker import (
 )
 from transit_backend.schedule_index import JourneyPointContext
 from transit_backend.siri import SiriLiveResult, SiriStopVisit
+from transit_backend.sqlite_runtime import sqlite_connection
 
 NOW = datetime(2026, 8, 7, 8, tzinfo=UTC)
 TOKEN = "ExpoPushToken[example-device-token-123456]"
@@ -179,7 +179,7 @@ def test_push_worker_marks_expo_ticket_results_without_logging_tokens(tmp_path) 
         "journeyPointId": "jp:2026-08-07:trip-18:1",
         "url": "derech:///",
     }
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         statuses = dict(connection.execute("SELECT id, status FROM journey_alerts"))
         failure = connection.execute(
             "SELECT failure_code FROM journey_alerts WHERE id = ?", (second.id,)
@@ -404,7 +404,7 @@ def test_push_receipt_is_checked_after_fifteen_minutes_and_audited(tmp_path) -> 
 
     assert run.provider_accepted == 1
     assert requested_receipts == [{"ids": ["receipt-ticket-1"]}]
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         row = connection.execute(
             "SELECT status, attempt_count, error_code FROM push_delivery_receipts"
         ).fetchone()
@@ -457,7 +457,7 @@ def test_device_not_registered_invalidates_other_pending_alerts_for_that_token(
 
     assert run.provider_rejected == 1
     assert run.invalidated_alerts == 1
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         statuses = dict(connection.execute("SELECT id, status FROM journey_alerts"))
         code = connection.execute(
             "SELECT error_code FROM push_delivery_receipts"
@@ -505,7 +505,7 @@ def test_missing_and_failed_receipt_checks_retry_without_duplicate_delivery(tmp_
     )
     assert missing.missing == 1
     assert store.due(now=accepted_at + timedelta(minutes=30)) == ()
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         status, attempts, error = connection.execute(
             "SELECT status, attempt_count, error_code FROM push_delivery_receipts"
         ).fetchone()
@@ -537,7 +537,7 @@ def test_alert_retention_removes_encrypted_token_before_receipt_audit(tmp_path) 
     )
 
     assert store.purge_expired(now=NOW + timedelta(days=8)) == (1, 0)
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM journey_alerts").fetchone()[0] == 0
         assert (
             connection.execute("SELECT COUNT(*) FROM push_delivery_receipts").fetchone()[0]
@@ -550,7 +550,7 @@ def test_alert_retention_removes_encrypted_token_before_receipt_audit(tmp_path) 
 
 def test_existing_alert_database_is_migrated_for_receipts_and_token_hashes(tmp_path) -> None:
     path = tmp_path / "legacy-alerts.sqlite3"
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.executescript(
             """
             CREATE TABLE journey_alerts(
@@ -575,7 +575,7 @@ def test_existing_alert_database_is_migrated_for_receipts_and_token_hashes(tmp_p
 
     _store(path)
 
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(journey_alerts)")}
         receipt_table = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' "
@@ -698,7 +698,7 @@ def test_temporary_push_failure_uses_exponential_retry_then_delivers(tmp_path) -
     )
 
     assert delivered[0].ticket_id == "recovered-ticket"
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         status, attempts, error, token_length = connection.execute(
             """
             SELECT status, delivery_attempt_count, failure_code,
@@ -720,7 +720,7 @@ def test_permanent_push_failure_and_expired_window_erase_tokens(tmp_path) -> Non
     )
     with pytest.raises(httpx.HTTPStatusError):
         deliver_due_alerts(rejected, client, now=NOW + timedelta(minutes=25))
-    with sqlite3.connect(rejected_path) as connection:
+    with sqlite_connection(rejected_path) as connection:
         rejected_row = connection.execute(
             "SELECT status, failure_code, length(push_token_ciphertext) FROM journey_alerts"
         ).fetchone()
@@ -731,7 +731,7 @@ def test_permanent_push_failure_and_expired_window_erase_tokens(tmp_path) -> Non
     expired.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
     assert expired.expire_delivery_windows(now=NOW + timedelta(minutes=59)) == 0
     assert expired.expire_delivery_windows(now=NOW + timedelta(minutes=60)) == 1
-    with sqlite3.connect(expired_path) as connection:
+    with sqlite_connection(expired_path) as connection:
         expired_row = connection.execute(
             "SELECT status, failure_code, length(push_token_ciphertext) FROM journey_alerts"
         ).fetchone()

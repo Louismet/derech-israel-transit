@@ -17,6 +17,7 @@ from .models import (
 from .outcomes import JourneyResolution, PassengerReportEvidence
 from .reporting import ReportDecision
 from .schedule_index import JourneyPointContext
+from .sqlite_runtime import sqlite_connection
 
 
 class ReportStoreError(RuntimeError):
@@ -768,10 +769,12 @@ class ReportStore:
                 "ON reports(report_type, occurred_at, route_id, stop_id)"
             )
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=10)
-        connection.execute("PRAGMA foreign_keys=ON")
-        return connection
+    def _connect(self):
+        return sqlite_connection(
+            self.path,
+            timeout=10,
+            pragmas=("PRAGMA foreign_keys=ON",),
+        )
 
 
 def _aware_utc(value: datetime) -> datetime:

@@ -1,4 +1,3 @@
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from transit_backend.apple_app_attest import VerifiedAppAttestRegistration
@@ -9,6 +8,7 @@ from transit_backend.apple_app_attest_risk import (
 )
 from transit_backend.apple_app_attest_risk_worker import _retry_at, run_once
 from transit_backend.device_integrity import DeviceIntegrityStore, DueIosRiskAssessment
+from transit_backend.sqlite_runtime import sqlite_connection
 
 NOW = datetime(2026, 8, 7, 5, 30, tzinfo=UTC)
 ACTOR_A = "a" * 64
@@ -76,7 +76,7 @@ def test_worker_records_metrics_and_keeps_failures_out_of_report_strength(tmp_pa
     assert failed.requested == failed.failed == 1
     assert failed.succeeded == 0
     assert failed.maximum_metric is None
-    with sqlite3.connect(store.path) as connection:
+    with sqlite_connection(store.path) as connection:
         rows = connection.execute(
             """
             SELECT risk_metric, risk_last_error, assertion_counter

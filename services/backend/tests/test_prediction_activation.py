@@ -1,5 +1,4 @@
 import json
-import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -17,6 +16,7 @@ from transit_backend.prediction_shadow import (
     PredictionAuditStore,
     ShadowJourneyPrediction,
 )
+from transit_backend.sqlite_runtime import sqlite_connection
 
 NOW = datetime(2026, 8, 7, 8, tzinfo=UTC)
 
@@ -156,7 +156,7 @@ def test_activation_rejects_invalid_inputs_failed_global_gate_and_parallel_model
     with pytest.raises(PredictionActivationError, match="mode does not match"):
         store.activate("route-18", "rail", audit_id=first_audit)
 
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.execute(
             "UPDATE operation_backtests SET gates_json = ? WHERE id = ?",
             (json.dumps({"minimumResolvedOccurrences": False}), first_audit),

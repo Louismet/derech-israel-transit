@@ -1,5 +1,4 @@
 import hashlib
-import sqlite3
 import threading
 import time
 from collections import defaultdict, deque
@@ -11,6 +10,7 @@ from typing import Any
 import httpx
 
 from .models import Coordinate, PlaceSearchItem, PlaceSearchResponse
+from .sqlite_runtime import sqlite_connection
 
 GOOGLE_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
 ISRAEL_VIEWPORT = {
@@ -159,8 +159,8 @@ class GooglePlacesGateway:
                 """
             )
 
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.path, timeout=10)
+    def _connect(self):
+        return sqlite_connection(self.path, timeout=10)
 
 
 def _normalize_query(query: str) -> str:

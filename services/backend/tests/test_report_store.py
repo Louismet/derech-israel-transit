@@ -1,4 +1,3 @@
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -20,6 +19,7 @@ from transit_backend.report_store import (
 )
 from transit_backend.reporting import evaluate_report
 from transit_backend.schedule_index import JourneyPointContext
+from transit_backend.sqlite_runtime import sqlite_connection
 
 NOW = datetime.now(UTC)
 ACTOR_A = "a" * 64
@@ -99,7 +99,7 @@ def test_persists_only_bucketed_location_and_hashed_actor(tmp_path) -> None:
 
     assert receipt.accepted is True
     assert receipt.proximityBucket == "0-50"
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         row = connection.execute(
             "SELECT actor_hash, proximity_bucket, horizontal_accuracy_meters FROM reports"
         ).fetchone()
@@ -136,7 +136,7 @@ def test_rejected_report_is_not_persisted(tmp_path) -> None:
     store = ReportStore(path, actor_hash_key="server-secret-" * 4)
     report = _submission(horizontalAccuracyMeters=500)
     receipt = store.submit(report, _decision(report), actor_token=ACTOR_A, received_at=NOW)
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         count = connection.execute("SELECT COUNT(*) FROM reports").fetchone()[0]
         attempts = connection.execute("SELECT COUNT(*) FROM actor_attempts").fetchone()[0]
     assert receipt.accepted is False
@@ -275,7 +275,7 @@ def test_strong_report_requires_attested_reporter_confirmers_and_verified_histor
         device_attested=True,
     )
     reporter_hash = store.hash_actor_token(ACTOR_A)
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.executemany(
             """
             INSERT INTO contributor_reputation_events(
@@ -316,7 +316,7 @@ def test_strong_report_requires_attested_reporter_confirmers_and_verified_histor
         store.hash_actor_token(actor)
         for actor in (ACTOR_B, ACTOR_C)
     )
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.executemany(
             """
             INSERT INTO contributor_reputation_events(
@@ -404,7 +404,7 @@ def test_maintenance_unlinks_old_actors_without_deleting_evidence(tmp_path) -> N
     )
     store.reconcile_official_reputation((_resolution(),), resolved_at=NOW)
     old = (NOW - timedelta(days=31)).isoformat()
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.execute("UPDATE reports SET received_at = ?", (old,))
         connection.execute("UPDATE confirmations SET confirmed_at = ?", (old,))
         connection.execute("UPDATE actor_attempts SET attempted_at = ?", (old,))
@@ -421,7 +421,7 @@ def test_maintenance_unlinks_old_actors_without_deleting_evidence(tmp_path) -> N
     assert result.confirmation_actors_unlinked == 1
     assert result.changed_count == 6
     assert store.evidence_for_journey("jp:2026-08-07:trip-18")[0].agreeing_confirmations == 1
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         report_actor = connection.execute("SELECT actor_hash FROM reports").fetchone()[0]
         confirmation_actor = connection.execute(
             "SELECT actor_hash FROM confirmations"
@@ -444,7 +444,7 @@ def test_maintenance_keeps_current_actor_links_and_attempts(tmp_path) -> None:
     result = store.maintain(now=NOW)
 
     assert result.changed_count == 0
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         actor_hash = connection.execute("SELECT actor_hash FROM reports").fetchone()[0]
         attempts = connection.execute("SELECT COUNT(*) FROM actor_attempts").fetchone()[0]
     assert actor_hash == store.hash_actor_token(ACTOR_A)
@@ -484,7 +484,7 @@ def test_reputation_uses_only_later_official_truth_and_one_event_per_journey(tmp
     assert reporter.verified_accuracy_percent == 100
     assert reporter.status == "learning"
     assert reporter.history_eligible is False
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         assert connection.execute(
             "SELECT COUNT(*) FROM contributor_reputation_events"
         ).fetchone()[0] == 3
@@ -507,7 +507,7 @@ def test_existing_report_store_backfills_journey_key(tmp_path) -> None:
     store = ReportStore(path, actor_hash_key="server-secret-" * 4)
     report = _submission()
     receipt = store.submit(report, _decision(report), actor_token=ACTOR_A, received_at=NOW)
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.execute("DROP INDEX reports_journey_key_idx")
         connection.execute("UPDATE reports SET journey_key = NULL")
 
@@ -566,7 +566,7 @@ def test_issue_evidence_keeps_public_stop_context_and_independent_counts(tmp_pat
 
 def test_previous_report_schema_is_migrated_for_public_stop_context(tmp_path) -> None:
     path = tmp_path / "previous.sqlite3"
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         connection.execute(
             """
             CREATE TABLE reports(
@@ -591,6 +591,6 @@ def test_previous_report_schema_is_migrated_for_public_stop_context(tmp_path) ->
 
     ReportStore(path, actor_hash_key="server-secret-" * 4)
 
-    with sqlite3.connect(path) as connection:
+    with sqlite_connection(path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(reports)")}
     assert {"stop_id", "route_id", "mode", "stop_latitude", "stop_longitude"} <= columns

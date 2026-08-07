@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from .config import get_settings
 from .feed_sync import CURRENT_ARCHIVE
+from .sqlite_runtime import sqlite_connection
 
 INDEX_FILE = "schedule-index.sqlite3"
 INDEX_METADATA_FILE = "schedule-index.json"
@@ -599,10 +600,12 @@ class ScheduleIndex:
             for row in rows
         ]
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
-        connection.row_factory = sqlite3.Row
-        return connection
+    def _connect(self):
+        return sqlite_connection(
+            f"file:{self.path}?mode=ro",
+            uri=True,
+            row_factory=sqlite3.Row,
+        )
 
     def _map_point(
         self,

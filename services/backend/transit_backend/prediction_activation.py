@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .outcomes import JourneyResolution, ResolvedOutcome
 from .prediction_shadow import PredictionAuditStore
+from .sqlite_runtime import sqlite_connection
 
 ALLOWED_MODES = {"bus", "rail", "light_rail"}
 CONFIRMED_CURRENT_STATES = {"live", "confirmed", "likely_not_arriving"}
@@ -546,11 +547,13 @@ class PredictionActivationStore:
                 """
             )
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=10)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys=ON")
-        return connection
+    def _connect(self):
+        return sqlite_connection(
+            self.path,
+            timeout=10,
+            row_factory=sqlite3.Row,
+            pragmas=("PRAGMA foreign_keys=ON",),
+        )
 
 
 def _activation_metrics(

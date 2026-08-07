@@ -1,7 +1,6 @@
 import base64
 import hashlib
 import hmac
-import sqlite3
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -29,6 +28,7 @@ from .models import (
     ReportConfirmationSubmission,
     ReportSubmission,
 )
+from .sqlite_runtime import sqlite_connection
 
 PLAY_INTEGRITY_SCOPE = "https://www.googleapis.com/auth/playintegrity"
 
@@ -526,11 +526,12 @@ class DeviceIntegrityStore:
                 "Apple risk assessment key was not active"
             )
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=30)
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA foreign_keys=ON")
-        return connection
+    def _connect(self):
+        return sqlite_connection(
+            self.path,
+            timeout=30,
+            pragmas=("PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON"),
+        )
 
     def _initialize(self) -> None:
         with self._connect() as connection:

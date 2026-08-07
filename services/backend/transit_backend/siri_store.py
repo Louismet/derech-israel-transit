@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 from .outcomes import OfficialJourneyEvidence
 from .schedule_index import ScheduledJourneyOccurrence
 from .siri import SiriSnapshot, SiriStopVisit
+from .sqlite_runtime import sqlite_connection
 
 SIRI_AUDIT_FILE = "siri-audit.sqlite3"
 
@@ -322,10 +323,12 @@ class SiriAuditStore:
                     "ALTER TABLE source_checks ADD COLUMN requested_refs TEXT NOT NULL DEFAULT '[]'"
                 )
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=10)
-        connection.execute("PRAGMA foreign_keys=ON")
-        return connection
+    def _connect(self):
+        return sqlite_connection(
+            self.path,
+            timeout=10,
+            pragmas=("PRAGMA foreign_keys=ON",),
+        )
 
     def _purge_raw_payloads(self, connection: sqlite3.Connection, now: datetime) -> int:
         cutoff = _aware_utc(now) - timedelta(days=self.raw_retention_days)
