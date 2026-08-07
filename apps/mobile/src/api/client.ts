@@ -26,6 +26,7 @@ import type {
   SourceCapability,
   StopDeparturesResponse,
   StopSearchResponse,
+  TransitDirectionId,
 } from '@derech/contracts';
 import { fetch } from 'expo/fetch';
 
@@ -246,9 +247,20 @@ export const api = {
     return request<RouteSearchResponse>(`/v1/routes/search?${params}`, { signal });
   },
 
-  async reliability(lineId: string, signal?: AbortSignal): Promise<ReliabilitySummary> {
-    if (!API_URL) return fixtureReliabilityFor(lineId);
-    return request<ReliabilitySummary>(`/v1/reliability/${encodeURIComponent(lineId)}`, { signal });
+  async reliability(
+    lineId: string,
+    directionId?: TransitDirectionId,
+    signal?: AbortSignal,
+  ): Promise<ReliabilitySummary> {
+    if (!API_URL) return fixtureReliabilityFor(lineId, directionId);
+    const params = new URLSearchParams();
+    if (directionId !== undefined) params.set('directionId', String(directionId));
+    const serializedParams = params.toString();
+    const query = serializedParams ? `?${serializedParams}` : '';
+    return request<ReliabilitySummary>(
+      `/v1/reliability/${encodeURIComponent(lineId)}${query}`,
+      { signal },
+    );
   },
 
   async operatorReliability(signal?: AbortSignal): Promise<OperatorReliabilitySummary> {

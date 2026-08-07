@@ -198,6 +198,21 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
         "color": "#6D3FD1",
     }
     assert index.route_detail("missing") is None
+    with sqlite_connection(result.path) as connection:
+        connection.executemany(
+            "INSERT INTO trips VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                ("bus-extra", "bus", "weekday", "מרכז העיר", 0, 1),
+                ("bus-return-1", "bus", "weekday", "מסוף מערב", 1, 1),
+                ("bus-return-2", "bus", "weekday", "מסוף מערב", 1, 1),
+                ("bus-return-alt", "bus", "weekday", "יעד חלופי", 1, 1),
+            ),
+        )
+    assert index.route_directions("bus") == [
+        {"directionId": 0, "label": "מרכז העיר"},
+        {"directionId": 1, "label": "מסוף מערב"},
+    ]
+    assert index.route_directions("missing") == []
     context = index.journey_point_context(points[0]["arrivals"][0]["journeyPointId"])
     assert context.stop_id == "near"
     assert context.stop_code == "100"

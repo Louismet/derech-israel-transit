@@ -71,6 +71,32 @@ describe('fixture navigation planning', () => {
     expect(measured.byWeekday?.every(
       (weekday) => weekday.measurementStatus === 'eligible',
     )).toBe(true);
+    expect(measured.availableDirections).toHaveLength(2);
+    const directionZero = fixtureReliabilityFor('route-480', 0);
+    const directionOne = fixtureReliabilityFor('route-480', 1);
+    expect(directionZero).toMatchObject({
+      selectedDirectionId: 0,
+      selectedDirectionLabel: 'ירושלים — התחנה המרכזית',
+      sampleSize: 632,
+    });
+    expect(directionOne).toMatchObject({
+      selectedDirectionId: 1,
+      selectedDirectionLabel: 'תל אביב — מסוף ארלוזורוב',
+      sampleSize: 616,
+    });
+    expect(directionZero.metrics[0].value).not.toBe(directionOne.metrics[0].value);
+    expect(directionZero.byWeekday?.reduce(
+      (total, weekday) => total + weekday.sampleSize,
+      0,
+    )).toBe(directionZero.sampleSize);
+    expect(directionOne.byWeekday?.reduce(
+      (total, weekday) => total + weekday.sampleSize,
+      0,
+    )).toBe(directionOne.sampleSize);
+    expect(directionZero.delayDistribution?.buckets.reduce(
+      (total, bucket) => total + bucket.count,
+      0,
+    )).toBe(directionZero.delayDistribution?.sampleSize);
     expect(learning).toMatchObject({
       lineId: 'route-66',
       lineLabel: '66',

@@ -333,6 +333,13 @@ export interface WeekdayReliability {
   measurementStatus: 'learning' | 'eligible';
 }
 
+export type TransitDirectionId = 0 | 1;
+
+export interface ReliabilityDirectionOption {
+  directionId: TransitDirectionId;
+  label: string;
+}
+
 export interface ReliabilitySummary {
   lineId: string;
   lineLabel: string;
@@ -340,6 +347,9 @@ export interface ReliabilitySummary {
   mode: Exclude<TransitMode, 'walk'>;
   periodLabel: string;
   comparisonPeriodLabel?: string;
+  availableDirections?: ReliabilityDirectionOption[];
+  selectedDirectionId?: TransitDirectionId | null;
+  selectedDirectionLabel?: string;
   sampleSize: number;
   coveragePercent: number;
   measurementStatus?: 'learning' | 'eligible';

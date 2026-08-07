@@ -355,8 +355,12 @@ def navigation_plan() -> dict:
     }
 
 
-def reliability(line_id: str) -> dict:
-    return {
+def reliability(line_id: str, *, direction_id: int | None = None) -> dict:
+    directions = [
+        {"directionId": 0, "label": "ירושלים — התחנה המרכזית"},
+        {"directionId": 1, "label": "תל אביב — מסוף ארלוזורוב"},
+    ]
+    payload = {
         "lineId": line_id,
         "lineLabel": "480",
         "operator": "אגד",
@@ -415,6 +419,110 @@ def reliability(line_id: str) -> dict:
             {"weekday": 4, "observedPercent": 94.6, "medianDelayMinutes": 4.7, "coveragePercent": 96.9, "sampleSize": 196, "measurementStatus": "eligible"},
             {"weekday": 5, "observedPercent": 96.1, "medianDelayMinutes": 3.2, "coveragePercent": 97.2, "sampleSize": 176, "measurementStatus": "eligible"},
             {"weekday": 6, "observedPercent": 97.3, "medianDelayMinutes": 2.4, "coveragePercent": 94.4, "sampleSize": 72, "measurementStatus": "eligible"},
+        ],
+        "availableDirections": directions,
+        "selectedDirectionId": direction_id,
+    }
+    if direction_id is None:
+        return payload
+    selected = next(
+        (item for item in directions if item["directionId"] == direction_id),
+        None,
+    )
+    if selected is None:
+        return payload
+    profiles = {
+        0: {
+            "sampleSize": 632,
+            "coveragePercent": 97.1,
+            "operation": 96.2,
+            "delay": 3.4,
+            "ghosts": 7,
+            "full": 10,
+            "delayCounts": (30, 235, 160, 88, 35, 12),
+            "hours": ((7, 97, 2.7), (8, 95, 4.1), (9, 96, 3.5), (16, 97, 3.2), (17, 93, 5.1), (18, 94, 4.8)),
+            "weekdays": (
+                (0, 97.0, 3.0, 98.0, 100),
+                (1, 96.2, 3.3, 97.1, 104),
+                (2, 95.4, 4.0, 96.9, 103),
+                (3, 94.8, 4.6, 96.1, 102),
+                (4, 96.0, 3.5, 97.0, 100),
+                (5, 97.2, 2.8, 98.0, 88),
+                (6, 98.0, 2.1, 94.3, 35),
+            ),
+        },
+        1: {
+            "sampleSize": 616,
+            "coveragePercent": 95.6,
+            "operation": 91.9,
+            "delay": 5.3,
+            "ghosts": 10,
+            "full": 13,
+            "delayCounts": (32, 141, 144, 136, 69, 22),
+            "hours": ((7, 94, 3.8), (8, 87, 8.1), (9, 90, 6.7), (16, 93, 5.9), (17, 85, 10.4), (18, 86, 9.8)),
+            "weekdays": (
+                (0, 93.8, 4.7, 96.9, 96),
+                (1, 93.2, 5.0, 95.9, 98),
+                (2, 90.9, 6.6, 95.0, 101),
+                (3, 88.5, 7.8, 95.0, 100),
+                (4, 93.1, 5.9, 96.9, 96),
+                (5, 95.0, 3.6, 96.6, 88),
+                (6, 96.6, 2.7, 94.6, 37),
+            ),
+        },
+    }
+    profile = profiles[direction_id]
+    delay_count = sum(profile["delayCounts"])
+    bucket_labels = (
+        ("early", "הקדימה ביותר מדקה"),
+        ("near_schedule", "מדקה לפני עד 2 דקות אחרי"),
+        ("delay_2_5", "2–5 דקות אחרי"),
+        ("delay_5_10", "5–10 דקות אחרי"),
+        ("delay_10_20", "10–20 דקות אחרי"),
+        ("delay_over_20", "יותר מ־20 דקות אחרי"),
+    )
+    return {
+        **payload,
+        "sampleSize": profile["sampleSize"],
+        "coveragePercent": profile["coveragePercent"],
+        "selectedDirectionLabel": selected["label"],
+        "metrics": [
+            {"label": "נסיעות שנצפו", "value": profile["operation"], "unit": "percent", "trend": 1.2, "trendDirection": "higher_is_better"},
+            {"label": "איחור חציוני", "value": profile["delay"], "unit": "minutes", "trend": 0.6, "trendDirection": "lower_is_better"},
+            {"label": "מועמדות לרפאים", "value": profile["ghosts"], "unit": "count"},
+            {"label": "דיווחי עומס מלא", "value": profile["full"], "unit": "count"},
+        ],
+        "delayDistribution": {
+            **payload["delayDistribution"],
+            "sampleSize": delay_count,
+            "buckets": [
+                {
+                    "id": bucket_id,
+                    "label": label,
+                    "count": count,
+                    "percent": round(count / delay_count * 100, 1),
+                }
+                for (bucket_id, label), count in zip(
+                    bucket_labels,
+                    profile["delayCounts"],
+                    strict=True,
+                )
+            ],
+        },
+        "byHour": [
+            {"hour": hour, "observedPercent": observed, "medianDelayMinutes": delay}
+            for hour, observed, delay in profile["hours"]
+        ],
+        "byWeekday": [
+            {
+                "weekday": weekday,
+                "observedPercent": observed,
+                "medianDelayMinutes": delay,
+                "coveragePercent": coverage,
+                "sampleSize": sample_size,
+                "measurementStatus": "eligible",
+            }
+            for weekday, observed, delay, coverage, sample_size in profile["weekdays"]
         ],
     }
 

@@ -1,4 +1,9 @@
-import type { RouteSearchItem, SourceCapability, TransitMode } from '@derech/contracts';
+import type {
+  RouteSearchItem,
+  SourceCapability,
+  TransitDirectionId,
+  TransitMode,
+} from '@derech/contracts';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { type ColorValue, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
@@ -30,6 +35,7 @@ import {
 } from './view-model';
 import { AreaAccountability } from './area-accountability';
 import { DelayDistributionSection } from './delay-distribution-section';
+import { DirectionReliabilityFilter } from './direction-reliability-filter';
 import { OperatorReliabilitySection } from './operator-reliability-section';
 import { WeekdayReliabilitySection } from './weekday-reliability-section';
 
@@ -40,6 +46,10 @@ export function ReliabilityScreen() {
     routeId: string;
   }>();
   const [routeSearchText, setRouteSearchText] = useState('');
+  const [directionSelection, setDirectionSelection] = useState<{
+    routeId: string;
+    directionId: TransitDirectionId;
+  }>();
   const routeSearchTerm = useDebouncedValue(
     routeSearchText.trim().replace(/\s+/g, ' '),
     250,
@@ -53,7 +63,18 @@ export function ReliabilityScreen() {
     ? selection.routeId
     : undefined;
   const routeId = locallySelectedRouteId ?? params.routeId ?? routeOptions[0]?.routeId;
-  const query = useReliability(routeId);
+  const selectedDirectionId = directionSelection?.routeId === routeId
+    ? directionSelection.directionId
+    : undefined;
+  const allDirectionsQuery = useReliability(routeId);
+  const directionQuery = useReliability(
+    routeId,
+    selectedDirectionId,
+    selectedDirectionId !== undefined,
+  );
+  const query = selectedDirectionId === undefined
+    ? allDirectionsQuery
+    : directionQuery;
   const issues = useIssuePatterns(routeId);
   const nationalIssues = useNationalIssuePatterns();
   const operatorReliability = useOperatorReliability();
@@ -70,6 +91,7 @@ export function ReliabilityScreen() {
         updatedAt={Math.max(
           nearby.dataUpdatedAt,
           query.dataUpdatedAt,
+          allDirectionsQuery.dataUpdatedAt,
           issues.dataUpdatedAt,
           nationalIssues.dataUpdatedAt,
           operatorReliability.dataUpdatedAt,
@@ -257,6 +279,15 @@ export function ReliabilityScreen() {
       {issues.error && !issues.data ? <ErrorState message={issues.error.message} retry={() => void issues.refetch()} /> : null}
       {data ? (
         <>
+          <DirectionReliabilityFilter
+            directions={allDirectionsQuery.data?.availableDirections ?? data.availableDirections ?? []}
+            selectedDirectionId={selectedDirectionId}
+            onSelect={(directionId) => setDirectionSelection(
+              directionId === undefined || !routeId
+                ? undefined
+                : { routeId, directionId },
+            )}
+          />
           <SectionCard eyebrow={`${data.operator} · ${data.periodLabel}`}>
             <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' }}>
               <View>
@@ -361,6 +392,11 @@ export function ReliabilityScreen() {
               <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
                 דיווח יחיד לעולם לא יוצר דפוס. אירועים חוזרים נספרים רק פעם אחת לכל רכב ותחנה.
               </Text>
+              {selectedDirectionId !== undefined ? (
+                <Text selectable style={{ color: colors.amber, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+                  דפוסי דיווחי הנוסעים מוצגים כרגע לכל כיווני הקו. הסינון לפי כיוון חל על מדדי ההפעלה והאיחור שמעל.
+                </Text>
+              ) : null}
             </SectionCard>
           ) : null}
         </>

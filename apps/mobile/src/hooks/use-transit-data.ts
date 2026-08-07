@@ -4,6 +4,7 @@ import type {
   NavigationPlanRequest,
   ReportConfirmationSubmission,
   ReportSubmission,
+  TransitDirectionId,
 } from '@derech/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -101,11 +102,15 @@ export function useRouteSearch(query?: string) {
   });
 }
 
-export function useReliability(lineId?: string) {
+export function useReliability(
+  lineId?: string,
+  directionId?: TransitDirectionId,
+  enabled = true,
+) {
   return useQuery({
-    queryKey: ['reliability', lineId],
-    queryFn: ({ signal }) => api.reliability(lineId!, signal),
-    enabled: Boolean(lineId),
+    queryKey: ['reliability', lineId, directionId ?? 'all'],
+    queryFn: ({ signal }) => api.reliability(lineId!, directionId, signal),
+    enabled: Boolean(lineId) && enabled,
     staleTime: 5 * 60_000,
     meta: { persist: true },
   });

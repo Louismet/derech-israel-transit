@@ -769,19 +769,47 @@ async def plan_route(request: NavigationPlanRequest) -> dict:
 
 
 @app.get("/v1/reliability/{line_id}")
-def line_reliability(line_id: str = Path(min_length=1, max_length=128)) -> dict:
+def line_reliability(
+    line_id: str = Path(min_length=1, max_length=128),
+    direction_id: int | None = Query(
+        default=None,
+        alias="directionId",
+        ge=0,
+        le=1,
+    ),
+) -> dict:
     if outcome_store is not None:
         end = datetime.now(UTC)
         current_start = end - timedelta(days=_RELIABILITY_PERIOD_DAYS)
         previous_start = current_start - timedelta(days=_RELIABILITY_PERIOD_DAYS)
-        current_records = outcome_store.latest(current_start, end, route_id=line_id)
-        if not current_records:
-            return _unmeasured_route_reliability(line_id)
-        previous_records = outcome_store.latest(
+        all_current_records = outcome_store.latest(current_start, end, route_id=line_id)
+        if not all_current_records:
+            return _unmeasured_route_reliability(line_id, direction_id=direction_id)
+        all_previous_records = outcome_store.latest(
             previous_start,
             current_start,
             route_id=line_id,
         )
+        directions = _reliability_directions(
+            line_id,
+            all_current_records + all_previous_records,
+        )
+        if direction_id is not None and not any(
+            item["directionId"] == direction_id for item in directions
+        ):
+            raise HTTPException(
+                status_code=404,
+                detail="הכיוון לא נמצא בלוח הזמנים או במדגם של הקו",
+            )
+        current_records = _records_for_direction(all_current_records, direction_id)
+        previous_records = _records_for_direction(all_previous_records, direction_id)
+        if not current_records:
+            route = _route_from_resolution(all_current_records[0])
+            return _with_direction_context(
+                _learning_reliability(route),
+                directions,
+                direction_id,
+            )
         current = _route_reliability_period(current_records)
         weekdays = aggregate_reliability_by_weekday(
             current_records,
@@ -830,7 +858,7 @@ def line_reliability(line_id: str = Path(min_length=1, max_length=128)) -> dict:
                 ),
                 trendDirection="lower_is_better",
             )
-        return {
+        response = {
             "lineId": line_id,
             "lineLabel": current_records[0].route_label,
             "operator": current_records[0].operator_name,
@@ -887,10 +915,96 @@ def line_reliability(line_id: str = Path(min_length=1, max_length=128)) -> dict:
                 for item in weekdays
             ],
         }
+        return _with_direction_context(response, directions, direction_id)
     if settings.schedule_index_enabled:
-        return _unmeasured_route_reliability(line_id)
+        return _unmeasured_route_reliability(line_id, direction_id=direction_id)
     route = fixture_route_detail(line_id)
-    return _learning_reliability(route) if route else reliability(line_id)
+    return (
+        _learning_reliability_with_fixture_directions(route, direction_id)
+        if route
+        else reliability(line_id, direction_id=direction_id)
+    )
+
+
+def _records_for_direction(
+    records: tuple[JourneyResolution, ...],
+    direction_id: int | None,
+) -> tuple[JourneyResolution, ...]:
+    if direction_id is None:
+        return records
+    return tuple(record for record in records if record.direction_id == direction_id)
+
+
+def _route_from_resolution(record: JourneyResolution) -> dict:
+    return {
+        "routeId": record.route_id,
+        "lineLabel": record.route_label,
+        "operatorName": record.operator_name,
+        "mode": record.mode,
+    }
+
+
+def _reliability_directions(
+    route_id: str,
+    records: tuple[JourneyResolution, ...],
+) -> list[dict]:
+    labels: dict[int, str] = {}
+    if settings.schedule_index_enabled:
+        try:
+            index = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE)
+            labels.update(
+                (item["directionId"], item["label"])
+                for item in index.route_directions(route_id)
+            )
+        except (AttributeError, ScheduleIndexError) as error:
+            LOGGER.warning("Could not load official route directions: %s", error)
+    for record in records:
+        if record.direction_id in (0, 1):
+            labels.setdefault(record.direction_id, f"כיוון {record.direction_id + 1}")
+    return [
+        {"directionId": direction_id, "label": labels[direction_id]}
+        for direction_id in sorted(labels)
+    ]
+
+
+def _fixture_directions(route: dict) -> list[dict]:
+    return [
+        {"directionId": direction_id, "label": label}
+        for direction_id, label in enumerate(route.get("destinations", [])[:2])
+    ]
+
+
+def _with_direction_context(
+    payload: dict,
+    directions: list[dict],
+    direction_id: int | None,
+) -> dict:
+    selected = next(
+        (item for item in directions if item["directionId"] == direction_id),
+        None,
+    )
+    return {
+        **payload,
+        "availableDirections": directions,
+        "selectedDirectionId": direction_id,
+        **({"selectedDirectionLabel": selected["label"]} if selected else {}),
+    }
+
+
+def _learning_reliability_with_fixture_directions(
+    route: dict,
+    direction_id: int | None,
+) -> dict:
+    directions = _fixture_directions(route)
+    if direction_id is not None and not any(
+        item["directionId"] == direction_id for item in directions
+    ):
+        raise HTTPException(status_code=404, detail="הכיוון לא נמצא בקו הזה")
+    return _with_direction_context(
+        _learning_reliability(route),
+        directions,
+        direction_id,
+    )
 
 
 def _route_reliability_period(
@@ -1127,16 +1241,35 @@ def _operator_average_delay_minutes(item: OperatorReliabilityAggregate) -> float
     )
 
 
-def _unmeasured_route_reliability(route_id: str) -> dict:
+def _unmeasured_route_reliability(
+    route_id: str,
+    *,
+    direction_id: int | None = None,
+) -> dict:
     if not settings.schedule_index_enabled:
         raise HTTPException(status_code=404, detail="אין עדיין מדגם אמינות לקו הזה")
     try:
-        route = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE).route_detail(route_id)
+        index = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE)
+        route = index.route_detail(route_id)
+        direction_loader = getattr(index, "route_directions", None)
+        directions = (
+            direction_loader(route_id)
+            if route is not None and callable(direction_loader)
+            else _fixture_directions(route or {})
+        )
     except ScheduleIndexError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     if route is None:
         raise HTTPException(status_code=404, detail="הקו לא נמצא בלוח הזמנים הרשמי")
-    return _learning_reliability(route)
+    if direction_id is not None and not any(
+        item["directionId"] == direction_id for item in directions
+    ):
+        raise HTTPException(status_code=404, detail="הכיוון לא נמצא בלוח הזמנים הרשמי")
+    return _with_direction_context(
+        _learning_reliability(route),
+        directions,
+        direction_id,
+    )
 
 
 def _learning_reliability(route: dict) -> dict:

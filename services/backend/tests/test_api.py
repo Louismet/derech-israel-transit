@@ -1270,6 +1270,16 @@ def test_indexed_route_search_and_empty_reliability_are_official_not_fixture(
         def route_detail(self, route_id):
             return route if route_id == "route-18" else None
 
+        def route_directions(self, route_id):
+            return (
+                [
+                    {"directionId": 0, "label": "מרכז העיר"},
+                    {"directionId": 1, "label": "התחנה המרכזית"},
+                ]
+                if route_id == "route-18"
+                else []
+            )
+
     monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
     monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
     monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
@@ -1300,6 +1310,11 @@ def test_indexed_route_search_and_empty_reliability_are_official_not_fixture(
         "measurementStatus": "learning",
         "unknownCount": 0,
         "conflictingCount": 0,
+        "availableDirections": [
+            {"directionId": 0, "label": "מרכז העיר"},
+            {"directionId": 1, "label": "התחנה המרכזית"},
+        ],
+        "selectedDirectionId": None,
         "metrics": [
             {"label": "נסיעות שפעלו מתוך המדגם שנפתר", "value": None, "unit": "percent"},
             {"label": "איחור חציוני שנצפה", "value": None, "unit": "minutes"},
@@ -1611,6 +1626,11 @@ def test_reliability_is_available_but_unconfigured_reports_are_not_discarded() -
     reliability = client.get("/v1/reliability/480")
     assert reliability.status_code == 200
     assert reliability.json()["coveragePercent"] > 90
+    direction = client.get("/v1/reliability/480?directionId=1")
+    assert direction.status_code == 200
+    assert direction.json()["selectedDirectionLabel"] == "תל אביב — מסוף ארלוזורוב"
+    assert direction.json()["sampleSize"] == 616
+    assert direction.json()["metrics"][0]["value"] == 91.9
 
     response = client.post(
         "/v1/reports",
@@ -1821,6 +1841,83 @@ def test_real_reliability_compares_two_eligible_periods(tmp_path, monkeypatch) -
     }
     assert client.get("/v1/accountability/operators?mode=rail").json()["operators"] == []
     assert client.get("/v1/accountability/operators?mode=walk").status_code == 422
+
+
+def test_reliability_recomputes_every_metric_for_the_selected_direction(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    store = OutcomeStore(tmp_path / "direction-outcomes.sqlite3")
+    now = datetime.now(UTC)
+    direction_zero = tuple(
+        resolve_journey(
+            JourneyEvidence(
+                journey_key=f"direction-zero-{index}",
+                scheduled_at=now - timedelta(days=1, hours=index % 3),
+                route_id="route-18",
+                route_label="18",
+                operator_id="operator-1",
+                operator_name="מפעיל",
+                mode="bus",
+                direction_id=0,
+                official=OfficialJourneyEvidence(
+                    observation_count=1,
+                    actual_delay_seconds=(60,),
+                    observation_refs=(f"zero-visit-{index}",),
+                ),
+            )
+        )
+        for index in range(30)
+    )
+    direction_one = tuple(
+        resolve_journey(
+            JourneyEvidence(
+                journey_key=f"direction-one-{index}",
+                scheduled_at=now - timedelta(days=1, hours=index % 3),
+                route_id="route-18",
+                route_label="18",
+                operator_id="operator-1",
+                operator_name="מפעיל",
+                mode="bus",
+                direction_id=1,
+                official=OfficialJourneyEvidence(
+                    observation_count=int(index < 20),
+                    explicit_cancellation_count=int(index >= 20),
+                    actual_delay_seconds=(600,) if index < 20 else (),
+                    observation_refs=(f"one-visit-{index}",) if index < 20 else (),
+                ),
+            )
+        )
+        for index in range(30)
+    )
+    store.save_many(direction_zero + direction_one, resolved_at=now)
+    monkeypatch.setattr(main_module, "outcome_store", store)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", False)
+
+    combined = client.get("/v1/reliability/route-18")
+    outbound = client.get("/v1/reliability/route-18?directionId=0")
+    inbound = client.get("/v1/reliability/route-18?directionId=1")
+
+    assert combined.status_code == outbound.status_code == inbound.status_code == 200
+    assert combined.json()["sampleSize"] == 60
+    assert combined.json()["availableDirections"] == [
+        {"directionId": 0, "label": "כיוון 1"},
+        {"directionId": 1, "label": "כיוון 2"},
+    ]
+    assert outbound.json()["selectedDirectionLabel"] == "כיוון 1"
+    assert outbound.json()["sampleSize"] == 30
+    assert outbound.json()["metrics"][0]["value"] == 100
+    assert outbound.json()["metrics"][1]["value"] == 1
+    assert outbound.json()["delayDistribution"]["sampleSize"] == 30
+    assert sum(item["sampleSize"] for item in outbound.json()["byWeekday"]) == 30
+    assert inbound.json()["selectedDirectionLabel"] == "כיוון 2"
+    assert inbound.json()["sampleSize"] == 30
+    assert inbound.json()["metrics"][0]["value"] == 66.67
+    assert inbound.json()["metrics"][1]["value"] == 10
+    assert inbound.json()["metrics"][2]["value"] == 0
+    assert inbound.json()["delayDistribution"]["sampleSize"] == 20
+    assert sum(item["sampleSize"] for item in inbound.json()["byWeekday"]) == 30
+    assert client.get("/v1/reliability/route-18?directionId=2").status_code == 422
 
 
 def test_delay_distribution_buckets_are_exhaustive_and_non_overlapping() -> None:

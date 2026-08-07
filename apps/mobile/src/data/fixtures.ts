@@ -14,6 +14,7 @@ import type {
   SourceCapability,
   StopDeparturesResponse,
   StopSearchResponse,
+  TransitDirectionId,
 } from '@derech/contracts';
 
 const now = new Date();
@@ -593,6 +594,11 @@ export const fixtureReliability: ReliabilitySummary = {
   lineId: 'route-480', lineLabel: '480', operator: 'אגד', mode: 'bus',
   periodLabel: '28 הימים האחרונים', sampleSize: 1248, coveragePercent: 96.4,
   comparisonPeriodLabel: 'לעומת 28 הימים שקדמו להם',
+  availableDirections: [
+    { directionId: 0, label: 'ירושלים — התחנה המרכזית' },
+    { directionId: 1, label: 'תל אביב — מסוף ארלוזורוב' },
+  ],
+  selectedDirectionId: null,
   metrics: [
     { label: 'נסיעות שנצפו', value: 94.1, unit: 'percent', trend: 1.2, trendDirection: 'higher_is_better' },
     { label: 'איחור חציוני', value: 4.2, unit: 'minutes', trend: 0.6, trendDirection: 'lower_is_better' },
@@ -631,8 +637,89 @@ export const fixtureReliability: ReliabilitySummary = {
   ],
 };
 
-export function fixtureReliabilityFor(routeId: string): ReliabilitySummary {
-  if (routeId === fixtureReliability.lineId) return fixtureReliability;
+const fixtureDirectionProfiles = {
+  0: {
+    sampleSize: 632,
+    coveragePercent: 97.1,
+    operation: 96.2,
+    delay: 3.4,
+    ghosts: 7,
+    full: 10,
+    delayCounts: [30, 235, 160, 88, 35, 12],
+    hours: [[7, 97, 2.7], [8, 95, 4.1], [9, 96, 3.5], [16, 97, 3.2], [17, 93, 5.1], [18, 94, 4.8]],
+    weekdays: [[0, 97, 3, 98, 100], [1, 96.2, 3.3, 97.1, 104], [2, 95.4, 4, 96.9, 103], [3, 94.8, 4.6, 96.1, 102], [4, 96, 3.5, 97, 100], [5, 97.2, 2.8, 98, 88], [6, 98, 2.1, 94.3, 35]],
+  },
+  1: {
+    sampleSize: 616,
+    coveragePercent: 95.6,
+    operation: 91.9,
+    delay: 5.3,
+    ghosts: 10,
+    full: 13,
+    delayCounts: [32, 141, 144, 136, 69, 22],
+    hours: [[7, 94, 3.8], [8, 87, 8.1], [9, 90, 6.7], [16, 93, 5.9], [17, 85, 10.4], [18, 86, 9.8]],
+    weekdays: [[0, 93.8, 4.7, 96.9, 96], [1, 93.2, 5, 95.9, 98], [2, 90.9, 6.6, 95, 101], [3, 88.5, 7.8, 95, 100], [4, 93.1, 5.9, 96.9, 96], [5, 95, 3.6, 96.6, 88], [6, 96.6, 2.7, 94.6, 37]],
+  },
+} as const;
+
+function fixtureReliabilityForDirection(directionId: TransitDirectionId): ReliabilitySummary {
+  const profile = fixtureDirectionProfiles[directionId];
+  const selected = fixtureReliability.availableDirections?.find(
+    (direction) => direction.directionId === directionId,
+  );
+  const delaySampleSize = profile.delayCounts.reduce((total, count) => total + count, 0);
+  return {
+    ...fixtureReliability,
+    sampleSize: profile.sampleSize,
+    coveragePercent: profile.coveragePercent,
+    selectedDirectionId: directionId,
+    selectedDirectionLabel: selected?.label,
+    metrics: [
+      { label: 'נסיעות שנצפו', value: profile.operation, unit: 'percent', trend: 1.2, trendDirection: 'higher_is_better' },
+      { label: 'איחור חציוני', value: profile.delay, unit: 'minutes', trend: 0.6, trendDirection: 'lower_is_better' },
+      { label: 'מועמדות לרפאים', value: profile.ghosts, unit: 'count' },
+      { label: 'דיווחי עומס מלא', value: profile.full, unit: 'count' },
+    ],
+    delayDistribution: fixtureReliability.delayDistribution && {
+      ...fixtureReliability.delayDistribution,
+      sampleSize: delaySampleSize,
+      buckets: fixtureReliability.delayDistribution.buckets.map((bucket, index) => ({
+        ...bucket,
+        count: profile.delayCounts[index],
+        percent: Math.round((profile.delayCounts[index] / delaySampleSize) * 1_000) / 10,
+      })),
+    },
+    byHour: profile.hours.map(([hour, observedPercent, medianDelayMinutes]) => ({
+      hour,
+      observedPercent,
+      medianDelayMinutes,
+    })),
+    byWeekday: profile.weekdays.map(([
+      weekday,
+      observedPercent,
+      medianDelayMinutes,
+      coveragePercent,
+      sampleSize,
+    ]) => ({
+      weekday,
+      observedPercent,
+      medianDelayMinutes,
+      coveragePercent,
+      sampleSize,
+      measurementStatus: 'eligible',
+    })),
+  };
+}
+
+export function fixtureReliabilityFor(
+  routeId: string,
+  directionId?: TransitDirectionId,
+): ReliabilitySummary {
+  if (routeId === fixtureReliability.lineId) {
+    return directionId === undefined
+      ? fixtureReliability
+      : fixtureReliabilityForDirection(directionId);
+  }
   const arrival = fixtureNearby
     .flatMap((point) => point.arrivals)
     .find((item) => item.routeId === routeId);
@@ -642,12 +729,23 @@ export function fixtureReliabilityFor(routeId: string): ReliabilitySummary {
     : mode === 'light_rail'
       ? 'מפעיל הרכבת הקלה'
       : 'מפעיל בדוגמה';
+  const route = fixtureRoutes.find((item) => item.routeId === routeId);
+  const availableDirections = route?.destinations.slice(0, 2).map((label, index) => ({
+    directionId: index as TransitDirectionId,
+    label,
+  })) ?? [];
+  const selectedDirection = availableDirections.find(
+    (direction) => direction.directionId === directionId,
+  );
   return {
     lineId: routeId,
     lineLabel: arrival?.line ?? routeId,
     operator,
     mode,
     periodLabel: 'עדיין אין מדגם לקו הזה',
+    availableDirections,
+    selectedDirectionId: directionId ?? null,
+    selectedDirectionLabel: selectedDirection?.label,
     sampleSize: 0,
     coveragePercent: 0,
     measurementStatus: 'learning',

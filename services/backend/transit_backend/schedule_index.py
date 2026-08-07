@@ -657,6 +657,41 @@ class ScheduleIndex:
             ).fetchone()
         return _map_route(row) if row is not None else None
 
+    def route_directions(self, route_id: str) -> list[dict[str, Any]]:
+        """Return one deterministic official headsign for each GTFS direction."""
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                WITH headsign_counts AS (
+                  SELECT direction_id, TRIM(headsign) AS headsign, COUNT(*) AS trip_count
+                  FROM trips
+                  WHERE route_id = ?
+                    AND direction_id IN (0, 1)
+                    AND headsign IS NOT NULL
+                    AND TRIM(headsign) <> ''
+                  GROUP BY direction_id, TRIM(headsign)
+                ), ranked AS (
+                  SELECT direction_id, headsign,
+                         ROW_NUMBER() OVER (
+                           PARTITION BY direction_id
+                           ORDER BY trip_count DESC, headsign
+                         ) AS row_number
+                  FROM headsign_counts
+                )
+                SELECT direction_id, headsign
+                FROM ranked
+                WHERE row_number = 1
+                ORDER BY direction_id
+                """,
+                (route_id,),
+            ).fetchall()
+        return [
+            {"directionId": int(row["direction_id"]), "label": row["headsign"]}
+            for row in rows
+        ]
+
     def monitoring_refs(self, point_ids: Iterable[str]) -> dict[str, str]:
         parsed = {
             point_id: _stop_id_from_point(point_id)
