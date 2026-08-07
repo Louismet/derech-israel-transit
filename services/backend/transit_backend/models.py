@@ -350,3 +350,49 @@ class ServiceAlertFeedStatus(BaseModel):
     minimumRequestIntervalSeconds: int
     maxSourceAgeSeconds: int
     retentionDays: int
+
+
+class ServiceAlertAffectedRoute(BaseModel):
+    routeId: str
+    lineLabel: str
+    operatorName: str
+    mode: Literal["bus", "rail", "light_rail"]
+
+
+class ServiceAlertBulletin(BaseModel):
+    id: str
+    kind: Literal[
+        "trip_cancelled",
+        "stop_change",
+        "route_change",
+        "delay",
+        "service_change",
+        "notice",
+    ]
+    cause: str
+    effect: str
+    title: str
+    description: str
+    startsAt: datetime
+    endsAt: datetime
+    sourceLabel: str
+    exactTripCancellation: bool
+    url: str | None = None
+    scope: Literal["network", "operator", "route", "stop", "trip"]
+    modes: list[Literal["bus", "rail", "light_rail"]]
+    affectedRoutes: list[ServiceAlertAffectedRoute]
+    affectedRouteCount: int = Field(ge=0)
+    affectedStopCount: int = Field(ge=0)
+    exactTripCancellationCount: int = Field(ge=0)
+
+
+class ServiceAlertsResponse(BaseModel):
+    status: Literal["current", "unconfigured", "unavailable"]
+    environment: Literal["official", "demo"] = "official"
+    feedHealth: FeedHealth
+    sourceLabel: str
+    feedTimestamp: datetime | None = None
+    generatedAt: datetime
+    totalActive: int = Field(ge=0)
+    truncated: bool
+    alerts: list[ServiceAlertBulletin]

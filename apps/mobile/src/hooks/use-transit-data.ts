@@ -98,6 +98,21 @@ export function useSourceCapabilities() {
   });
 }
 
+export function useServiceAlerts(online: boolean) {
+  return useQuery({
+    queryKey: ['service-alerts', 'current'],
+    queryFn: ({ signal }) => api.serviceAlerts(signal),
+    enabled: online || api.fixtureMode,
+    staleTime: 0,
+    gcTime: 0,
+    retry: 1,
+    refetchInterval: api.fixtureMode ? false : 60_000,
+    refetchOnMount: 'always',
+    refetchOnReconnect: 'always',
+    networkMode: api.fixtureMode ? 'always' : 'online',
+  });
+}
+
 export function useContributorReputation() {
   return useQuery({
     queryKey: ['contributor-reputation'],

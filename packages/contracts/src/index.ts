@@ -76,6 +76,34 @@ export interface OfficialServiceAlertNotice {
   url?: string;
 }
 
+export interface ServiceAlertAffectedRoute {
+  routeId: string;
+  lineLabel: string;
+  operatorName: string;
+  mode: Exclude<TransitMode, 'walk'>;
+}
+
+export interface ServiceAlertBulletin extends OfficialServiceAlertNotice {
+  scope: 'network' | 'operator' | 'route' | 'stop' | 'trip';
+  modes: Exclude<TransitMode, 'walk'>[];
+  affectedRoutes: ServiceAlertAffectedRoute[];
+  affectedRouteCount: number;
+  affectedStopCount: number;
+  exactTripCancellationCount: number;
+}
+
+export interface ServiceAlertsResponse {
+  status: 'current' | 'unconfigured' | 'unavailable';
+  environment: 'official' | 'demo';
+  feedHealth: FeedHealth;
+  sourceLabel: string;
+  feedTimestamp?: string;
+  generatedAt: string;
+  totalActive: number;
+  truncated: boolean;
+  alerts: ServiceAlertBulletin[];
+}
+
 export type ReportType =
   | 'arrived'
   | 'did_not_arrive'

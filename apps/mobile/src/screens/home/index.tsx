@@ -203,6 +203,28 @@ export function HomeScreen() {
 
       <OfflineDataNotice online={online} updatedAt={nearby.dataUpdatedAt || undefined} />
 
+      <Link href="/service-alerts" asChild>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="פתיחת שיבושים ועדכונים רשמיים"
+          style={({ pressed }) => ({
+            backgroundColor: colors.blueSoft,
+            borderRadius: 20,
+            borderCurve: 'continuous',
+            padding: 16,
+            gap: 5,
+            opacity: pressed ? 0.82 : 1,
+          })}
+        >
+          <Text style={{ color: colors.blue, fontSize: 17, fontWeight: '900', textAlign: 'right' }}>
+            שיבושים ועדכונים רשמיים ←
+          </Text>
+          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+            הודעות פעילות לכל הארץ, בנפרד מזמני אמת ומדיווחי נוסעים
+          </Text>
+        </Pressable>
+      </Link>
+
       {activeJourney.snapshot ? (
         <SectionCard title="המשך הנסיעה" eyebrow="נשמרה רק במכשיר">
           <Text selectable style={{ color: colors.label, fontSize: 17, fontWeight: '900', textAlign: 'right' }}>

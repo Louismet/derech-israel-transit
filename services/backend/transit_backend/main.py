@@ -2,7 +2,7 @@ import logging
 import statistics
 from datetime import UTC, datetime, timedelta
 
-from fastapi import FastAPI, Header, HTTPException, Path, Query
+from fastapi import FastAPI, Header, HTTPException, Path, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .accountability import OutcomeStore
@@ -63,7 +63,9 @@ from .models import (
     ReportReceipt,
     ReportSubmission,
     RouteSearchResponse,
+    ServiceAlertBulletin,
     ServiceAlertFeedStatus,
+    ServiceAlertsResponse,
     SiriFeedStatus,
     SourceCapability,
 )
@@ -367,6 +369,106 @@ def service_alert_feed_status() -> ServiceAlertFeedStatus:
         ),
         maxSourceAgeSeconds=settings.service_alerts_maximum_source_age_seconds,
         retentionDays=settings.service_alerts_retention_days,
+    )
+
+
+@app.get(
+    "/v1/service-alerts",
+    response_model=ServiceAlertsResponse,
+    response_model_exclude_none=True,
+)
+def current_service_alerts(
+    response: Response,
+    limit: int = Query(default=100, ge=1, le=100),
+) -> ServiceAlertsResponse:
+    """Return only the current healthy official package; stale notices fail closed."""
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    now = datetime.now(UTC)
+    source_label = "הודעות שירות רשמיות · משרד התחבורה"
+    health = _service_alert_capability_health()
+    if health == "unconfigured":
+        return ServiceAlertsResponse(
+            status="unconfigured",
+            feedHealth="unconfigured",
+            sourceLabel=source_label,
+            generatedAt=now,
+            totalActive=0,
+            truncated=False,
+            alerts=[],
+        )
+    if health != "healthy" or service_alert_store is None:
+        return ServiceAlertsResponse(
+            status="unavailable",
+            feedHealth=health,
+            sourceLabel=source_label,
+            generatedAt=now,
+            totalActive=0,
+            truncated=False,
+            alerts=[],
+        )
+    try:
+        snapshot = service_alert_store.latest_snapshot()
+    except ServiceAlertStoreError:
+        LOGGER.error("service_alert_public_store_failed")
+        return ServiceAlertsResponse(
+            status="unavailable",
+            feedHealth="outage",
+            sourceLabel=source_label,
+            generatedAt=now,
+            totalActive=0,
+            truncated=False,
+            alerts=[],
+        )
+    if snapshot is None:
+        return ServiceAlertsResponse(
+            status="unavailable",
+            feedHealth="outage",
+            sourceLabel=source_label,
+            generatedAt=now,
+            totalActive=0,
+            truncated=False,
+            alerts=[],
+        )
+
+    active = []
+    for alert in snapshot.alerts:
+        period = next(
+            (
+                candidate
+                for candidate in alert.periods
+                if candidate.start_at <= now < candidate.end_at
+            ),
+            None,
+        )
+        if period is not None:
+            active.append((alert, period))
+    active.sort(key=lambda item: _service_alert_sort_key(item[0], item[1].start_at))
+    index = (
+        ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE)
+        if settings.schedule_index_enabled
+        else None
+    )
+    route_cache: dict[str, dict | None] = {}
+    bulletins = [
+        _service_alert_bulletin(
+            alert,
+            starts_at=period.start_at,
+            ends_at=period.end_at,
+            index=index,
+            route_cache=route_cache,
+        )
+        for alert, period in active[:limit]
+    ]
+    return ServiceAlertsResponse(
+        status="current",
+        feedHealth="healthy",
+        sourceLabel=source_label,
+        feedTimestamp=snapshot.feed_timestamp,
+        generatedAt=now,
+        totalActive=len(active),
+        truncated=len(active) > limit,
+        alerts=[ServiceAlertBulletin.model_validate(item) for item in bulletins],
     )
 
 
@@ -1064,28 +1166,16 @@ def _service_alert_notice(
             for selector in alert.selectors
         )
     )
-    stop_change = any(
+    stop_change = alert.effect == "STOP_MOVED" and any(
         selector.stop_id == stop_id
         and (selector.route_id is None or selector.route_id == route_id)
         for selector in alert.selectors
     )
-    if exact_cancellation:
-        kind = "trip_cancelled"
-    elif stop_change:
-        kind = "stop_change"
-    elif alert.effect in {"DETOUR", "STOP_MOVED"}:
-        kind = "route_change"
-    elif alert.effect == "SIGNIFICANT_DELAYS":
-        kind = "delay"
-    elif alert.effect in {
-        "NO_SERVICE",
-        "REDUCED_SERVICE",
-        "ADDITIONAL_SERVICE",
-        "MODIFIED_SERVICE",
-    }:
-        kind = "service_change"
-    else:
-        kind = "notice"
+    kind = _service_alert_kind(
+        alert,
+        exact_cancellation=exact_cancellation,
+        stop_change=stop_change,
+    )
     notice: dict[str, object] = {
         "id": alert.alert_id,
         "kind": kind,
@@ -1101,6 +1191,151 @@ def _service_alert_notice(
     if alert.url_he:
         notice["url"] = alert.url_he
     return notice
+
+
+def _service_alert_kind(
+    alert: ServiceAlert,
+    *,
+    exact_cancellation: bool,
+    stop_change: bool,
+) -> str:
+    if exact_cancellation:
+        return "trip_cancelled"
+    if stop_change:
+        return "stop_change"
+    if alert.effect in {"DETOUR", "STOP_MOVED"}:
+        return "route_change"
+    if alert.effect == "SIGNIFICANT_DELAYS":
+        return "delay"
+    if alert.effect in {
+        "NO_SERVICE",
+        "REDUCED_SERVICE",
+        "ADDITIONAL_SERVICE",
+        "MODIFIED_SERVICE",
+    }:
+        return "service_change"
+    return "notice"
+
+
+def _service_alert_sort_key(alert: ServiceAlert, starts_at: datetime) -> tuple:
+    exact_cancellation = any(
+        selector.trip_id and selector.trip_relationship == "CANCELED"
+        for selector in alert.selectors
+    )
+    stop_change = alert.effect == "STOP_MOVED" and any(
+        selector.stop_id for selector in alert.selectors
+    )
+    kind = _service_alert_kind(
+        alert,
+        exact_cancellation=exact_cancellation,
+        stop_change=stop_change,
+    )
+    return (
+        {
+            "trip_cancelled": 0,
+            "stop_change": 1,
+            "route_change": 2,
+            "delay": 3,
+            "service_change": 4,
+            "notice": 5,
+        }[kind],
+        starts_at,
+        alert.alert_id,
+    )
+
+
+def _service_alert_bulletin(
+    alert: ServiceAlert,
+    *,
+    starts_at: datetime,
+    ends_at: datetime,
+    index: ScheduleIndex | None,
+    route_cache: dict[str, dict | None],
+) -> dict[str, object]:
+    route_ids = sorted(
+        {
+            route_id
+            for selector in alert.selectors
+            for route_id in (selector.route_id, selector.trip_route_id)
+            if route_id
+        }
+    )
+    stop_ids = {selector.stop_id for selector in alert.selectors if selector.stop_id}
+    cancelled_trip_ids = {
+        selector.trip_id
+        for selector in alert.selectors
+        if selector.trip_id and selector.trip_relationship == "CANCELED"
+    }
+    exact_cancellation = bool(cancelled_trip_ids)
+    affected_routes: list[dict[str, object]] = []
+    modes: set[str] = set()
+    for route_id in route_ids[:12]:
+        if route_id not in route_cache:
+            if index is None:
+                route_cache[route_id] = None
+            else:
+                try:
+                    route_cache[route_id] = index.route_detail(route_id)
+                except ScheduleIndexError:
+                    LOGGER.error("service_alert_route_catalog_unavailable")
+                    route_cache[route_id] = None
+        route = route_cache[route_id]
+        if route is None:
+            continue
+        mode = route.get("mode")
+        if mode not in {"bus", "rail", "light_rail"}:
+            continue
+        modes.add(mode)
+        affected_routes.append(
+            {
+                "routeId": route_id,
+                "lineLabel": route.get("lineLabel") or route_id,
+                "operatorName": route.get("operatorName") or "מפעיל לא ידוע",
+                "mode": mode,
+            }
+        )
+    if any(selector.agency_id == "1" for selector in alert.selectors):
+        modes.update(("bus", "rail", "light_rail"))
+
+    if cancelled_trip_ids:
+        scope = "trip"
+    elif stop_ids:
+        scope = "stop"
+    elif route_ids:
+        scope = "route"
+    elif any(
+        selector.agency_id and selector.agency_id != "1"
+        for selector in alert.selectors
+    ):
+        scope = "operator"
+    else:
+        scope = "network"
+    kind = _service_alert_kind(
+        alert,
+        exact_cancellation=exact_cancellation,
+        stop_change=alert.effect == "STOP_MOVED" and bool(stop_ids),
+    )
+    bulletin: dict[str, object] = {
+        "id": alert.alert_id,
+        "kind": kind,
+        "cause": alert.cause,
+        "effect": alert.effect,
+        "title": alert.header_he,
+        "description": alert.description_he,
+        "startsAt": starts_at,
+        "endsAt": ends_at,
+        "sourceLabel": "הודעות שירות רשמיות · משרד התחבורה",
+        "exactTripCancellation": exact_cancellation,
+        "scope": scope,
+        "modes": sorted(modes),
+        "affectedRoutes": affected_routes,
+        "affectedRouteCount": len(route_ids),
+        "affectedStopCount": len(stop_ids),
+        "exactTripCancellationCount": len(cancelled_trip_ids),
+    }
+    if alert.url_he:
+        bulletin["url"] = alert.url_he
+    return bulletin
 
 
 def _overlay_prediction_advisories(points: list[dict]) -> list[dict]:

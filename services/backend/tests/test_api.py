@@ -376,6 +376,211 @@ def test_service_alert_status_redacts_local_store_failures(monkeypatch) -> None:
     assert "private local path" not in json.dumps(status.json())
 
 
+def test_public_service_alerts_fail_closed_when_feed_is_not_configured() -> None:
+    response = client.get("/v1/service-alerts")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store, max-age=0"
+    assert response.json() == {
+        "status": "unconfigured",
+        "environment": "official",
+        "feedHealth": "unconfigured",
+        "sourceLabel": "הודעות שירות רשמיות · משרד התחבורה",
+        "generatedAt": response.json()["generatedAt"],
+        "totalActive": 0,
+        "truncated": False,
+        "alerts": [],
+    }
+    assert client.get("/v1/service-alerts", params={"limit": 101}).status_code == 422
+
+
+def test_public_service_alerts_are_current_bounded_and_privacy_minimal(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    now = datetime.now(UTC)
+    active_period = ServiceAlertPeriod(
+        start_at=now - timedelta(minutes=5),
+        end_at=now + timedelta(hours=1),
+    )
+    exact = ServiceAlert(
+        alert_id="rail-cancel",
+        cause="TECHNICAL_PROBLEM",
+        effect="NO_SERVICE",
+        header_he="נסיעת רכבת בוטלה",
+        description_he="הודעת ביטול רשמית לנסיעת רכבת מסוימת.",
+        url_he="https://rail.co.il/update",
+        periods=(active_period,),
+        selectors=(
+            ServiceAlertSelector(
+                trip_id="private-trip-reference",
+                trip_route_id="route-rail",
+                trip_relationship="CANCELED",
+            ),
+        ),
+    )
+    national = ServiceAlert(
+        alert_id="national-notice",
+        cause="OTHER_CAUSE",
+        effect="MODIFIED_SERVICE",
+        header_he="שינוי ארצי זמני",
+        description_he="יש לבדוק את פרטי הקו לפני היציאה.",
+        url_he=None,
+        periods=(active_period,),
+        selectors=(ServiceAlertSelector(agency_id="1"),),
+    )
+    stop_delay = ServiceAlert(
+        alert_id="stop-delay",
+        cause="OTHER_CAUSE",
+        effect="SIGNIFICANT_DELAYS",
+        header_he="עיכוב בתחנה",
+        description_he="התחנה פעילה אך צפוי בה עיכוב משמעותי.",
+        url_he=None,
+        periods=(active_period,),
+        selectors=(ServiceAlertSelector(stop_id="stop-100"),),
+    )
+    expired = ServiceAlert(
+        alert_id="expired",
+        cause="OTHER_CAUSE",
+        effect="SIGNIFICANT_DELAYS",
+        header_he="הודעה ישנה",
+        description_he="הודעה זו כבר אינה פעילה.",
+        url_he=None,
+        periods=(
+            ServiceAlertPeriod(
+                start_at=now - timedelta(hours=2),
+                end_at=now - timedelta(hours=1),
+            ),
+        ),
+        selectors=(ServiceAlertSelector(route_id="route-bus"),),
+    )
+    snapshot = ServiceAlertSnapshot(
+        feed_timestamp=now,
+        received_at=now,
+        payload_hash="d" * 64,
+        alerts=(national, expired, stop_delay, exact),
+        raw_payload=b"official-current-package",
+    )
+
+    class FakeStore:
+        def latest_health(self):
+            return {
+                "checkedAt": now.isoformat(),
+                "status": "healthy",
+                "errorCode": None,
+                "payloadHash": snapshot.payload_hash,
+            }
+
+        def latest_snapshot(self):
+            return snapshot
+
+    class FakeIndex:
+        def __init__(self, path):
+            assert path == tmp_path / INDEX_FILE
+
+        def route_detail(self, route_id):
+            assert route_id == "route-rail"
+            return {
+                "routeId": route_id,
+                "lineLabel": "רכבת",
+                "operatorId": "rail",
+                "operatorName": "רכבת ישראל",
+                "mode": "rail",
+                "destinations": ["נהריה"],
+            }
+
+    (tmp_path / INDEX_FILE).touch()
+    monkeypatch.setattr(main_module.settings, "service_alerts_enabled", True)
+    monkeypatch.setattr(
+        main_module.settings,
+        "mot_service_alerts_url",
+        "https://alerts.example.test/feed.pb",
+    )
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    monkeypatch.setattr(main_module, "service_alert_store", FakeStore())
+    monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
+
+    response = client.get("/v1/service-alerts", params={"limit": 1})
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store, max-age=0"
+    payload = response.json()
+    assert payload["status"] == "current"
+    assert payload["feedHealth"] == "healthy"
+    assert payload["totalActive"] == 3
+    assert payload["truncated"] is True
+    assert len(payload["alerts"]) == 1
+    alert = payload["alerts"][0]
+    assert alert["id"] == "rail-cancel"
+    assert alert["kind"] == "trip_cancelled"
+    assert alert["scope"] == "trip"
+    assert alert["modes"] == ["rail"]
+    assert alert["affectedRoutes"] == [
+        {
+            "routeId": "route-rail",
+            "lineLabel": "רכבת",
+            "operatorName": "רכבת ישראל",
+            "mode": "rail",
+        }
+    ]
+    assert alert["exactTripCancellationCount"] == 1
+    serialized = json.dumps(payload)
+    assert "private-trip-reference" not in serialized
+    assert "raw_payload" not in serialized
+    assert "latitude" not in serialized
+
+    complete = client.get("/v1/service-alerts").json()
+    assert [alert["kind"] for alert in complete["alerts"]] == [
+        "trip_cancelled",
+        "delay",
+        "service_change",
+    ]
+    assert complete["alerts"][1]["scope"] == "stop"
+    assert complete["alerts"][1]["affectedStopCount"] == 1
+    assert "url" not in complete["alerts"][1]
+    assert complete["alerts"][2]["scope"] == "network"
+    assert complete["alerts"][2]["modes"] == ["bus", "light_rail", "rail"]
+
+
+def test_public_service_alerts_never_returns_stale_package(monkeypatch) -> None:
+    old = datetime.now(UTC) - timedelta(hours=2)
+    stale = ServiceAlertSnapshot(
+        feed_timestamp=old,
+        received_at=old,
+        payload_hash="e" * 64,
+        alerts=(),
+        raw_payload=b"stale",
+    )
+
+    class FakeStore:
+        def latest_health(self):
+            return {
+                "checkedAt": old.isoformat(),
+                "status": "healthy",
+                "errorCode": None,
+                "payloadHash": stale.payload_hash,
+            }
+
+        def latest_snapshot(self):
+            return stale
+
+    monkeypatch.setattr(main_module.settings, "service_alerts_enabled", True)
+    monkeypatch.setattr(
+        main_module.settings,
+        "mot_service_alerts_url",
+        "https://alerts.example.test/feed.pb",
+    )
+    monkeypatch.setattr(main_module, "service_alert_store", FakeStore())
+
+    response = client.get("/v1/service-alerts")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "unavailable"
+    assert response.json()["feedHealth"] == "delayed"
+    assert response.json()["alerts"] == []
+
+
 def test_gtfs_feed_status_discloses_version_without_local_path(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
     assert client.get("/v1/meta/feeds/gtfs").json() == {

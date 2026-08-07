@@ -21,6 +21,7 @@ import type {
   ReportConfirmationSubmission,
   ReportSubmission,
   RouteSearchResponse,
+  ServiceAlertsResponse,
   SourceCapability,
 } from '@derech/contracts';
 import { fetch } from 'expo/fetch';
@@ -34,6 +35,7 @@ import {
   fixturePlaces,
   fixtureReliabilityFor,
   fixtureRouteSearch,
+  fixtureServiceAlerts,
   fixtureSourceCapabilities,
 } from '@/data/fixtures';
 import { getReportActorToken } from '@/privacy/report-actor';
@@ -193,6 +195,14 @@ export const api = {
   async sourceCapabilities(signal?: AbortSignal): Promise<SourceCapability[]> {
     if (!API_URL) return fixtureSourceCapabilities;
     return request<SourceCapability[]>('/v1/meta/capabilities', { signal });
+  },
+
+  async serviceAlerts(signal?: AbortSignal): Promise<ServiceAlertsResponse> {
+    if (!API_URL) return fixtureServiceAlerts;
+    return request<ServiceAlertsResponse>('/v1/service-alerts?limit=100', {
+      cache: 'no-store',
+      signal,
+    });
   },
 
   async contributorReputation(signal?: AbortSignal): Promise<ContributorReputation> {

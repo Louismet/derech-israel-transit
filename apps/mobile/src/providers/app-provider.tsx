@@ -1,10 +1,10 @@
 import NetInfo from '@react-native-community/netinfo';
-import { QueryClient, onlineManager } from '@tanstack/react-query';
+import { focusManager, QueryClient, onlineManager } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import type { NotificationResponse } from 'expo-notifications';
 import { router } from 'expo-router';
 import { type PropsWithChildren, useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import {
   shouldPersistTransitQuery,
@@ -44,6 +44,18 @@ export function AppProvider({ children }: PropsWithChildren) {
       mutations: { retry: 0, networkMode: 'online' },
     },
   }));
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    focusManager.setFocused(AppState.currentState === 'active');
+    const subscription = AppState.addEventListener('change', (status) => {
+      focusManager.setFocused(status === 'active');
+    });
+    return () => {
+      subscription.remove();
+      focusManager.setFocused(undefined);
+    };
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
