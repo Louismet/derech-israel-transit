@@ -5,6 +5,14 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from transit_backend.config import Settings
 
 
+def test_allowed_origins_are_trimmed_and_empty_values_are_removed() -> None:
+    configured = Settings(
+        _env_file=None,
+        api_allowed_origins=" https://one.example, ,https://two.example ",
+    )
+    assert configured.allowed_origins == ["https://one.example", "https://two.example"]
+
+
 def test_supabase_export_requires_an_https_project_and_service_role() -> None:
     configured = Settings(
         _env_file=None,

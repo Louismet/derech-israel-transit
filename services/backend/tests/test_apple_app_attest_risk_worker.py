@@ -111,3 +111,16 @@ def test_worker_retry_policy_is_bounded_by_receipt_expiry() -> None:
         AppleAppAttestRiskError("invalid", retryable=False),
         now=NOW,
     ) == candidate.receipt_expires_at
+
+
+def test_worker_rejects_naive_runtime_clock(tmp_path) -> None:
+    store = DeviceIntegrityStore(
+        tmp_path / "integrity.sqlite3",
+        actor_hash_key="server-secret-" * 4,
+    )
+    try:
+        run_once(store, _RiskClient(), now=NOW.replace(tzinfo=None))
+    except ValueError as error:
+        assert "timezone" in str(error)
+    else:  # pragma: no cover - defensive assertion
+        raise AssertionError("naive worker clock was accepted")

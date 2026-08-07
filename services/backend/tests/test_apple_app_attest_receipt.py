@@ -25,6 +25,10 @@ from transit_backend.apple_app_attest_receipt import (
     _ReceiptAttribute,
     _ReceiptPayload,
     _required_text,
+    _signed_content,
+    _signer_certificate,
+    _verify_receipt_chain,
+    _verify_receipt_signature,
     _verify_signature,
 )
 
@@ -89,6 +93,7 @@ def _generated_receipt(
     risk_metric: bytes = b"5",
     field_overrides: dict[int, bytes | None] | None = None,
     include_chain: bool = True,
+    intermediate_ca: bool = True,
 ) -> tuple[bytes, bytes, Path]:
     root_key = ec.generate_private_key(ec.SECP256R1())
     root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test root")])
@@ -106,7 +111,7 @@ def _generated_receipt(
         key=intermediate_key,
         issuer_name=root.subject,
         issuer_key=root_key,
-        ca=True,
+        ca=intermediate_ca,
         serial=2,
     )
     signing_key = ec.generate_private_key(ec.SECP256R1())
@@ -405,3 +410,126 @@ def test_low_level_receipt_crypto_rejects_unknown_algorithms_and_keys() -> None:
         _hash_algorithm("sha1")
     with pytest.raises(AppleAppAttestReceiptError, match="key type"):
         _verify_signature(object(), b"signature", b"content", hashes.SHA256())
+
+
+def test_signed_receipt_envelope_rejects_missing_or_mismatched_attributes(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    receipt, _, _ = _generated_receipt(tmp_path, monkeypatch)
+
+    parsed = cms.ContentInfo.load(receipt)
+    signed_data = parsed["content"]
+    signed_data["encap_content_info"]["content_type"] = "1.2.3.4"
+    with pytest.raises(AppleAppAttestReceiptError, match="content type"):
+        _signed_content(signed_data)
+
+    parsed = cms.ContentInfo.load(receipt)
+    signed_data = parsed["content"]
+    del signed_data["encap_content_info"]["content"]
+    with pytest.raises(AppleAppAttestReceiptError, match="content was missing"):
+        _signed_content(signed_data)
+
+    parsed = cms.ContentInfo.load(receipt)
+    signed_data = parsed["content"]
+    signed_data["signer_infos"] = cms.SignerInfos([])
+    with pytest.raises(AppleAppAttestReceiptError, match="signer count"):
+        _verify_receipt_signature(signed_data, b"payload")
+
+    parsed = cms.ContentInfo.load(receipt)
+    signed_data = parsed["content"]
+    content = _signed_content(signed_data)
+    signed_attributes = signed_data["signer_infos"][0]["signed_attrs"]
+    content_type = next(
+        attribute for attribute in signed_attributes if attribute["type"].native == "content_type"
+    )
+    content_type["values"][0] = cms.ContentType("1.2.3.4")
+    with pytest.raises(AppleAppAttestReceiptError, match="signed content type"):
+        _verify_receipt_signature(signed_data, content)
+
+    parsed = cms.ContentInfo.load(receipt)
+    signed_data = parsed["content"]
+    content = _signed_content(signed_data)
+    signed_attributes = signed_data["signer_infos"][0]["signed_attrs"]
+    digest = next(
+        attribute for attribute in signed_attributes if attribute["type"].native == "message_digest"
+    )
+    digest["values"][0] = b"x" * 32
+    with pytest.raises(AppleAppAttestReceiptError, match="signed digest"):
+        _verify_receipt_signature(signed_data, content)
+
+
+def test_receipt_certificate_failures_are_normalized_and_constraints_enforced(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    receipt, _, root_path = _generated_receipt(tmp_path, monkeypatch)
+    parsed = cms.ContentInfo.load(receipt)
+    signed_data = parsed["content"]
+    signer = signed_data["signer_infos"][0]
+    signer_certificate = _signer_certificate(signed_data, signer)
+    root = x509.load_pem_x509_certificate(root_path.read_bytes())
+
+    original_loader = receipt_module.x509.load_der_x509_certificate
+    monkeypatch.setattr(
+        receipt_module.x509,
+        "load_der_x509_certificate",
+        lambda _value: (_ for _ in ()).throw(ValueError("invalid")),
+    )
+    with pytest.raises(AppleAppAttestReceiptError, match="signer certificate"):
+        _signer_certificate(signed_data, signer)
+    with pytest.raises(AppleAppAttestReceiptError, match="certificate was invalid"):
+        _verify_receipt_chain(
+            signer_certificate,
+            signed_data,
+            root_certificate=root,
+            at=NOW,
+        )
+    monkeypatch.setattr(receipt_module.x509, "load_der_x509_certificate", original_loader)
+
+    with pytest.raises(AppleAppAttestReceiptError, match="validity window"):
+        _verify_receipt_chain(
+            signer_certificate,
+            signed_data,
+            root_certificate=root,
+            at=NOW + timedelta(days=400),
+        )
+
+    bare_key = ec.generate_private_key(ec.SECP256R1())
+    bare_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "bare signer")])
+    bare_signer = (
+        x509.CertificateBuilder()
+        .subject_name(bare_name)
+        .issuer_name(bare_name)
+        .public_key(bare_key.public_key())
+        .serial_number(900)
+        .not_valid_before(NOW - timedelta(days=1))
+        .not_valid_after(NOW + timedelta(days=1))
+        .sign(bare_key, hashes.SHA256())
+    )
+    with pytest.raises(AppleAppAttestReceiptError, match="constraints were missing"):
+        _verify_receipt_chain(
+            bare_signer,
+            cms.ContentInfo.load(receipt)["content"],
+            root_certificate=root,
+            at=NOW,
+        )
+
+    receipt, expected_spki, root_path = _generated_receipt(
+        tmp_path,
+        monkeypatch,
+        intermediate_ca=False,
+    )
+    verifier = AppleAppAttestReceiptVerifier(
+        app_id=APP_ID,
+        environment="development",
+        root_certificate_path=root_path,
+    )
+    with pytest.raises(AppleAppAttestReceiptError, match="issuer constraints"):
+        verifier.verify(
+            receipt,
+            expected_public_key_spki=expected_spki,
+            expected_client_hash=CLIENT_HASH,
+            expected_type="RECEIPT",
+            now=NOW,
+        )

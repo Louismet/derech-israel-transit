@@ -10,18 +10,22 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from transit_backend.apple_app_attest import (
+    APPLE_APP_ATTEST_EKU,
     APPLE_APP_ATTEST_ROOT_SHA256,
     AppleAppAttestVerificationError,
     AppleAppAttestVerifier,
+    _aware_utc,
     _decode_apple_nonce_extension,
     _load_certificate_chain,
     _parse_authenticator_header,
     _read_der_value,
     _require_p256_key,
+    _verify_certificate_signature,
 )
+from transit_backend.apple_app_attest_receipt import AppleAppAttestReceiptError
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "apple-app-attest-official.json"
 APP_ID = "1234567890.com.example.myapp"
@@ -379,3 +383,162 @@ def test_strict_der_and_authenticator_parsers_reject_ambiguous_data() -> None:
         _load_certificate_chain([b"bad", b"bad"])
     with pytest.raises(AppleAppAttestVerificationError, match="P-256"):
         _require_p256_key(object())
+
+
+@pytest.mark.parametrize(
+    ("payload", "match"),
+    [
+        ({"fmt": "wrong"}, "format"),
+        ({"fmt": "apple-appattest", "attStmt": {}, "authData": "wrong"}, "fields"),
+        (
+            {
+                "fmt": "apple-appattest",
+                "attStmt": {"x5c": [], "receipt": b""},
+                "authData": b"x" * 87,
+            },
+            "statement",
+        ),
+        (
+            {
+                "fmt": "apple-appattest",
+                "attStmt": {"x5c": [b"one", b"two"], "receipt": b"receipt"},
+                "authData": b"short",
+            },
+            "authenticator data length",
+        ),
+    ],
+)
+def test_attestation_rejects_malformed_top_level_fields(payload: object, match: str) -> None:
+    verifier = AppleAppAttestVerifier(app_id=APP_ID, environment="development")
+    with pytest.raises(AppleAppAttestVerificationError, match=match):
+        verifier._verify_attestation_client_data_hash(
+            _encoded(payload),
+            key_id=base64.b64encode(b"k" * 32).decode(),
+            client_data_hash=b"hash",
+            now=NOW,
+        )
+
+
+def test_attestation_rejects_public_key_and_receipt_mismatches(monkeypatch) -> None:
+    verifier = AppleAppAttestVerifier(app_id=APP_ID, environment="development")
+    attestation, _ = _generated_attestation(challenge="fresh-challenge")
+    monkeypatch.setattr(verifier, "_verify_certificate_chain", lambda *_args, **_kwargs: None)
+    with pytest.raises(AppleAppAttestVerificationError, match="key ID did not match"):
+        verifier.verify_attestation(
+            attestation,
+            key_id=base64.b64encode(b"x" * 32).decode(),
+            challenge="fresh-challenge",
+            now=NOW,
+        )
+
+    _attestation, key_id = _generated_attestation(challenge="fresh-challenge")
+    monkeypatch.setattr(
+        verifier.receipt_verifier,
+        "verify",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AppleAppAttestReceiptError("invalid")
+        ),
+    )
+    with pytest.raises(AppleAppAttestVerificationError, match="receipt"):
+        verifier.verify_attestation(
+            _attestation,
+            key_id=key_id,
+            challenge="fresh-challenge",
+            now=NOW,
+        )
+
+
+def test_attestation_certificate_failures_are_fail_closed(tmp_path) -> None:
+    verifier = AppleAppAttestVerifier(app_id=APP_ID, environment="development")
+    fixture = _official_fixture()
+    decoded = cbor2.loads(base64.b64decode(fixture["attestationObject"]))
+    credential, _intermediate = _load_certificate_chain(decoded["attStmt"]["x5c"])
+    with pytest.raises(AppleAppAttestVerificationError, match="credential issuer"):
+        verifier._verify_certificate_chain(
+            credential,
+            verifier.root_certificate,
+            now=datetime.fromisoformat(fixture["validAt"]),
+        )
+
+    generated, _ = _generated_attestation(challenge="challenge")
+    generated_values = cbor2.loads(base64.b64decode(generated))["attStmt"]["x5c"]
+    self_signed, _ = _load_certificate_chain(generated_values)
+    with pytest.raises(AppleAppAttestVerificationError, match="intermediate issuer"):
+        verifier._verify_certificate_chain(self_signed, self_signed, now=NOW)
+
+    verifier.root_certificate = self_signed
+    with pytest.raises(AppleAppAttestVerificationError, match="constraints were missing"):
+        verifier._verify_certificate_chain(self_signed, self_signed, now=NOW)
+
+    constrained_key = ec.generate_private_key(ec.SECP256R1())
+    constrained_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "invalid role")])
+    constrained = (
+        x509.CertificateBuilder()
+        .subject_name(constrained_name)
+        .issuer_name(constrained_name)
+        .public_key(constrained_key.public_key())
+        .serial_number(42)
+        .not_valid_before(NOW - timedelta(days=1))
+        .not_valid_after(NOW + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([APPLE_APP_ATTEST_EKU, ExtendedKeyUsageOID.CLIENT_AUTH]),
+            critical=False,
+        )
+        .sign(constrained_key, hashes.SHA256())
+    )
+    verifier.root_certificate = constrained
+    with pytest.raises(AppleAppAttestVerificationError, match="constraints were invalid"):
+        verifier._verify_certificate_chain(constrained, constrained, now=NOW)
+
+    with pytest.raises(AppleAppAttestVerificationError, match="key type"):
+        _verify_certificate_signature(constrained, SimpleNamespace(public_key=lambda: object()))
+    other_key = ec.generate_private_key(ec.SECP256R1())
+    other = (
+        x509.CertificateBuilder()
+        .subject_name(constrained_name)
+        .issuer_name(constrained_name)
+        .public_key(other_key.public_key())
+        .serial_number(43)
+        .not_valid_before(NOW - timedelta(days=1))
+        .not_valid_after(NOW + timedelta(days=1))
+        .sign(other_key, hashes.SHA256())
+    )
+    with pytest.raises(AppleAppAttestVerificationError, match="signature"):
+        _verify_certificate_signature(constrained, other)
+    with pytest.raises(ValueError, match="timezone"):
+        _aware_utc(NOW.replace(tzinfo=None))
+
+    fake_root_key = ec.generate_private_key(ec.SECP256R1())
+    fake_root = (
+        x509.CertificateBuilder()
+        .subject_name(constrained_name)
+        .issuer_name(constrained_name)
+        .public_key(fake_root_key.public_key())
+        .serial_number(44)
+        .not_valid_before(NOW - timedelta(days=1))
+        .not_valid_after(NOW + timedelta(days=1))
+        .sign(fake_root_key, hashes.SHA256())
+    )
+    fake_root_path = tmp_path / "valid-but-untrusted-root.pem"
+    fake_root_path.write_bytes(fake_root.public_bytes(serialization.Encoding.PEM))
+    with pytest.raises(ValueError, match="fingerprint"):
+        AppleAppAttestVerifier(
+            app_id=APP_ID,
+            environment="development",
+            root_certificate_path=fake_root_path,
+        )

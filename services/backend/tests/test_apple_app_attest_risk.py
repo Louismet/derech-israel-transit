@@ -288,3 +288,10 @@ def test_risk_client_rejects_invalid_credentials_and_timestamps(tmp_path) -> Non
     naive = NOW.replace(tzinfo=None)
     with pytest.raises(ValueError, match="timezone"):
         client.authentication_token(now=naive)
+    with pytest.raises(ValueError, match="timezone"):
+        client.assess(
+            b"receipt",
+            expected_public_key_spki=b"public-key",
+            expected_client_hash=b"client-hash",
+            now=naive,
+        )

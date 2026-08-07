@@ -780,6 +780,23 @@ def test_ios_risk_store_validates_leases_failures_and_encryption(tmp_path) -> No
             receipt_expires_at=NOW + timedelta(days=2),
             now=NOW,
         )
+    with pytest.raises(DeviceIntegrityVerificationError, match="not active"):
+        store.record_ios_risk_success(
+            key_id_hash="missing",
+            receipt=b"receipt",
+            metric=1,
+            receipt_created_at=NOW,
+            receipt_not_before=NOW + timedelta(days=1),
+            receipt_expires_at=NOW + timedelta(days=2),
+            now=NOW,
+        )
+    with pytest.raises(DeviceIntegrityVerificationError, match="not active"):
+        store.record_ios_risk_failure(
+            key_id_hash="missing",
+            error_code="AppleRiskNoData",
+            next_attempt_at=NOW + timedelta(hours=1),
+            now=NOW,
+        )
 
     registration = VerifiedAppAttestRegistration(
         public_key_spki=b"verified-public-key",
