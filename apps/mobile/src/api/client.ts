@@ -14,6 +14,7 @@ import type {
   NearbyPoint,
   NavigationPlanRequest,
   NavigationPlanResponse,
+  OperatorReliabilitySummary,
   PlaceSearchResponse,
   ReliabilitySummary,
   ReportReceipt,
@@ -33,6 +34,7 @@ import {
   fixtureJourneyPointFor,
   fixtureNationalIssuePatterns,
   fixtureNearby,
+  fixtureOperatorReliability,
   fixturePlanFor,
   fixturePlaces,
   fixtureReliabilityFor,
@@ -247,6 +249,13 @@ export const api = {
   async reliability(lineId: string, signal?: AbortSignal): Promise<ReliabilitySummary> {
     if (!API_URL) return fixtureReliabilityFor(lineId);
     return request<ReliabilitySummary>(`/v1/reliability/${encodeURIComponent(lineId)}`, { signal });
+  },
+
+  async operatorReliability(signal?: AbortSignal): Promise<OperatorReliabilitySummary> {
+    if (!API_URL) return fixtureOperatorReliability;
+    return request<OperatorReliabilitySummary>('/v1/accountability/operators?limit=100', {
+      signal,
+    });
   },
 
   async sourceCapabilities(signal?: AbortSignal): Promise<SourceCapability[]> {

@@ -15,6 +15,7 @@ import {
   useIssuePatterns,
   useNationalIssuePatterns,
   useNearby,
+  useOperatorReliability,
   useReliability,
   useRouteSearch,
   useSourceCapabilities,
@@ -28,6 +29,7 @@ import {
   type SourceStatusTone,
 } from './view-model';
 import { AreaAccountability } from './area-accountability';
+import { OperatorReliabilitySection } from './operator-reliability-section';
 
 export function ReliabilityScreen() {
   const params = useLocalSearchParams<{ routeId?: string }>();
@@ -52,6 +54,7 @@ export function ReliabilityScreen() {
   const query = useReliability(routeId);
   const issues = useIssuePatterns(routeId);
   const nationalIssues = useNationalIssuePatterns();
+  const operatorReliability = useOperatorReliability();
   const capabilities = useSourceCapabilities();
   const favoriteLines = useFavoriteLines();
   const data = query.data;
@@ -67,6 +70,7 @@ export function ReliabilityScreen() {
           query.dataUpdatedAt,
           issues.dataUpdatedAt,
           nationalIssues.dataUpdatedAt,
+          operatorReliability.dataUpdatedAt,
           capabilities.dataUpdatedAt,
           routeSearch.dataUpdatedAt,
         ) || undefined}
@@ -355,6 +359,13 @@ export function ReliabilityScreen() {
           ) : null}
         </>
       ) : null}
+      <OperatorReliabilitySection
+        summary={operatorReliability.data}
+        loading={operatorReliability.isLoading}
+        failed={Boolean(operatorReliability.error)}
+        fixtureMode={api.fixtureMode}
+        retry={() => void operatorReliability.refetch()}
+      />
       <AreaAccountability
         summary={nationalIssues.data}
         loading={nationalIssues.isLoading}

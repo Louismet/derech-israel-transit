@@ -5,6 +5,7 @@ import type {
   ItineraryPreference,
   NearbyPoint,
   NavigationPlanResponse,
+  OperatorReliabilitySummary,
   PlaceSearchItem,
   ReliabilitySummary,
   RouteSearchItem,
@@ -639,6 +640,62 @@ export function fixtureReliabilityFor(routeId: string): ReliabilitySummary {
     byHour: [],
   };
 }
+
+export const fixtureOperatorReliability: OperatorReliabilitySummary = {
+  generatedAt: new Date().toISOString(),
+  periodLabel: '28 הימים האחרונים',
+  comparisonPeriodLabel: 'לעומת 28 הימים שקדמו להם',
+  available: true,
+  mode: null,
+  measurementNote: 'אין ציון משוקלל או דירוג. כל מפעיל מוצג עם גודל המדגם, כיסוי הראיות והנסיעות שלא ניתן היה להכריע.',
+  operators: [
+    {
+      operatorId: 'egged',
+      operatorName: 'אגד',
+      mode: 'bus',
+      sampleSize: 1248,
+      coveragePercent: 96.4,
+      measurementStatus: 'eligible',
+      unknownCount: 45,
+      conflictingCount: 2,
+      metrics: [
+        { label: 'נסיעות שפעלו מתוך המדגם שנפתר', value: 94.1, unit: 'percent', trend: 1.2, trendDirection: 'higher_is_better' },
+        { label: 'איחור ממוצע שנצפה', value: 4.8, unit: 'minutes', trend: 0.7, trendDirection: 'lower_is_better' },
+        { label: 'מועמדות לאי-הפעלה', value: 17, unit: 'count' },
+      ],
+    },
+    {
+      operatorId: 'israel-railways',
+      operatorName: 'רכבת ישראל',
+      mode: 'rail',
+      sampleSize: 620,
+      coveragePercent: 97.1,
+      measurementStatus: 'eligible',
+      unknownCount: 18,
+      conflictingCount: 0,
+      metrics: [
+        { label: 'נסיעות שפעלו מתוך המדגם שנפתר', value: 98.1, unit: 'percent', trend: 0, trendDirection: 'higher_is_better' },
+        { label: 'איחור ממוצע שנצפה', value: 3.1, unit: 'minutes', trend: -0.4, trendDirection: 'lower_is_better' },
+        { label: 'מועמדות לאי-הפעלה', value: 0, unit: 'count' },
+      ],
+    },
+    {
+      operatorId: 'tevel',
+      operatorName: 'תבל מטרו',
+      mode: 'light_rail',
+      sampleSize: 18,
+      coveragePercent: 22.2,
+      measurementStatus: 'learning',
+      unknownCount: 14,
+      conflictingCount: 0,
+      metrics: [
+        { label: 'נסיעות שפעלו מתוך המדגם שנפתר', value: 100, unit: 'percent' },
+        { label: 'איחור ממוצע שנצפה', value: null, unit: 'minutes' },
+        { label: 'מועמדות לאי-הפעלה', value: 0, unit: 'count' },
+      ],
+    },
+  ],
+};
 
 export const fixtureSourceCapabilities: SourceCapability[] = [
   {

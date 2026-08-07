@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import FastAPI, Header, HTTPException, Path, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
-from .accountability import OutcomeStore
+from .accountability import OperatorReliabilityAggregate, OutcomeStore
 from .alert_store import AlertLimitError, AlertStore, AlertStoreError
 from .apple_app_attest import AppleAppAttestVerifier
 from .config import get_settings
@@ -880,6 +880,174 @@ def _route_reliability_period(
 def _rounded_difference(current: float, previous: float, *, digits: int) -> float:
     difference = round(current - previous, digits)
     return 0.0 if difference == 0 else difference
+
+
+@app.get("/v1/accountability/operators")
+def operator_reliability(
+    mode: str | None = Query(
+        default=None,
+        pattern="^(bus|rail|light_rail)$",
+    ),
+    limit: int = Query(default=50, ge=1, le=100),
+) -> dict:
+    end = datetime.now(UTC)
+    current_start = end - timedelta(days=_RELIABILITY_PERIOD_DAYS)
+    previous_start = current_start - timedelta(days=_RELIABILITY_PERIOD_DAYS)
+    if outcome_store is None:
+        return _operator_reliability_response(
+            end,
+            (),
+            (),
+            available=False,
+            mode=mode,
+            limit=limit,
+        )
+    current = outcome_store.operator_reliability(current_start, end)
+    previous = outcome_store.operator_reliability(previous_start, current_start)
+    return _operator_reliability_response(
+        end,
+        current,
+        previous,
+        available=True,
+        mode=mode,
+        limit=limit,
+    )
+
+
+def _operator_reliability_response(
+    generated_at: datetime,
+    current: tuple[OperatorReliabilityAggregate, ...],
+    previous: tuple[OperatorReliabilityAggregate, ...],
+    *,
+    available: bool,
+    mode: str | None,
+    limit: int,
+) -> dict:
+    previous_by_operator = {
+        (item.operator_id, item.mode): item
+        for item in previous
+    }
+    filtered = [item for item in current if mode is None or item.mode == mode]
+    operators = [
+        _operator_reliability_item(
+            item,
+            previous_by_operator.get((item.operator_id, item.mode)),
+        )
+        for item in filtered[:limit]
+    ]
+    has_comparison = any(
+        any("trend" in metric for metric in item["metrics"])
+        for item in operators
+    )
+    return {
+        "generatedAt": generated_at,
+        "periodLabel": "28 הימים האחרונים",
+        **(
+            {"comparisonPeriodLabel": "לעומת 28 הימים שקדמו להם"}
+            if has_comparison
+            else {}
+        ),
+        "available": available,
+        "mode": mode,
+        "measurementNote": (
+            "אין ציון משוקלל או דירוג. כל מפעיל מוצג עם גודל המדגם, כיסוי הראיות "
+            "והנסיעות שלא ניתן היה להכריע."
+        ),
+        "operators": operators,
+    }
+
+
+def _operator_reliability_item(
+    current: OperatorReliabilityAggregate,
+    previous: OperatorReliabilityAggregate | None,
+) -> dict:
+    current_eligible = _operator_period_eligible(current)
+    previous_eligible = bool(previous and _operator_period_eligible(previous))
+    operation_percent = _operator_operation_percent(current)
+    average_delay_minutes = _operator_average_delay_minutes(current)
+    operation_metric = {
+        "label": "נסיעות שפעלו מתוך המדגם שנפתר",
+        "value": operation_percent,
+        "unit": "percent",
+    }
+    delay_metric = {
+        "label": "איחור ממוצע שנצפה",
+        "value": average_delay_minutes,
+        "unit": "minutes",
+    }
+    if previous and current_eligible and previous_eligible:
+        previous_operation_percent = _operator_operation_percent(previous)
+        if operation_percent is not None and previous_operation_percent is not None:
+            operation_metric.update(
+                trend=_rounded_difference(
+                    operation_percent,
+                    previous_operation_percent,
+                    digits=2,
+                ),
+                trendDirection="higher_is_better",
+            )
+        previous_delay_minutes = _operator_average_delay_minutes(previous)
+        if (
+            current.delay_sample_count >= _RELIABILITY_MINIMUM_DELAY_SAMPLES
+            and previous.delay_sample_count >= _RELIABILITY_MINIMUM_DELAY_SAMPLES
+            and average_delay_minutes is not None
+            and previous_delay_minutes is not None
+        ):
+            delay_metric.update(
+                trend=_rounded_difference(
+                    average_delay_minutes,
+                    previous_delay_minutes,
+                    digits=1,
+                ),
+                trendDirection="lower_is_better",
+            )
+    return {
+        "operatorId": current.operator_id,
+        "operatorName": current.operator_name,
+        "mode": current.mode,
+        "sampleSize": current.scheduled_count,
+        "coveragePercent": (
+            round(current.resolved_count / current.scheduled_count * 100, 2)
+            if current.scheduled_count
+            else 0
+        ),
+        "measurementStatus": "eligible" if current_eligible else "learning",
+        "unknownCount": current.unknown_count,
+        "conflictingCount": current.conflicting_count,
+        "metrics": [
+            operation_metric,
+            delay_metric,
+            {
+                "label": "מועמדות לאי-הפעלה",
+                "value": current.likely_not_operated_count,
+                "unit": "count",
+            },
+        ],
+    }
+
+
+def _operator_period_eligible(item: OperatorReliabilityAggregate) -> bool:
+    return (
+        item.scheduled_count >= _RELIABILITY_MINIMUM_SCHEDULED
+        and item.scheduled_count > 0
+        and item.resolved_count / item.scheduled_count >= _RELIABILITY_MINIMUM_COVERAGE
+    )
+
+
+def _operator_operation_percent(item: OperatorReliabilityAggregate) -> float | None:
+    return (
+        round(item.operated_count / item.resolved_count * 100, 2)
+        if item.resolved_count
+        else None
+    )
+
+
+def _operator_average_delay_minutes(item: OperatorReliabilityAggregate) -> float | None:
+    return (
+        round(item.average_actual_delay_seconds / 60, 1)
+        if item.average_actual_delay_seconds is not None
+        else None
+    )
 
 
 def _unmeasured_route_reliability(route_id: str) -> dict:

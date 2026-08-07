@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   fixtureIssuePatternsFor,
   fixtureNationalIssuePatterns,
+  fixtureOperatorReliability,
   fixturePlan,
   fixturePlanFor,
   fixtureReliabilityFor,
@@ -94,5 +95,17 @@ describe('fixture navigation planning', () => {
     expect(fixtureNationalIssuePatterns.areas[0].stopNames.length).toBeLessThanOrEqual(3);
     expect(fixtureNationalIssuePatterns.areas[0].routeLabels.length).toBeLessThanOrEqual(3);
     expect(fixtureNationalIssuePatterns.areas[0].operatorNames.length).toBeLessThanOrEqual(3);
+  });
+
+  it('keeps operator metrics separate by transport mode with evidence receipts', () => {
+    expect(fixtureOperatorReliability.operators.map((item) => item.mode))
+      .toEqual(['bus', 'rail', 'light_rail']);
+    expect(fixtureOperatorReliability.operators[0]).toMatchObject({
+      measurementStatus: 'eligible',
+      sampleSize: 1248,
+      coveragePercent: 96.4,
+      unknownCount: 45,
+    });
+    expect(fixtureOperatorReliability.operators[2].measurementStatus).toBe('learning');
   });
 });

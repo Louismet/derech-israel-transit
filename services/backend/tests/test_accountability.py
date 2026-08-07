@@ -94,6 +94,67 @@ def test_outcome_store_is_idempotent_but_preserves_evidence_revisions(tmp_path) 
         store.save_checkpoint("supabase", -1)
 
 
+def test_operator_reliability_uses_latest_revision_and_fixed_denominators(tmp_path) -> None:
+    store = OutcomeStore(tmp_path / "outcomes.sqlite3")
+    base = _resolution()
+    operated = replace(
+        base,
+        journey_key="operator-1-operated",
+        operator_name="מפעיל ראשון - שם קודם",
+        actual_delay_seconds=120,
+    )
+    cancelled = replace(
+        base,
+        journey_key="operator-1-cancelled",
+        outcome=ResolvedOutcome.OFFICIAL_CANCELLED,
+        actual_delay_seconds=None,
+    )
+    initially_unknown = replace(
+        base,
+        journey_key="operator-1-revised",
+        outcome=ResolvedOutcome.INSUFFICIENT_EVIDENCE,
+        actual_delay_seconds=None,
+    )
+    other_operator = replace(
+        base,
+        journey_key="operator-2-unknown",
+        operator_id="operator-2",
+        operator_name="מפעיל שני",
+        outcome=ResolvedOutcome.INSUFFICIENT_EVIDENCE,
+        actual_delay_seconds=None,
+    )
+    store.save_many(
+        (operated, cancelled, initially_unknown, other_operator),
+        resolved_at=NOW,
+    )
+    revised = replace(
+        initially_unknown,
+        outcome=ResolvedOutcome.OPERATED,
+        actual_delay_seconds=60,
+        evidence_summary={**initially_unknown.evidence_summary, "officialObservations": 2},
+    )
+    store.save(revised, resolved_at=NOW + timedelta(minutes=1))
+
+    aggregates = store.operator_reliability(
+        NOW - timedelta(days=1),
+        NOW + timedelta(days=1),
+    )
+
+    assert len(aggregates) == 2
+    first = aggregates[0]
+    assert first.operator_id == "operator-1"
+    assert first.scheduled_count == 3
+    assert first.resolved_count == 3
+    assert first.operated_count == 2
+    assert first.unknown_count == 0
+    assert first.conflicting_count == 0
+    assert first.average_actual_delay_seconds == 90
+    assert first.delay_sample_count == 2
+    assert aggregates[1].scheduled_count == 1
+    assert aggregates[1].resolved_count == 0
+    assert aggregates[1].unknown_count == 1
+
+
 def test_pipeline_joins_sources_and_waits_until_the_evidence_window_closes(tmp_path) -> None:
     past = _occurrence()
     future = _occurrence(trip_id="future", scheduled_at=NOW)

@@ -324,6 +324,28 @@ export interface ReliabilitySummary {
   }>;
 }
 
+export interface OperatorReliabilityItem {
+  operatorId: string;
+  operatorName: string;
+  mode: Exclude<TransitMode, 'walk'>;
+  sampleSize: number;
+  coveragePercent: number;
+  measurementStatus: 'learning' | 'eligible';
+  unknownCount: number;
+  conflictingCount: number;
+  metrics: ReliabilityMetric[];
+}
+
+export interface OperatorReliabilitySummary {
+  generatedAt: string;
+  periodLabel: string;
+  comparisonPeriodLabel?: string;
+  available: boolean;
+  mode: Exclude<TransitMode, 'walk'> | null;
+  measurementNote: string;
+  operators: OperatorReliabilityItem[];
+}
+
 export interface IssuePattern {
   id: string;
   reportType: Exclude<ReportType, 'arrived' | 'did_not_arrive'>;

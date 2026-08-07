@@ -111,6 +111,15 @@ export function useReliability(lineId?: string) {
   });
 }
 
+export function useOperatorReliability() {
+  return useQuery({
+    queryKey: ['operator-reliability'],
+    queryFn: ({ signal }) => api.operatorReliability(signal),
+    staleTime: 5 * 60_000,
+    meta: { persist: true },
+  });
+}
+
 export function useSourceCapabilities() {
   return useQuery({
     queryKey: ['source-capabilities'],

@@ -53,6 +53,21 @@ class OutcomeRevisionExport:
     resolved_at: datetime
 
 
+@dataclass(frozen=True)
+class OperatorReliabilityAggregate:
+    operator_id: str
+    operator_name: str
+    mode: str
+    scheduled_count: int
+    resolved_count: int
+    operated_count: int
+    likely_not_operated_count: int
+    unknown_count: int
+    conflicting_count: int
+    average_actual_delay_seconds: float | None
+    delay_sample_count: int
+
+
 class OutcomeStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -127,6 +142,65 @@ class OutcomeStore:
                 "SELECT COUNT(*) FROM outcome_revisions WHERE journey_key = ?",
                 (journey_key,),
             ).fetchone()[0]
+
+    def operator_reliability(
+        self,
+        start: datetime,
+        end: datetime,
+    ) -> tuple[OperatorReliabilityAggregate, ...]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                WITH latest AS (
+                  SELECT current.*
+                  FROM outcome_revisions current
+                  WHERE current.scheduled_at >= ? AND current.scheduled_at < ?
+                    AND NOT EXISTS (
+                      SELECT 1 FROM outcome_revisions newer
+                      WHERE newer.journey_key = current.journey_key
+                        AND newer.id > current.id
+                    )
+                )
+                SELECT
+                  operator_id,
+                  MAX(operator_name) AS operator_name,
+                  mode,
+                  COUNT(*) AS scheduled_count,
+                  SUM(CASE WHEN outcome IN (
+                    'operated', 'official_cancelled', 'likely_not_operated'
+                  ) THEN 1 ELSE 0 END) AS resolved_count,
+                  SUM(CASE WHEN outcome = 'operated' THEN 1 ELSE 0 END)
+                    AS operated_count,
+                  SUM(CASE WHEN outcome = 'likely_not_operated' THEN 1 ELSE 0 END)
+                    AS likely_not_operated_count,
+                  SUM(CASE WHEN outcome = 'insufficient_evidence' THEN 1 ELSE 0 END)
+                    AS unknown_count,
+                  SUM(CASE WHEN outcome = 'conflicting' THEN 1 ELSE 0 END)
+                    AS conflicting_count,
+                  AVG(actual_delay_seconds) AS average_actual_delay_seconds,
+                  COUNT(actual_delay_seconds) AS delay_sample_count
+                FROM latest
+                GROUP BY operator_id, mode
+                ORDER BY operator_name COLLATE NOCASE, mode, operator_id
+                """,
+                (_iso(start), _iso(end)),
+            ).fetchall()
+        return tuple(
+            OperatorReliabilityAggregate(
+                operator_id=row["operator_id"],
+                operator_name=row["operator_name"],
+                mode=row["mode"],
+                scheduled_count=row["scheduled_count"],
+                resolved_count=row["resolved_count"],
+                operated_count=row["operated_count"],
+                likely_not_operated_count=row["likely_not_operated_count"],
+                unknown_count=row["unknown_count"],
+                conflicting_count=row["conflicting_count"],
+                average_actual_delay_seconds=row["average_actual_delay_seconds"],
+                delay_sample_count=row["delay_sample_count"],
+            )
+            for row in rows
+        )
 
     def revisions_after(
         self, local_id: int, *, limit: int = 1000
@@ -223,6 +297,8 @@ class OutcomeStore:
                   ON outcome_revisions(route_id, scheduled_at);
                 CREATE INDEX IF NOT EXISTS outcome_journey_latest_idx
                   ON outcome_revisions(journey_key, id DESC);
+                CREATE INDEX IF NOT EXISTS outcome_time_operator_idx
+                  ON outcome_revisions(scheduled_at, operator_id, mode);
                 CREATE TABLE IF NOT EXISTS export_checkpoints(
                   name TEXT PRIMARY KEY,
                   value INTEGER NOT NULL CHECK(value >= 0),

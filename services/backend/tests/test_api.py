@@ -1622,6 +1622,13 @@ def test_real_reliability_keeps_unknowns_and_coverage_receipts(tmp_path, monkeyp
     assert body["measurementStatus"] == "eligible"
     assert "comparisonPeriodLabel" not in body
     assert all("trend" not in metric for metric in body["metrics"])
+    operator_body = client.get("/v1/accountability/operators").json()
+    assert operator_body["operators"][0]["measurementStatus"] == "eligible"
+    assert "comparisonPeriodLabel" not in operator_body
+    assert all(
+        "trend" not in metric
+        for metric in operator_body["operators"][0]["metrics"]
+    )
     assert client.get("/v1/reliability/missing").status_code == 404
 
 
@@ -1691,6 +1698,42 @@ def test_real_reliability_compares_two_eligible_periods(tmp_path, monkeypatch) -
         "trendDirection": "lower_is_better",
     }
 
+    operator_response = client.get("/v1/accountability/operators?mode=bus")
+    operator_body = operator_response.json()
+    assert operator_response.status_code == 200
+    assert operator_body["available"] is True
+    assert operator_body["mode"] == "bus"
+    assert operator_body["comparisonPeriodLabel"] == "לעומת 28 הימים שקדמו להם"
+    assert operator_body["operators"][0] == {
+        "operatorId": "operator-1",
+        "operatorName": "מפעיל",
+        "mode": "bus",
+        "sampleSize": 40,
+        "coveragePercent": 100,
+        "measurementStatus": "eligible",
+        "unknownCount": 0,
+        "conflictingCount": 0,
+        "metrics": [
+            {
+                "label": "נסיעות שפעלו מתוך המדגם שנפתר",
+                "value": 100,
+                "unit": "percent",
+                "trend": 50,
+                "trendDirection": "higher_is_better",
+            },
+            {
+                "label": "איחור ממוצע שנצפה",
+                "value": 1,
+                "unit": "minutes",
+                "trend": -2,
+                "trendDirection": "lower_is_better",
+            },
+            {"label": "מועמדות לאי-הפעלה", "value": 0, "unit": "count"},
+        ],
+    }
+    assert client.get("/v1/accountability/operators?mode=rail").json()["operators"] == []
+    assert client.get("/v1/accountability/operators?mode=walk").status_code == 422
+
 
 def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeypatch) -> None:
     now = datetime.now(UTC)
@@ -1746,6 +1789,14 @@ def test_accountability_issues_is_optional_when_reporting_is_not_configured(
     assert body["available"] is False
     assert body["patterns"] == []
     assert body["areas"] == []
+
+
+def test_operator_reliability_is_optional_without_accountability_store(monkeypatch) -> None:
+    monkeypatch.setattr(main_module, "outcome_store", None)
+    body = client.get("/v1/accountability/operators").json()
+    assert body["available"] is False
+    assert body["operators"] == []
+    assert "comparisonPeriodLabel" not in body
 
 
 def test_journey_alert_is_server_validated_and_optional(tmp_path, monkeypatch) -> None:
