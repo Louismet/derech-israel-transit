@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { quickReportAvailability, quickReportType } from './quick-report';
+import {
+  detailedReportAvailable,
+  quickReportAvailability,
+  quickReportType,
+  reportTypeParam,
+} from './quick-report';
 
 const scheduledAt = '2026-08-07T08:00:00+03:00';
 const atMinute = (minute: number) => new Date(`2026-08-07T08:${String(minute).padStart(2, '0')}:00+03:00`);
@@ -11,6 +16,14 @@ describe('quick report actions', () => {
     expect(quickReportType(['did_not_arrive', 'arrived'])).toBe('did_not_arrive');
     expect(quickReportType('completely_full')).toBeUndefined();
     expect(quickReportType(undefined)).toBeUndefined();
+  });
+
+  it('allowlists every reviewed report type for the detailed report screen', () => {
+    expect(reportTypeParam('completely_full')).toBe('completely_full');
+    expect(reportTypeParam(['accessibility_problem', 'arrived'])).toBe('accessibility_problem');
+    expect(reportTypeParam('route_changed')).toBe('route_changed');
+    expect(reportTypeParam('made_up')).toBeUndefined();
+    expect(reportTypeParam({ type: 'arrived' })).toBeUndefined();
   });
 
   it('matches the server arrival and non-arrival time gates', () => {
@@ -32,5 +45,22 @@ describe('quick report actions', () => {
 
   it('fails closed for an invalid scheduled time', () => {
     expect(quickReportAvailability({ scheduledAt: 'invalid' })).toEqual([]);
+    expect(detailedReportAvailable({ scheduledAt: 'invalid' })).toBe(false);
+  });
+
+  it('opens detailed issues only inside the common server report window', () => {
+    expect(detailedReportAvailable(
+      { scheduledAt },
+      new Date('2026-08-07T07:49:59+03:00'),
+    )).toBe(false);
+    expect(detailedReportAvailable(
+      { scheduledAt },
+      new Date('2026-08-07T07:50:00+03:00'),
+    )).toBe(true);
+    expect(detailedReportAvailable({ scheduledAt }, atMinute(15))).toBe(true);
+    expect(detailedReportAvailable(
+      { scheduledAt },
+      new Date('2026-08-07T08:15:01+03:00'),
+    )).toBe(false);
   });
 });

@@ -2,7 +2,10 @@ import type { Arrival } from '@derech/contracts';
 import { router } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 
-import { quickReportAvailability } from '@/reporting/quick-report';
+import {
+  detailedReportAvailable,
+  quickReportAvailability,
+} from '@/reporting/quick-report';
 import { colors } from '@/theme/colors';
 
 export function JourneyQuickReportActions({
@@ -13,7 +16,8 @@ export function JourneyQuickReportActions({
   online: boolean;
 }) {
   const actions = quickReportAvailability(arrival);
-  if (!actions.length) return null;
+  const detailedAvailable = detailedReportAvailable(arrival);
+  if (!actions.length && !detailedAvailable) return null;
 
   return (
     <View style={{ gap: 6, paddingBottom: 8 }}>
@@ -49,10 +53,40 @@ export function JourneyQuickReportActions({
             </Text>
           </Pressable>
         ))}
+        {detailedAvailable ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`דיווח נוסף על קו ${arrival.line}: רכב מלא, עבר בלי לעצור, שינוי מסלול, רציף או נגישות`}
+            accessibilityState={{ disabled: !online }}
+            disabled={!online}
+            onPress={() => router.push({
+              pathname: '/(tabs)/(report)',
+              params: {
+                journeyPointId: arrival.journeyPointId,
+                reportType: 'completely_full',
+              },
+            })}
+            style={({ pressed }) => ({
+              backgroundColor: online ? colors.blueSoft : colors.elevated,
+              borderColor: online ? colors.blue : colors.separator,
+              borderRadius: 999,
+              borderWidth: 1,
+              minHeight: 38,
+              justifyContent: 'center',
+              opacity: online ? (pressed ? 0.72 : 1) : 0.58,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+            })}
+          >
+            <Text style={{ color: online ? colors.blue : colors.secondaryLabel, fontSize: 11, fontWeight: '900' }}>
+              מלא / בעיה אחרת
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
       <Text selectable style={{ color: colors.secondaryLabel, fontSize: 10, lineHeight: 15, textAlign: 'right' }}>
         {online
-          ? 'בחירת דיווח אינה שולחת אותו. המיקום ייבדק רק אחרי אישור במסך הבא ולא יישמר.'
+          ? 'הפעולה רק פותחת בחירה מדויקת לנסיעה. המיקום ייבדק אחרי אישור במסך הבא ולא יישמר.'
           : 'צריך חיבור לרשת כדי לדווח בזמן אמת.'}
       </Text>
     </View>

@@ -22,7 +22,7 @@ import {
   includeExactReportChoice,
   resolveReportChoice,
 } from '@/reporting/report-choice-selection';
-import { quickReportType } from '@/reporting/quick-report';
+import { reportTypeParam } from '@/reporting/quick-report';
 import { colors } from '@/theme/colors';
 
 const reportTypes: ReportType[] = [
@@ -38,7 +38,7 @@ export function ReportScreen() {
   const journeyPointId = Array.isArray(params.journeyPointId)
     ? params.journeyPointId[0]
     : params.journeyPointId;
-  const requestedReportType = quickReportType(params.reportType);
+  const requestedReportType = reportTypeParam(params.reportType);
   const passengerLocation = usePassengerLocation();
   const nearby = useNearby(passengerLocation.coordinate);
   const journeyPoint = useJourneyPoint(journeyPointId);
@@ -291,14 +291,19 @@ export function ReportScreen() {
           ? `נבחר מראש: ${reportCopy[requestedReportType].label} · אפשר לשנות לפני השליחה`
           : undefined}
       >
-        <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 9 }}>
+        <View
+          accessibilityLabel="סוג הדיווח"
+          accessibilityRole="radiogroup"
+          style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 9 }}
+        >
           {reportTypes.map((type) => {
             const active = type === selectedType;
             return (
               <Pressable
                 key={type}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
+                accessibilityRole="radio"
+                aria-checked={active}
+                accessibilityState={{ checked: active }}
                 onPress={() => setReportTypeSelection({ context: reportTypeContext, type })}
                 style={({ pressed }) => ({
                   width: '48%',
