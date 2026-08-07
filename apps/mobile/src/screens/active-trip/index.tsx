@@ -13,6 +13,10 @@ import { useActiveJourney } from '@/hooks/use-active-journey';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { useJourneyCompanion } from '@/hooks/use-journey-companion';
 import { defaultCoordinate, usePlan } from '@/hooks/use-transit-data';
+import {
+  cancelActiveJourneyAlerts,
+  scheduleActiveJourneyAlerts,
+} from '@/notifications/active-journey-alerts';
 import { colors, modeColors } from '@/theme/colors';
 
 export function ActiveTripScreen() {
@@ -22,6 +26,8 @@ export function ActiveTripScreen() {
     originLon?: string;
     destinationLat?: string;
     destinationLon?: string;
+    departureAt?: string;
+    accessible?: string;
   }>();
   const online = useOnlineStatus();
   const requestedOrigin = coordinateFromParams(params.originLat, params.originLon, defaultCoordinate);
@@ -33,9 +39,13 @@ export function ActiveTripScreen() {
   const [origin, setOrigin] = useState(requestedOrigin);
   const [rerouteRequested, setRerouteRequested] = useState(false);
   const [rerouteMessage, setRerouteMessage] = useState<string>();
+  const [alertMessage, setAlertMessage] = useState<string>();
+  const [alertBusy, setAlertBusy] = useState(false);
   const query = usePlan({
     origin,
     destination: destinationCoordinate,
+    departureAt: validIsoDate(params.departureAt),
+    accessible: params.accessible === 'true',
   });
   const itinerary = useMemo(
     () => query.data?.itineraries.find((item) => item.id === params.id) ?? query.data?.itineraries[0],
@@ -62,11 +72,36 @@ export function ActiveTripScreen() {
     }
     setRerouteMessage('מחשבים מסלול חלופי…');
     setRerouteRequested(true);
+    if (progress.alertsEnabled) {
+      void cancelActiveJourneyAlerts(progress.alertNotificationIds);
+      setAlertMessage('התראות המסלול הקודם בוטלו; אפשר להפעיל אותן מחדש לאחר החישוב');
+    }
     setOrigin(companion.position.coordinate);
-    progress.setCurrentStep(0);
+    progress.setCurrentStep(0, false);
   }
 
-  function finishJourney() {
+  async function toggleJourneyAlerts() {
+    if (!itinerary) return;
+    setAlertBusy(true);
+    try {
+      if (progress.alertsEnabled) {
+        await cancelActiveJourneyAlerts(progress.alertNotificationIds);
+        progress.setAlerts([]);
+        setAlertMessage('התראות המסע בוטלו');
+        return;
+      }
+      const result = await scheduleActiveJourneyAlerts(itinerary, progress.alertNotificationIds);
+      progress.setAlerts(result.notificationIds);
+      setAlertMessage(result.message);
+    } catch {
+      setAlertMessage('לא ניתן היה לעדכן את התראות המסע');
+    } finally {
+      setAlertBusy(false);
+    }
+  }
+
+  async function finishJourney() {
+    await cancelActiveJourneyAlerts(progress.alertNotificationIds);
     progress.clear();
     companion.stop();
     router.replace('/(tabs)/(home)');
@@ -118,6 +153,22 @@ export function ActiveTripScreen() {
         </Link>
       </SectionCard>
 
+      <SectionCard title="התראות למסע" eyebrow="ללא מיקום ברקע">
+        <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 21, textAlign: 'right' }}>
+          נשמור במכשיר תזכורות ליציאה, להחלפה ולהגעה לפי הזמנים במסלול הזה. שינוי חי דורש לפתוח את האפליקציה ולבדוק שוב.
+        </Text>
+        <PrimaryButton secondary disabled={alertBusy} onPress={() => void toggleJourneyAlerts()}>
+          {alertBusy
+            ? 'מעדכנים…'
+            : progress.alertsEnabled ? 'ביטול התראות המסע' : 'הפעלת התראות למסע'}
+        </PrimaryButton>
+        {alertMessage ? (
+          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+            {alertMessage}
+          </Text>
+        ) : null}
+      </SectionCard>
+
       <SectionCard title="ליווי והצלת נסיעה" eyebrow="מיקום בזמן השימוש בלבד">
         <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 21, textAlign: 'right' }}>
           בהפעלה יזומה נבדוק אם התרחקתם מתוואי השלב. הקואורדינטה נשארת בזיכרון ולא נכתבת למטמון או לשרת.
@@ -167,9 +218,15 @@ export function ActiveTripScreen() {
       <Link href="/(tabs)/(report)" asChild>
         <Pressable style={{ padding: 14 }}><Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'center' }}>דיווח על בעיה בנסיעה</Text></Pressable>
       </Link>
-      <PrimaryButton secondary onPress={finishJourney}>סיום הנסיעה ומחיקת ההתקדמות</PrimaryButton>
+      <PrimaryButton secondary onPress={() => void finishJourney()}>סיום הנסיעה ומחיקת ההתקדמות</PrimaryButton>
     </ScrollView>
   );
+}
+
+function validIsoDate(value?: string) {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 function coordinateFromParams(

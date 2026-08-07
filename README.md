@@ -112,11 +112,21 @@ Each test week is predicted only from earlier weeks. The audit records Brier sco
 
 After a model audit, generate saved but non-public forecasts for a maximum 24-hour scheduled window with `python -m transit_backend.prediction_forecast_cli --history-start <timestamp> --cutoff <timestamp> --target-start <timestamp> --target-end <timestamp>`. Every row stores the source cutoff, model version, probability, uncertainty, evidence counts, and exact feature snapshot. Re-running the same model/cutoff/journey is idempotent. These shadow rows are exported to Supabase for evaluation but are not read by the passenger API.
 
-## Favourite stops and journey alerts
+## Saved places, lines, recurring journeys and alerts
 
-Favourite stops are stored only on the passenger's device and work without an account. A passenger can explicitly request a five-minute alert from a scheduled departure row; the app does not prompt for notification permission before that tap. Fixture builds schedule a local notification. Production builds obtain an Expo push token on a physical device and send it only to the backend together with the official journey-point identifier.
+Favourite stops, places, lines and recurring journeys are stored only on the passenger's device and work without an account. A recurring journey stores its endpoints, Israeli weekdays, departure time and accessibility preference, then calculates a fresh route for the next matching occurrence. Optional weekly reminders are scheduled locally 15 minutes before departure; the operating system receives only the local notification content, while the backend receives no recurring schedule.
+
+An active itinerary can schedule local leave, transfer and planned-arrival reminders without background location. Rerouting, replacing the active itinerary, deleting a saved journey or finishing a trip cancels the obsolete notification identifiers. A notification tap opens Derech through its registered deep link. These reminders reflect the plan that was calculated; the app explicitly tells passengers to reopen it for current live evidence.
+
+A passenger can also explicitly request a five-minute alert from a scheduled departure row; the app does not prompt for notification permission before that tap. Fixture builds schedule a local notification. Production builds obtain an Expo push token on a physical device and send it only to the backend together with the official journey-point identifier.
 
 Server alerts are fail-closed until `ALERTS_ENABLED=true`, `SCHEDULE_INDEX_ENABLED=true`, an `ALERT_ACTOR_HASH_KEY` of at least 32 characters, and a Fernet `PUSH_TOKEN_ENCRYPTION_KEY` are configured. Push tokens are encrypted at rest, actor tokens are HMAC-hashed, and no passenger location is stored. Generate the encryption key with the same Fernet command used for SIRI raw audit encryption. Set `EXPO_ACCESS_TOKEN` if Expo push access security is enabled, then run exactly one delivery worker with `docker compose -f infra/docker-compose.yml --profile alerts up`. Each subscription is tied to a server-validated future GTFS stop event, limited per device, and expires naturally after its scheduled time.
+
+## Contributor history
+
+Contributor history never scores agreement with other passengers. After an accountability window closes, only an independent official observation or explicit official cancellation can classify an arrival/non-arrival report and its confirmations as correct or incorrect. One pseudonymous actor receives at most one current reputation event per journey, so repeated stop reports cannot inflate a history; a later official conflict removes that journey's event. Events contain no passenger coordinate, are retained for at most `REPORT_REPUTATION_RETENTION_DAYS` (365 by default), and are not exported as public accountability rows.
+
+The app shows verified history as evidence rather than points or a competitive leaderboard. Twenty independently resolved journeys with a conservative posterior accuracy threshold can make history eligible, but history still cannot strengthen a report until real device attestation is connected and verified. Passenger-only outcomes and model predictions never train this reputation record.
 
 ## Offline behavior
 

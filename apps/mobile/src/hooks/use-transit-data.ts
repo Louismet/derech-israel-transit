@@ -46,6 +46,14 @@ export function useReliability(lineId?: string) {
   });
 }
 
+export function useContributorReputation() {
+  return useQuery({
+    queryKey: ['contributor-reputation'],
+    queryFn: ({ signal }) => api.contributorReputation(signal),
+    staleTime: 10 * 60_000,
+  });
+}
+
 export function useIssuePatterns(routeId?: string) {
   return useQuery({
     queryKey: ['issue-patterns', routeId],

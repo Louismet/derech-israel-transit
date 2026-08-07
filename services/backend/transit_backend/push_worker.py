@@ -44,7 +44,7 @@ class ExpoPushClient:
                     "sound": "default",
                     "data": {
                         "journeyPointId": alert.journey_point_id,
-                        "screen": "nearby",
+                        "url": "derech:///",
                     },
                 }
                 for alert in alerts

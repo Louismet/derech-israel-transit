@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import { storage } from '@/utils/storage';
 
@@ -8,6 +8,6 @@ export function useStorage<T>(key: string, fallback: T): [T, (value: T) => void]
     () => storage.get(key, fallback),
     () => fallback,
   );
-  return [value, (next) => storage.set(key, next)];
+  const setValue = useCallback((next: T) => storage.set(key, next), [key]);
+  return [value, setValue];
 }
-

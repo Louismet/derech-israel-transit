@@ -25,6 +25,7 @@ def build_accountability_pipeline(settings: Settings) -> AccountabilityPipeline:
             settings.report_store_path,
             actor_hash_key=settings.report_actor_hash_key,
             maximum_attempts=settings.report_maximum_attempts,
+            reputation_retention_days=settings.report_reputation_retention_days,
         )
         if settings.report_store_path.exists() and settings.report_actor_hash_key
         else None

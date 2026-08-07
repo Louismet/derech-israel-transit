@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from .models import (
     ReportReceipt,
     ReportSubmission,
 )
-from .outcomes import PassengerReportEvidence
+from .outcomes import JourneyResolution, PassengerReportEvidence
 from .reporting import ReportDecision
 from .schedule_index import JourneyPointContext
 
@@ -70,6 +71,17 @@ class ReportIssueEvidence:
         return self.agreeing_confirmations >= 2 and self.disagreeing_confirmations == 0
 
 
+@dataclass(frozen=True)
+class ContributorReputation:
+    verified_events: int
+    correct_events: int
+    incorrect_events: int
+    verified_accuracy_percent: float | None
+    status: str
+    status_label: str
+    history_eligible: bool
+
+
 class ReportStore:
     def __init__(
         self,
@@ -78,14 +90,18 @@ class ReportStore:
         actor_hash_key: str,
         maximum_attempts: int = 12,
         rate_window_minutes: int = 10,
+        reputation_retention_days: int = 365,
     ) -> None:
         if len(actor_hash_key) < 32:
             raise ValueError("Report actor hash key must contain at least 32 characters")
+        if not 30 <= reputation_retention_days <= 730:
+            raise ValueError("Reputation retention must be between 30 and 730 days")
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.actor_hash_key = actor_hash_key.encode()
         self.maximum_attempts = maximum_attempts
         self.rate_window_minutes = rate_window_minutes
+        self.reputation_retention_days = reputation_retention_days
         self._initialize()
 
     def submit(
@@ -336,6 +352,126 @@ class ReportStore:
             raise ValueError("Report actor token must contain 32 to 256 characters")
         return hmac.new(self.actor_hash_key, actor_token.encode(), hashlib.sha256).hexdigest()
 
+    def contributor_reputation(self, actor_token: str) -> ContributorReputation:
+        actor_hash = self.hash_actor_token(actor_token)
+        with self._connect() as connection:
+            correct, incorrect = connection.execute(
+                """
+                SELECT
+                  COALESCE(SUM(CASE WHEN verdict = 'correct' THEN 1 ELSE 0 END), 0),
+                  COALESCE(SUM(CASE WHEN verdict = 'incorrect' THEN 1 ELSE 0 END), 0)
+                FROM contributor_reputation_events WHERE actor_hash = ?
+                """,
+                (actor_hash,),
+            ).fetchone()
+        total = correct + incorrect
+        accuracy = round(correct / total * 100, 1) if total else None
+        posterior_accuracy = (correct + 2) / (total + 4)
+        history_eligible = (
+            total >= 20
+            and posterior_accuracy >= 0.85
+            and incorrect / total <= 0.10
+        )
+        if total < 10:
+            status, label = "learning", "היסטוריה בבנייה"
+        elif posterior_accuracy >= 0.80:
+            status, label = "reliable", "התאמה גבוהה לראיות רשמיות"
+        else:
+            status, label = "mixed", "היסטוריה מעורבת"
+        return ContributorReputation(
+            verified_events=total,
+            correct_events=correct,
+            incorrect_events=incorrect,
+            verified_accuracy_percent=accuracy,
+            status=status,
+            status_label=label,
+            history_eligible=history_eligible,
+        )
+
+    def reconcile_official_reputation(
+        self,
+        resolutions: Iterable[JourneyResolution],
+        *,
+        resolved_at: datetime,
+    ) -> None:
+        instant = _aware_utc(resolved_at)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "DELETE FROM contributor_reputation_events WHERE resolved_at < ?",
+                (_iso(instant - timedelta(days=self.reputation_retention_days)),),
+            )
+            for resolution in resolutions:
+                if resolution.reason_code == "official_conflict":
+                    connection.execute(
+                        "DELETE FROM contributor_reputation_events WHERE journey_key = ?",
+                        (resolution.journey_key,),
+                    )
+                    continue
+                truth = _official_report_truth(resolution)
+                if truth is None:
+                    continue
+                verdicts: dict[str, list[bool]] = {}
+                references: dict[str, set[str]] = {}
+                reports = connection.execute(
+                    """
+                    SELECT id, actor_hash, report_type FROM reports
+                    WHERE journey_key = ? AND report_type IN ('arrived','did_not_arrive')
+                      AND superseded_at IS NULL
+                    """,
+                    (resolution.journey_key,),
+                ).fetchall()
+                report_truth: dict[str, bool] = {}
+                for report_id, actor_hash, report_type in reports:
+                    correct = report_type == truth
+                    report_truth[report_id] = correct
+                    verdicts.setdefault(actor_hash, []).append(correct)
+                    references.setdefault(actor_hash, set()).add(f"report:{report_id}")
+                confirmations = connection.execute(
+                    """
+                    SELECT c.id, c.actor_hash, c.agrees, c.report_id
+                    FROM confirmations c JOIN reports r ON r.id = c.report_id
+                    WHERE r.journey_key = ? AND r.report_type IN ('arrived','did_not_arrive')
+                      AND r.superseded_at IS NULL
+                    """,
+                    (resolution.journey_key,),
+                ).fetchall()
+                for confirmation_id, actor_hash, agrees, report_id in confirmations:
+                    report_correct = report_truth[report_id]
+                    correct = report_correct if agrees else not report_correct
+                    verdicts.setdefault(actor_hash, []).append(correct)
+                    references.setdefault(actor_hash, set()).add(
+                        f"confirmation:{confirmation_id}"
+                    )
+                for actor_hash, results in verdicts.items():
+                    verdict = "correct" if all(results) else "incorrect"
+                    subject_refs = json.dumps(
+                        sorted(references[actor_hash]),
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+                    connection.execute(
+                        """
+                        INSERT INTO contributor_reputation_events(
+                          actor_hash, journey_key, verdict, source_reason_code,
+                          subject_refs_json, resolved_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(actor_hash, journey_key) DO UPDATE SET
+                          verdict = excluded.verdict,
+                          source_reason_code = excluded.source_reason_code,
+                          subject_refs_json = excluded.subject_refs_json,
+                          resolved_at = excluded.resolved_at
+                        """,
+                        (
+                            actor_hash,
+                            resolution.journey_key,
+                            verdict,
+                            resolution.reason_code,
+                            subject_refs,
+                            _iso(instant),
+                        ),
+                    )
+
     def _record_attempt(
         self, connection: sqlite3.Connection, actor_hash: str, received_at: datetime
     ) -> None:
@@ -407,6 +543,19 @@ class ReportStore:
                 );
                 CREATE INDEX IF NOT EXISTS actor_attempts_actor_time_idx
                   ON actor_attempts(actor_hash, attempted_at DESC);
+                CREATE TABLE IF NOT EXISTS contributor_reputation_events(
+                  actor_hash TEXT NOT NULL,
+                  journey_key TEXT NOT NULL,
+                  verdict TEXT NOT NULL CHECK(verdict IN ('correct','incorrect')),
+                  source_reason_code TEXT NOT NULL CHECK(source_reason_code IN (
+                    'official_observation','explicit_official_cancellation'
+                  )),
+                  subject_refs_json TEXT NOT NULL,
+                  resolved_at TEXT NOT NULL,
+                  PRIMARY KEY(actor_hash, journey_key)
+                );
+                CREATE INDEX IF NOT EXISTS contributor_reputation_actor_idx
+                  ON contributor_reputation_events(actor_hash, resolved_at DESC);
                 """
             )
             columns = {row[1] for row in connection.execute("PRAGMA table_info(reports)")}
@@ -470,6 +619,14 @@ def _journey_key(journey_point_id: str) -> str:
     if not journey_key.startswith("jp:"):
         raise ValueError("Invalid scheduled journey-point identifier")
     return journey_key
+
+
+def _official_report_truth(resolution: JourneyResolution) -> str | None:
+    if resolution.reason_code == "official_observation":
+        return "arrived"
+    if resolution.reason_code == "explicit_official_cancellation":
+        return "did_not_arrive"
+    return None
 
 
 def _chunks(values: tuple[str, ...], size: int = 500) -> Iterable[tuple[str, ...]]:

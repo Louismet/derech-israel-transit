@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from 'expo-router';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { OfflineDataNotice } from '@/components/offline-data-notice';
@@ -6,17 +7,21 @@ import { MetricCard } from '@/components/metric-card';
 import { SectionCard } from '@/components/section-card';
 import { reportCopy } from '@/content/he';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
+import { useFavoriteLines } from '@/hooks/use-favorite-lines';
 import { useIssuePatterns, useNearby, useReliability } from '@/hooks/use-transit-data';
 import { usePassengerLocation } from '@/location/passenger-location';
 import { colors } from '@/theme/colors';
 
 export function ReliabilityScreen() {
+  const params = useLocalSearchParams<{ routeId?: string }>();
   const online = useOnlineStatus();
   const passengerLocation = usePassengerLocation();
-  const nearby = useNearby(passengerLocation.coordinate);
-  const routeId = nearby.data?.flatMap((point) => point.arrivals).find((arrival) => arrival.routeId)?.routeId;
+  const nearby = useNearby(params.routeId ? undefined : passengerLocation.coordinate);
+  const routeId = params.routeId
+    ?? nearby.data?.flatMap((point) => point.arrivals).find((arrival) => arrival.routeId)?.routeId;
   const query = useReliability(routeId);
   const issues = useIssuePatterns(routeId);
+  const favoriteLines = useFavoriteLines();
   const data = query.data;
   return (
     <ScrollView
@@ -26,7 +31,7 @@ export function ReliabilityScreen() {
         online={online}
         updatedAt={Math.max(nearby.dataUpdatedAt, query.dataUpdatedAt, issues.dataUpdatedAt) || undefined}
       />
-      {!passengerLocation.coordinate ? (
+      {!params.routeId && !passengerLocation.coordinate ? (
         <SectionCard title="אמינות הקווים לידך">
           <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
             בחרו מיקום כדי לזהות קו סמוך. המיקום אינו נשמר כהיסטוריה.
@@ -65,6 +70,11 @@ export function ReliabilityScreen() {
                 <Text style={{ color: colors.primary, fontSize: 10 }}>כיסוי</Text>
               </View>
             </View>
+            <Pressable accessibilityRole="button" onPress={() => favoriteLines.toggle(data)} style={{ alignSelf: 'flex-end', paddingVertical: 6 }}>
+              <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>
+                {favoriteLines.isFavorite(data.lineId) ? 'הסרת הקו מהשמורים' : 'שמירת הקו'}
+              </Text>
+            </Pressable>
           </SectionCard>
 
           <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 10 }}>

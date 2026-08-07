@@ -234,6 +234,18 @@ export interface ReportConfirmationReceipt {
   reportStrength: 'weak' | 'eligible' | 'strong';
 }
 
+export interface ContributorReputation {
+  verifiedEvents: number;
+  correctEvents: number;
+  incorrectEvents: number;
+  verifiedAccuracyPercent: number | null;
+  status: 'learning' | 'reliable' | 'mixed';
+  statusLabel: string;
+  historyEligible: boolean;
+  canStrengthenReports: boolean;
+  measurementNote: string;
+}
+
 export interface JourneyAlertSubmission {
   journeyPointId: string;
   pushToken: string;
@@ -253,4 +265,39 @@ export interface FavoriteStop {
   secondaryName?: string;
   modes: Exclude<TransitMode, 'walk'>[];
   savedAt: string;
+}
+
+export interface FavoriteLine {
+  id: string;
+  label: string;
+  operator: string;
+  mode: Exclude<TransitMode, 'walk'>;
+  savedAt: string;
+}
+
+export interface SavedPlace {
+  id: string;
+  label: string;
+  address?: string;
+  coordinate: Coordinate;
+  savedAt: string;
+}
+
+export interface SavedJourneyEndpoint {
+  label: string;
+  coordinate: Coordinate;
+}
+
+export interface SavedJourney {
+  id: string;
+  title: string;
+  origin: SavedJourneyEndpoint;
+  destination: SavedJourneyEndpoint;
+  departureTime: string;
+  weekdays: number[];
+  accessible: boolean;
+  remindersEnabled: boolean;
+  reminderNotificationIds?: string[];
+  savedAt: string;
+  updatedAt: string;
 }

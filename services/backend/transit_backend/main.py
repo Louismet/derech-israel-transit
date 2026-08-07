@@ -17,6 +17,7 @@ from .google_places import (
 from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
 from .live_overlay import apply_siri_overlay
 from .models import (
+    ContributorReputationResponse,
     GtfsFeedStatus,
     HealthResponse,
     JourneyAlertReceipt,
@@ -81,6 +82,7 @@ report_store = (
         settings.report_store_path,
         actor_hash_key=settings.report_actor_hash_key or "",
         maximum_attempts=settings.report_maximum_attempts,
+        reputation_retention_days=settings.report_reputation_retention_days,
     )
     if settings.reports_configured
     else None
@@ -422,6 +424,27 @@ def submit_report(
         raise HTTPException(status_code=409, detail="כבר התקבל דיווח מהמכשיר הזה לנסיעה") from error
     except ReportRateLimitError as error:
         raise HTTPException(status_code=429, detail="נשלחו יותר מדי דיווחים בזמן קצר") from error
+
+
+@app.get("/v1/contributors/me/reputation", response_model=ContributorReputationResponse)
+def contributor_reputation(
+    actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
+) -> ContributorReputationResponse:
+    reputation = _require_report_store().contributor_reputation(actor_token)
+    return ContributorReputationResponse(
+        verifiedEvents=reputation.verified_events,
+        correctEvents=reputation.correct_events,
+        incorrectEvents=reputation.incorrect_events,
+        verifiedAccuracyPercent=reputation.verified_accuracy_percent,
+        status=reputation.status,
+        statusLabel=reputation.status_label,
+        historyEligible=reputation.history_eligible,
+        canStrengthenReports=False,
+        measurementNote=(
+            "רק התאמה לראיה רשמית מאוחרת נספרת. ההיסטוריה לא מחזקת דיווח "
+            "לפני חיבור אימות מכשיר אמיתי."
+        ),
+    )
 
 
 @app.post(

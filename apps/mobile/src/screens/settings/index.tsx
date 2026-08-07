@@ -4,7 +4,13 @@ import { ScrollView, Switch, Text, View } from 'react-native';
 
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
+import { useFavoriteStops } from '@/hooks/use-favorite-stops';
+import { useFavoriteLines } from '@/hooks/use-favorite-lines';
+import { useSavedJourneys } from '@/hooks/use-saved-journeys';
+import { useSavedPlaces } from '@/hooks/use-saved-places';
 import { useStorage } from '@/hooks/use-storage';
+import { useContributorReputation } from '@/hooks/use-transit-data';
+import { cancelSavedJourneyReminders } from '@/notifications/saved-journey-reminders';
 import { clearTransitCache, TRANSIT_CACHE_MAX_AGE_HOURS } from '@/offline/transit-cache';
 import { colors } from '@/theme/colors';
 
@@ -26,10 +32,23 @@ export function SettingsScreen() {
   const [accessibility, setAccessibility] = useStorage('settings.accessibility', false);
   const [anonymousAnalytics, setAnonymousAnalytics] = useStorage('settings.analytics', false);
   const [cacheMessage, setCacheMessage] = useState<string>();
+  const [savedDataMessage, setSavedDataMessage] = useState<string>();
+  const savedJourneys = useSavedJourneys();
+  const savedPlaces = useSavedPlaces();
+  const favoriteStops = useFavoriteStops();
+  const favoriteLines = useFavoriteLines();
+  const reputation = useContributorReputation();
 
   async function clearOfflineData() {
     await clearTransitCache(queryClient);
     setCacheMessage('המידע השמור נמחק מהמכשיר');
+  }
+
+  async function clearSavedJourneys() {
+    await Promise.all(savedJourneys.journeys.map((journey) =>
+      cancelSavedJourneyReminders(journey.reminderNotificationIds)));
+    savedJourneys.clear();
+    setSavedDataMessage('הנסיעות הקבועות והתזכורות שלהן נמחקו');
   }
 
   return (
@@ -40,6 +59,56 @@ export function SettingsScreen() {
         <SettingRow label="מסלולים נגישים" helper="נעדיף מעברים ורציפים המסומנים כנגישים" value={accessibility} setValue={setAccessibility} />
         <View style={{ height: 1, backgroundColor: colors.separator }} />
         <SettingRow label="מדדי שימוש אנונימיים" helper="כבוי כברירת מחדל; לעולם לא כולל מסלול מיקום" value={anonymousAnalytics} setValue={setAnonymousAnalytics} />
+      </SectionCard>
+
+      <SectionCard title="התרומה שלי" eyebrow="לא נקודות ולא תחרות">
+        {reputation.data ? (
+          <>
+            <Text selectable style={{ color: colors.label, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>
+              {reputation.data.statusLabel}
+            </Text>
+            <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 20, textAlign: 'right' }}>
+              {reputation.data.verifiedEvents
+                ? `${reputation.data.correctEvents} מתוך ${reputation.data.verifiedEvents} תרומות נבדקו והתאימו לראיה רשמית מאוחרת${reputation.data.verifiedAccuracyPercent != null ? ` (${reputation.data.verifiedAccuracyPercent}%)` : ''}.`
+                : 'עדיין אין תרומות שניתן היה לבדוק מול ראיה רשמית מאוחרת.'}
+            </Text>
+            <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+              {reputation.data.measurementNote}
+            </Text>
+          </>
+        ) : reputation.error ? (
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
+            היסטוריית התרומות עדיין אינה זמינה בשרת הזה.
+          </Text>
+        ) : (
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>בודקים תרומות שהוכרעו…</Text>
+        )}
+      </SectionCard>
+
+      <SectionCard title="מידע אישי במכשיר" eyebrow="אינו מסונכרן לחשבון">
+        <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 20, textAlign: 'right' }}>
+          {savedJourneys.journeys.length} {savedJourneys.journeys.length === 1 ? 'נסיעה קבועה' : 'נסיעות קבועות'} ·{' '}
+          {savedPlaces.places.length} {savedPlaces.places.length === 1 ? 'מקום' : 'מקומות'} ·{' '}
+          {favoriteStops.favorites.length} {favoriteStops.favorites.length === 1 ? 'תחנה' : 'תחנות'} ·{' '}
+          {favoriteLines.lines.length} {favoriteLines.lines.length === 1 ? 'קו' : 'קווים'}
+        </Text>
+        {savedJourneys.journeys.length ? (
+          <PrimaryButton secondary onPress={() => void clearSavedJourneys()}>מחיקת כל הנסיעות והתזכורות</PrimaryButton>
+        ) : null}
+        {savedPlaces.places.length ? (
+          <PrimaryButton secondary onPress={savedPlaces.clear}>מחיקת כל המקומות השמורים</PrimaryButton>
+        ) : null}
+        {favoriteStops.favorites.length ? (
+          <PrimaryButton secondary onPress={favoriteStops.clear}>מחיקת כל התחנות השמורות</PrimaryButton>
+        ) : null}
+        {favoriteLines.lines.length ? (
+          <PrimaryButton secondary onPress={favoriteLines.clear}>מחיקת כל הקווים השמורים</PrimaryButton>
+        ) : null}
+        {savedDataMessage ? (
+          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+            {savedDataMessage}
+          </Text>
+        ) : null}
       </SectionCard>
 
       <SectionCard title="איך דרך מחליטה מה אמין?" eyebrow="כללים שאי אפשר לעקוף">

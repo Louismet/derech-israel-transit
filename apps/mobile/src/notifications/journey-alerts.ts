@@ -27,7 +27,7 @@ export async function createJourneyAlert(arrival: Arrival): Promise<JourneyAlert
       content: {
         title: `דרך · קו ${arrival.line} מתקרב`,
         body: `הגיע הזמן להתכונן לעלייה לכיוון ${arrival.destination}.`,
-        data: { journeyPointId: arrival.journeyPointId, screen: 'nearby' },
+        data: { journeyPointId: arrival.journeyPointId, url: 'derech:///' },
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,

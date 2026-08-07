@@ -1,8 +1,9 @@
 import NetInfo from '@react-native-community/netinfo';
 import { QueryClient, onlineManager } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
-import { type PropsWithChildren, useState } from 'react';
-import { Platform } from 'react-native';
+import type { NotificationResponse } from 'expo-notifications';
+import { type PropsWithChildren, useEffect, useState } from 'react';
+import { Linking, Platform } from 'react-native';
 
 import {
   shouldPersistTransitQuery,
@@ -41,6 +42,28 @@ export function AppProvider({ children }: PropsWithChildren) {
       mutations: { retry: 0, networkMode: 'online' },
     },
   }));
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let active = true;
+    let removeListener: (() => void) | undefined;
+    void import('expo-notifications').then(async (Notifications) => {
+      const openResponse = (response: NotificationResponse | null) => {
+        const url = response?.notification.request.content.data?.url;
+        if (typeof url === 'string' && url.startsWith('derech://')) {
+          void Linking.openURL(url);
+        }
+      };
+      openResponse(await Notifications.getLastNotificationResponseAsync());
+      if (!active) return;
+      const subscription = Notifications.addNotificationResponseReceivedListener(openResponse);
+      removeListener = () => subscription.remove();
+    });
+    return () => {
+      active = false;
+      removeListener?.();
+    };
+  }, []);
 
   return (
     <PersistQueryClientProvider

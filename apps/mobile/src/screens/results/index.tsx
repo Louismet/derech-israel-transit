@@ -1,13 +1,26 @@
 import type { Coordinate } from '@derech/contracts';
 import { router, useLocalSearchParams } from 'expo-router';
-import { ScrollView, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 
 import { OfflineDataNotice } from '@/components/offline-data-notice';
+import { PrimaryButton } from '@/components/primary-button';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { RouteCard } from '@/components/route-card';
+import { SectionCard } from '@/components/section-card';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
+import { useSavedJourneys } from '@/hooks/use-saved-journeys';
+import { useStorage } from '@/hooks/use-storage';
 import { defaultCoordinate, usePlan } from '@/hooks/use-transit-data';
+import {
+  cancelSavedJourneyReminders,
+  scheduleSavedJourneyReminders,
+} from '@/notifications/saved-journey-reminders';
+import { formatIsraelTime, israelWeekday, isValidDepartureTime } from '@/saved/journey-schedule';
 import { colors } from '@/theme/colors';
+import { formatClock } from '@/utils/format';
+
+const dayLabels = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 
 export function ResultsScreen() {
   const params = useLocalSearchParams<{
@@ -17,27 +30,102 @@ export function ResultsScreen() {
     destinationLon?: string;
     originLabel?: string;
     destinationLabel?: string;
+    departureAt?: string;
+    accessible?: string;
   }>();
   const online = useOnlineStatus();
+  const [accessibilityPreference] = useStorage('settings.accessibility', false);
+  const savedJourneys = useSavedJourneys();
   const origin: Coordinate = coordinateFromParams(params.originLat, params.originLon, defaultCoordinate);
   const destination: Coordinate = coordinateFromParams(
     params.destinationLat,
     params.destinationLon,
     { latitude: 32.0542, longitude: 34.7519 },
   );
+  const requestedDepartureAt = validIsoDate(params.departureAt);
+  const accessible = params.accessible === undefined
+    ? accessibilityPreference
+    : params.accessible === 'true';
+  const [journeyTitle, setJourneyTitle] = useState(params.destinationLabel ?? 'הנסיעה הקבועה שלי');
+  const [departureTime, setDepartureTime] = useState(
+    requestedDepartureAt ? formatIsraelTime(new Date(requestedDepartureAt)) : '08:00',
+  );
+  const [weekdays, setWeekdays] = useState(
+    requestedDepartureAt ? [israelWeekday(new Date(requestedDepartureAt))] : [0, 1, 2, 3, 4],
+  );
+  const [remindersEnabled, setRemindersEnabled] = useState(false);
+  const [savingJourney, setSavingJourney] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string>();
   const query = usePlan({
     origin,
     destination,
-    accessible: false,
+    departureAt: requestedDepartureAt,
+    accessible,
     maxWalkingMeters: 1200,
   });
+
+  function toggleWeekday(day: number) {
+    setWeekdays((current) => current.includes(day)
+      ? current.filter((value) => value !== day)
+      : [...current, day].sort());
+    setSaveMessage(undefined);
+  }
+
+  async function saveRecurringJourney() {
+    if (!isValidDepartureTime(departureTime)) {
+      setSaveMessage('יש להזין שעה בפורמט 08:30');
+      return;
+    }
+    if (!weekdays.length) {
+      setSaveMessage('יש לבחור לפחות יום אחד');
+      return;
+    }
+    const input = {
+      title: journeyTitle,
+      origin: { label: params.originLabel ?? 'המיקום שלי', coordinate: origin },
+      destination: { label: params.destinationLabel ?? 'היעד', coordinate: destination },
+      departureTime,
+      weekdays,
+      accessible,
+      remindersEnabled: false,
+      reminderNotificationIds: [] as string[],
+    };
+    setSavingJourney(true);
+    try {
+      const saved = savedJourneys.save(input);
+      if (!saved) {
+        setSaveMessage('לא ניתן לשמור בלי שם תקין');
+        return;
+      }
+      const previous = savedJourneys.journeys.find((journey) => journey.id === saved.id);
+      if (!remindersEnabled) {
+        await cancelSavedJourneyReminders(previous?.reminderNotificationIds);
+        savedJourneys.save(input);
+        setSaveMessage('הנסיעה נשמרה במכשיר');
+        return;
+      }
+      const result = await scheduleSavedJourneyReminders(saved, previous?.reminderNotificationIds);
+      savedJourneys.save({
+        ...input,
+        remindersEnabled: result.accepted,
+        reminderNotificationIds: result.notificationIds,
+      });
+      setSaveMessage(result.message);
+    } catch {
+      setSaveMessage('הנסיעה נשמרה, אך לא ניתן היה לעדכן את התזכורת');
+    } finally {
+      setSavingJourney(false);
+    }
+  }
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 16 }}>
       <View style={{ gap: 5 }}>
         <Text selectable style={{ color: colors.label, fontSize: 21, fontWeight: '800', textAlign: 'right' }}>
           {params.originLabel ?? 'המיקום שלי'} ← {params.destinationLabel ?? 'יפו העתיקה'}
         </Text>
-        <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>עכשיו · אוטובוס, רכבת קלה והליכה</Text>
+        <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
+          {requestedDepartureAt ? `יציאה ${formatClock(requestedDepartureAt)}` : 'עכשיו'} · אוטובוס, רכבת, רכבת קלה והליכה
+        </Text>
       </View>
       <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
       {query.isLoading ? <LoadingState label="מחשבים מסלולים והחלפות…" /> : null}
@@ -54,10 +142,87 @@ export function ResultsScreen() {
               originLon: String(origin.longitude),
               destinationLat: String(destination.latitude),
               destinationLon: String(destination.longitude),
+              departureAt: requestedDepartureAt,
+              accessible: String(accessible),
             },
           })}
         />
       ))}
+      <SectionCard title="שמירת נסיעה קבועה" eyebrow="נשמרת רק במכשיר">
+        <TextInput
+          accessibilityLabel="שם הנסיעה השמורה"
+          value={journeyTitle}
+          onChangeText={(value) => {
+            setJourneyTitle(value);
+            setSaveMessage(undefined);
+          }}
+          maxLength={60}
+          placeholder="לדוגמה: לעבודה"
+          placeholderTextColor={colors.secondaryLabel}
+          style={{ minHeight: 48, borderWidth: 1, borderColor: colors.separator, borderRadius: 14, paddingHorizontal: 13, color: colors.label, textAlign: 'right', writingDirection: 'rtl' }}
+        />
+        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }}>
+          <Text selectable style={{ flex: 1, color: colors.label, fontWeight: '800', textAlign: 'right' }}>שעת יציאה רגילה</Text>
+          <TextInput
+            accessibilityLabel="שעת יציאה רגילה"
+            value={departureTime}
+            onChangeText={(value) => {
+              setDepartureTime(value);
+              setSaveMessage(undefined);
+            }}
+            keyboardType="numbers-and-punctuation"
+            maxLength={5}
+            placeholder="08:30"
+            placeholderTextColor={colors.secondaryLabel}
+            style={{ width: 86, minHeight: 44, borderWidth: 1, borderColor: colors.separator, borderRadius: 13, paddingHorizontal: 12, color: colors.label, textAlign: 'center', fontVariant: ['tabular-nums'] }}
+          />
+        </View>
+        <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>באילו ימים הנסיעה חוזרת?</Text>
+        <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8 }}>
+          {dayLabels.map((label, day) => {
+            const selected = weekdays.includes(day);
+            return (
+              <Pressable
+                key={label}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => toggleWeekday(day)}
+                style={{ width: 39, height: 39, borderRadius: 99, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? colors.primary : colors.elevated, borderWidth: 1, borderColor: selected ? colors.primary : colors.separator }}
+              >
+                <Text style={{ color: selected ? colors.white : colors.label, fontWeight: '900' }}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+          {accessible ? 'הנסיעה תיפתח עם העדפת מסלול נגיש.' : 'אפשר להפעיל העדפת מסלול נגיש בהגדרות.'}
+        </Text>
+        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingVertical: 3 }}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right' }}>תזכורת 15 דקות לפני</Text>
+            <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, lineHeight: 16, textAlign: 'right' }}>
+              תזכורת מקומית בלבד; לא נשלח את לוח הנסיעות לשרת.
+            </Text>
+          </View>
+          <Switch value={remindersEnabled} onValueChange={setRemindersEnabled} trackColor={{ true: colors.primary }} />
+        </View>
+        <PrimaryButton secondary disabled={savingJourney} onPress={() => void saveRecurringJourney()}>
+          {savingJourney ? 'שומרים…' : 'שמירת הנסיעה הקבועה'}
+        </PrimaryButton>
+        {saveMessage ? (
+          <Text
+            accessibilityRole="alert"
+            selectable
+            style={{
+              color: saveMessage.includes('אך') ? colors.amber : saveMessage.startsWith('הנסיעה') ? colors.primary : colors.red,
+              fontWeight: '800',
+              textAlign: 'right',
+            }}
+          >
+            {saveMessage}
+          </Text>
+        ) : null}
+      </SectionCard>
       <View style={{ backgroundColor: colors.amberSoft, borderRadius: 18, borderCurve: 'continuous', padding: 15, gap: 5 }}>
         <Text selectable style={{ color: colors.amber, fontWeight: '800', textAlign: 'right' }}>למה יש מסלול “מומלץ”?</Text>
         <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>
@@ -66,6 +231,12 @@ export function ResultsScreen() {
       </View>
     </ScrollView>
   );
+}
+
+function validIsoDate(value?: string) {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 function coordinateFromParams(

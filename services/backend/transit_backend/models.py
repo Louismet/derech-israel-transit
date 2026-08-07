@@ -123,6 +123,18 @@ class ReportConfirmationReceipt(BaseModel):
     reportStrength: str
 
 
+class ContributorReputationResponse(BaseModel):
+    verifiedEvents: int
+    correctEvents: int
+    incorrectEvents: int
+    verifiedAccuracyPercent: float | None
+    status: str
+    statusLabel: str
+    historyEligible: bool
+    canStrengthenReports: bool = False
+    measurementNote: str
+
+
 class JourneyAlertSubmission(BaseModel):
     journeyPointId: str = Field(min_length=3, max_length=128)
     pushToken: str = Field(min_length=20, max_length=256)

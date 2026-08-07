@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     report_actor_hash_key: str | None = Field(default=None, repr=False)
     report_store_path: Path = DEFAULT_DATA_DIR / "passenger-reports.sqlite3"
     report_maximum_attempts: int = Field(default=12, ge=3, le=100)
+    report_reputation_retention_days: int = Field(default=365, ge=30, le=730)
     accountability_enabled: bool = False
     outcome_store_path: Path = DEFAULT_DATA_DIR / "journey-outcomes.sqlite3"
     accountability_worker_interval_seconds: int = Field(default=900, ge=60, le=3600)

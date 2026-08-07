@@ -161,6 +161,29 @@ export const fixturePlan: NavigationPlanResponse = {
   ],
 };
 
+export function fixturePlanFor(departureAt?: string): NavigationPlanResponse {
+  if (!departureAt) return fixturePlan;
+  const target = new Date(departureAt);
+  const firstDeparture = new Date(fixturePlan.itineraries[0]?.departureAt ?? '');
+  if (Number.isNaN(target.getTime()) || Number.isNaN(firstDeparture.getTime())) return fixturePlan;
+  const shift = target.getTime() - firstDeparture.getTime();
+  const shifted = (value: string) => new Date(new Date(value).getTime() + shift).toISOString();
+  return {
+    ...fixturePlan,
+    generatedAt: new Date().toISOString(),
+    itineraries: fixturePlan.itineraries.map((itinerary) => ({
+      ...itinerary,
+      departureAt: shifted(itinerary.departureAt),
+      arrivalAt: shifted(itinerary.arrivalAt),
+      legs: itinerary.legs.map((leg) => ({
+        ...leg,
+        departureAt: shifted(leg.departureAt),
+        arrivalAt: shifted(leg.arrivalAt),
+      })),
+    })),
+  };
+}
+
 export const fixtureReliability: ReliabilitySummary = {
   lineId: '480', lineLabel: '480', operator: 'אגד', mode: 'bus',
   periodLabel: '28 הימים האחרונים', sampleSize: 1248, coveragePercent: 96.4,

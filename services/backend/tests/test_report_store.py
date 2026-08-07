@@ -8,6 +8,7 @@ from transit_backend.models import (
     ReportSubmission,
     ReportType,
 )
+from transit_backend.outcomes import JourneyResolution, ResolvedOutcome
 from transit_backend.report_store import (
     DuplicateConfirmationError,
     DuplicateReportError,
@@ -57,6 +58,29 @@ def _confirmation(**overrides):
     }
     values.update(overrides)
     return ReportConfirmationSubmission(**values)
+
+
+def _resolution(reason_code="official_observation"):
+    outcome = (
+        ResolvedOutcome.OPERATED
+        if reason_code == "official_observation"
+        else ResolvedOutcome.OFFICIAL_CANCELLED
+    )
+    return JourneyResolution(
+        journey_key="jp:2026-08-07:trip-18",
+        scheduled_at=NOW,
+        route_id="route-18",
+        route_label="18",
+        operator_id="operator-1",
+        operator_name="מפעיל",
+        mode="bus",
+        outcome=outcome,
+        confidence=1,
+        actual_delay_seconds=0 if outcome == ResolvedOutcome.OPERATED else None,
+        reason_code=reason_code,
+        evidence_summary={},
+        evidence_references={},
+    )
 
 
 def test_persists_only_bucketed_location_and_hashed_actor(tmp_path) -> None:
@@ -201,6 +225,63 @@ def test_rate_limit_and_validation_fail_closed(tmp_path) -> None:
         ReportStore(tmp_path / "bad.sqlite3", actor_hash_key="short")
     with pytest.raises(ValueError, match="32 to 256"):
         store.hash_actor_token("short")
+    with pytest.raises(ValueError, match="retention"):
+        ReportStore(
+            tmp_path / "retention.sqlite3",
+            actor_hash_key="server-secret-" * 4,
+            reputation_retention_days=10,
+        )
+
+
+def test_reputation_uses_only_later_official_truth_and_one_event_per_journey(tmp_path) -> None:
+    path = tmp_path / "reports.sqlite3"
+    store = ReportStore(path, actor_hash_key="server-secret-" * 4)
+    report = _submission()
+    receipt = store.submit(report, _decision(report), actor_token=ACTOR_A, received_at=NOW)
+    store.confirm(
+        receipt.id,
+        _confirmation(agrees=True),
+        actor_token=ACTOR_B,
+        proximity_bucket="0-50",
+        received_at=NOW,
+    )
+    store.confirm(
+        receipt.id,
+        _confirmation(agrees=False),
+        actor_token=ACTOR_C,
+        proximity_bucket="0-50",
+        received_at=NOW,
+    )
+
+    assert store.contributor_reputation(ACTOR_A).verified_events == 0
+    store.reconcile_official_reputation((_resolution(),), resolved_at=NOW + timedelta(hours=1))
+    store.reconcile_official_reputation((_resolution(),), resolved_at=NOW + timedelta(hours=2))
+
+    reporter = store.contributor_reputation(ACTOR_A)
+    agreeing = store.contributor_reputation(ACTOR_B)
+    disagreeing = store.contributor_reputation(ACTOR_C)
+    assert (reporter.correct_events, reporter.incorrect_events) == (1, 0)
+    assert (agreeing.correct_events, agreeing.incorrect_events) == (1, 0)
+    assert (disagreeing.correct_events, disagreeing.incorrect_events) == (0, 1)
+    assert reporter.verified_accuracy_percent == 100
+    assert reporter.status == "learning"
+    assert reporter.history_eligible is False
+    with sqlite3.connect(path) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM contributor_reputation_events"
+        ).fetchone()[0] == 3
+
+    conflict = _resolution()
+    conflict = JourneyResolution(
+        **{
+            **conflict.__dict__,
+            "outcome": ResolvedOutcome.CONFLICTING,
+            "reason_code": "official_conflict",
+            "confidence": 0,
+        }
+    )
+    store.reconcile_official_reputation((conflict,), resolved_at=NOW + timedelta(hours=3))
+    assert store.contributor_reputation(ACTOR_A).verified_events == 0
 
 
 def test_existing_report_store_backfills_journey_key(tmp_path) -> None:

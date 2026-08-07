@@ -67,7 +67,6 @@ def test_place_search_is_hebrew_device_limited_and_fail_closed(monkeypatch) -> N
     assert response.status_code == 200
     assert response.json()["results"][0]["label"] == "מרכז עזריאלי"
     assert response.json()["attribution"] == "Google Maps"
-
     class LimitedGateway:
         def search(self, query, *, actor_token):
             del query, actor_token
@@ -98,6 +97,32 @@ def test_place_search_is_hebrew_device_limited_and_fail_closed(monkeypatch) -> N
         params={"q": "עזריאלי"},
         headers={"X-Report-Actor": "a" * 64},
     ).status_code == 503
+
+
+def test_contributor_reputation_exposes_only_the_calling_device_history(
+    tmp_path, monkeypatch
+) -> None:
+    store = ReportStore(tmp_path / "reports.sqlite3", actor_hash_key="server-secret-" * 4)
+    monkeypatch.setattr(main_module, "report_store", store)
+    response = client.get(
+        "/v1/contributors/me/reputation",
+        headers={"X-Report-Actor": "a" * 64},
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "verifiedEvents": 0,
+        "correctEvents": 0,
+        "incorrectEvents": 0,
+        "verifiedAccuracyPercent": None,
+        "status": "learning",
+        "statusLabel": "היסטוריה בבנייה",
+        "historyEligible": False,
+        "canStrengthenReports": False,
+        "measurementNote": (
+            "רק התאמה לראיה רשמית מאוחרת נספרת. ההיסטוריה לא מחזקת דיווח "
+            "לפני חיבור אימות מכשיר אמיתי."
+        ),
+    }
 
 
 def test_siri_feed_status_is_explicitly_unconfigured() -> None:

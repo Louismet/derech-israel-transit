@@ -28,5 +28,9 @@ export function useFavoriteStops() {
     ]);
   }
 
-  return { favorites, isFavorite, toggle };
+  function clear() {
+    setFavorites([]);
+  }
+
+  return { favorites, isFavorite, toggle, clear };
 }

@@ -1,5 +1,6 @@
 import type {
   Coordinate,
+  ContributorReputation,
   IssuePatternSummary,
   JourneyAlertReceipt,
   JourneyAlertSubmission,
@@ -16,7 +17,7 @@ import { fetch } from 'expo/fetch';
 import {
   fixtureIssuePatterns,
   fixtureNearby,
-  fixturePlan,
+  fixturePlanFor,
   fixturePlaces,
   fixtureReliability,
 } from '@/data/fixtures';
@@ -64,7 +65,7 @@ export const api = {
   },
 
   async plan(body: NavigationPlanRequest, signal?: AbortSignal): Promise<NavigationPlanResponse> {
-    if (!API_URL) return fixturePlan;
+    if (!API_URL) return fixturePlanFor(body.departureAt);
     return request<NavigationPlanResponse>('/v1/navigation/plan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -98,6 +99,27 @@ export const api = {
   async reliability(lineId: string, signal?: AbortSignal): Promise<ReliabilitySummary> {
     if (!API_URL) return fixtureReliability;
     return request<ReliabilitySummary>(`/v1/reliability/${encodeURIComponent(lineId)}`, { signal });
+  },
+
+  async contributorReputation(signal?: AbortSignal): Promise<ContributorReputation> {
+    if (!API_URL) {
+      return {
+        verifiedEvents: 0,
+        correctEvents: 0,
+        incorrectEvents: 0,
+        verifiedAccuracyPercent: null,
+        status: 'learning',
+        statusLabel: 'היסטוריה בבנייה',
+        historyEligible: false,
+        canStrengthenReports: false,
+        measurementNote: 'נתוני ההדגמה אינם יוצרים מוניטין אמיתי.',
+      };
+    }
+    const actorToken = await getReportActorToken();
+    return request<ContributorReputation>('/v1/contributors/me/reputation', {
+      headers: { 'X-Report-Actor': actorToken },
+      signal,
+    });
   },
 
   async issuePatterns(routeId: string, signal?: AbortSignal): Promise<IssuePatternSummary> {

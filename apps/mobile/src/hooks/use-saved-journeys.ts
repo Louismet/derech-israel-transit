@@ -1,0 +1,61 @@
+import type { Coordinate, SavedJourney } from '@derech/contracts';
+
+import { useStorage } from '@/hooks/use-storage';
+import { isValidDepartureTime, normalizeWeekdays } from '@/saved/journey-schedule';
+
+const STORAGE_KEY = 'favorites.journeys.v1';
+const MAXIMUM_SAVED_JOURNEYS = 20;
+
+export interface SaveJourneyInput {
+  title: string;
+  origin: { label: string; coordinate: Coordinate };
+  destination: { label: string; coordinate: Coordinate };
+  departureTime: string;
+  weekdays: number[];
+  accessible: boolean;
+  remindersEnabled: boolean;
+  reminderNotificationIds?: string[];
+}
+
+export function useSavedJourneys() {
+  const [journeys, setJourneys] = useStorage<SavedJourney[]>(STORAGE_KEY, []);
+
+  function save(input: SaveJourneyInput) {
+    const weekdays = normalizeWeekdays(input.weekdays);
+    const title = input.title.trim().slice(0, 60);
+    if (!title || !isValidDepartureTime(input.departureTime) || !weekdays.length) return undefined;
+    const id = journeyIdentity(input.origin.coordinate, input.destination.coordinate, input.departureTime, weekdays);
+    const existing = journeys.find((journey) => journey.id === id);
+    const now = new Date().toISOString();
+    const journey: SavedJourney = {
+      id,
+      title,
+      origin: input.origin,
+      destination: input.destination,
+      departureTime: input.departureTime,
+      weekdays,
+      accessible: input.accessible,
+      remindersEnabled: input.remindersEnabled,
+      reminderNotificationIds: input.reminderNotificationIds,
+      savedAt: existing?.savedAt ?? now,
+      updatedAt: now,
+    };
+    setJourneys([journey, ...journeys.filter((item) => item.id !== id)].slice(0, MAXIMUM_SAVED_JOURNEYS));
+    return journey;
+  }
+
+  function remove(id: string) {
+    setJourneys(journeys.filter((journey) => journey.id !== id));
+  }
+
+  function clear() {
+    setJourneys([]);
+  }
+
+  return { journeys, save, remove, clear };
+}
+
+function journeyIdentity(origin: Coordinate, destination: Coordinate, time: string, weekdays: number[]) {
+  const endpoint = (coordinate: Coordinate) => `${coordinate.latitude.toFixed(5)},${coordinate.longitude.toFixed(5)}`;
+  return `${endpoint(origin)}:${endpoint(destination)}:${time}:${weekdays.join('-')}`;
+}

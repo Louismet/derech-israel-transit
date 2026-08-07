@@ -1,4 +1,4 @@
-import type { Coordinate, PlaceSearchItem } from '@derech/contracts';
+import type { Coordinate, PlaceSearchItem, SavedJourney, SavedPlace } from '@derech/contracts';
 import { Link, router } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
@@ -12,9 +12,14 @@ import { TransitMap } from '@/components/transit-map/index';
 import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
 import { useNearby, usePlaceSearch } from '@/hooks/use-transit-data';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
+import { useFavoriteLines } from '@/hooks/use-favorite-lines';
+import { useSavedJourneys } from '@/hooks/use-saved-journeys';
+import { useSavedPlaces } from '@/hooks/use-saved-places';
 import { usePassengerLocation } from '@/location/passenger-location';
+import { cancelSavedJourneyReminders } from '@/notifications/saved-journey-reminders';
+import { formatWeekdays, nextIsraeliOccurrence } from '@/saved/journey-schedule';
 import { colors } from '@/theme/colors';
-import { formatDistance } from '@/utils/format';
+import { formatClock, formatDistance } from '@/utils/format';
 
 const fixtureDestination: Coordinate = { latitude: 32.0542, longitude: 34.7519 };
 
@@ -26,11 +31,16 @@ export function HomeScreen() {
   const [destinationCoordinate, setDestinationCoordinate] = useState<Coordinate | undefined>(
     api.fixtureMode ? fixtureDestination : undefined,
   );
+  const [originPlace, setOriginPlace] = useState<PlaceSearchItem>();
+  const [destinationPlace, setDestinationPlace] = useState<PlaceSearchItem>();
   const [searchField, setSearchField] = useState<'origin' | 'destination'>('destination');
   const [submittedSearch, setSubmittedSearch] = useState<string>();
   const nearby = useNearby(passengerLocation.coordinate);
   const placeSearch = usePlaceSearch(submittedSearch);
   const { favorites } = useFavoriteStops();
+  const favoriteLines = useFavoriteLines();
+  const savedPlaces = useSavedPlaces();
+  const savedJourneys = useSavedJourneys();
   const online = useOnlineStatus();
   const firstArrival = nearby.data?.[0]?.arrivals[0];
 
@@ -45,9 +55,11 @@ export function HomeScreen() {
     if (searchField === 'origin') {
       setOrigin(place.label);
       setOriginCoordinate(place.coordinate);
+      setOriginPlace(place);
     } else {
       setDestination(place.label);
       setDestinationCoordinate(place.coordinate);
+      setDestinationPlace(place);
     }
     setSubmittedSearch(undefined);
   }
@@ -57,7 +69,50 @@ export function HomeScreen() {
     if (!located) return;
     setOrigin('המיקום שלי');
     setOriginCoordinate(located.coordinate);
+    setOriginPlace(undefined);
     setSubmittedSearch(undefined);
+  }
+
+  function applySavedPlace(place: SavedPlace, field: 'origin' | 'destination') {
+    const item: PlaceSearchItem = {
+      id: place.id,
+      label: place.label,
+      address: place.address ?? place.label,
+      coordinate: place.coordinate,
+    };
+    if (field === 'origin') {
+      setOrigin(place.label);
+      setOriginCoordinate(place.coordinate);
+      setOriginPlace(item);
+    } else {
+      setDestination(place.label);
+      setDestinationCoordinate(place.coordinate);
+      setDestinationPlace(item);
+    }
+    setSubmittedSearch(undefined);
+  }
+
+  function openSavedJourney(journey: SavedJourney) {
+    const departure = nextIsraeliOccurrence(journey.weekdays, journey.departureTime);
+    if (!departure) return;
+    router.push({
+      pathname: '/results',
+      params: {
+        originLat: String(journey.origin.coordinate.latitude),
+        originLon: String(journey.origin.coordinate.longitude),
+        destinationLat: String(journey.destination.coordinate.latitude),
+        destinationLon: String(journey.destination.coordinate.longitude),
+        originLabel: journey.origin.label,
+        destinationLabel: journey.destination.label,
+        departureAt: departure.toISOString(),
+        accessible: String(journey.accessible),
+      },
+    });
+  }
+
+  async function removeSavedJourney(journey: SavedJourney) {
+    await cancelSavedJourneyReminders(journey.reminderNotificationIds);
+    savedJourneys.remove(journey.id);
   }
 
   function openResults() {
@@ -101,6 +156,7 @@ export function HomeScreen() {
               onChangeText={(value) => {
                 setOrigin(value);
                 setOriginCoordinate(undefined);
+                setOriginPlace(undefined);
               }}
               placeholder="מאיפה יוצאים?"
               placeholderTextColor={colors.secondaryLabel}
@@ -121,6 +177,7 @@ export function HomeScreen() {
               onChangeText={(value) => {
                 setDestination(value);
                 setDestinationCoordinate(undefined);
+                setDestinationPlace(undefined);
               }}
               placeholder="לאן נוסעים?"
               placeholderTextColor={colors.secondaryLabel}
@@ -147,6 +204,34 @@ export function HomeScreen() {
           <Text accessibilityRole="alert" selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
             {passengerLocation.message}
           </Text>
+        ) : null}
+        {originPlace || destinationPlace ? (
+          <View style={{ alignItems: 'flex-end', gap: 6 }}>
+            {originPlace ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={savedPlaces.isSaved(originPlace.id)}
+                onPress={() => savedPlaces.save(originPlace)}
+                style={{ paddingVertical: 4 }}
+              >
+                <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12, textAlign: 'right' }}>
+                  {savedPlaces.isSaved(originPlace.id) ? 'נקודת המוצא שמורה' : `שמירת ${originPlace.label} כמקום`}
+                </Text>
+              </Pressable>
+            ) : null}
+            {destinationPlace ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={savedPlaces.isSaved(destinationPlace.id)}
+                onPress={() => savedPlaces.save(destinationPlace)}
+                style={{ paddingVertical: 4 }}
+              >
+                <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12, textAlign: 'right' }}>
+                  {savedPlaces.isSaved(destinationPlace.id) ? 'היעד שמור' : `שמירת ${destinationPlace.label} כמקום`}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
         {submittedSearch ? (
           <View style={{ backgroundColor: colors.elevated, borderRadius: 16, padding: 12, gap: 9 }}>
@@ -178,6 +263,25 @@ export function HomeScreen() {
             ) : null}
           </View>
         ) : null}
+        {savedPlaces.places.length ? (
+          <View style={{ backgroundColor: colors.elevated, borderRadius: 16, padding: 12, gap: 10 }}>
+            <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right' }}>מקומות שמורים</Text>
+            {savedPlaces.places.slice(0, 5).map((place) => (
+              <View key={place.id} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8 }}>
+                <Text selectable numberOfLines={1} style={{ flex: 1, color: colors.label, fontWeight: '800', textAlign: 'right' }}>{place.label}</Text>
+                <Pressable accessibilityRole="button" onPress={() => applySavedPlace(place, 'origin')} style={{ padding: 6 }}>
+                  <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800' }}>כמוצא</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={() => applySavedPlace(place, 'destination')} style={{ padding: 6 }}>
+                  <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800' }}>כיעד</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel={`מחיקת ${place.label}`} onPress={() => savedPlaces.remove(place.id)} style={{ padding: 6 }}>
+                  <Text style={{ color: colors.red, fontSize: 12, fontWeight: '800' }}>מחיקה</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
         <PrimaryButton disabled={!originCoordinate || !destinationCoordinate} onPress={openResults}>מצאו מסלול אמין</PrimaryButton>
         <View style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' }}>
           {['הכי מהיר', 'פחות החלפות', 'פחות הליכה', 'נגיש'].map((label) => (
@@ -196,6 +300,32 @@ export function HomeScreen() {
         overlayTitle={originCoordinate && destinationCoordinate ? 'המוצא והיעד מוכנים' : 'בחרו מוצא ויעד'}
         overlayDetail="המסלול יוצג לאחר החיפוש"
       />
+
+      {savedJourneys.journeys.length ? (
+        <SectionCard title="נסיעות קבועות" eyebrow="המסלול מחושב מחדש בכל פתיחה">
+          {savedJourneys.journeys.map((journey, index) => {
+            const departure = nextIsraeliOccurrence(journey.weekdays, journey.departureTime);
+            return (
+              <View key={journey.id} style={{ gap: 8 }}>
+                {index ? <View style={{ height: 1, backgroundColor: colors.separator }} /> : null}
+                <Pressable accessibilityRole="button" onPress={() => openSavedJourney(journey)} style={{ gap: 4, paddingVertical: 4 }}>
+                  <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right' }}>{journey.title}</Text>
+                  <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+                    {journey.origin.label} ← {journey.destination.label}
+                  </Text>
+                  <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
+                    {formatWeekdays(journey.weekdays)} · {journey.departureTime}
+                    {departure ? ` · הפעם הבאה ${formatClock(departure.toISOString())}` : ''}
+                  </Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel={`מחיקת הנסיעה ${journey.title}`} onPress={() => void removeSavedJourney(journey)} style={{ alignSelf: 'flex-end', paddingVertical: 4 }}>
+                  <Text style={{ color: colors.red, fontSize: 12, fontWeight: '800' }}>מחיקת הנסיעה</Text>
+                </Pressable>
+              </View>
+            );
+          })}
+        </SectionCard>
+      ) : null}
 
       {firstArrival ? (
         <SectionCard title="היציאה הקרובה אליך" eyebrow={nearby.data?.[0] ? formatDistance(nearby.data[0].distanceMeters) : undefined}>
@@ -228,6 +358,24 @@ export function HomeScreen() {
               </Text>
             </Pressable>
           </Link>
+        </SectionCard>
+      ) : null}
+
+      {favoriteLines.lines.length ? (
+        <SectionCard title="קווים שמורים" eyebrow="גישה מהירה למדדי האמינות">
+          <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 9 }}>
+            {favoriteLines.lines.map((line) => (
+              <Pressable
+                key={line.id}
+                accessibilityRole="button"
+                onPress={() => router.push({ pathname: '/(tabs)/(reliability)', params: { routeId: line.id } })}
+                style={{ backgroundColor: colors.primarySoft, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, gap: 2 }}
+              >
+                <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>קו {line.label}</Text>
+                <Text style={{ color: colors.secondaryLabel, fontSize: 11, textAlign: 'right' }}>{line.operator}</Text>
+              </Pressable>
+            ))}
+          </View>
         </SectionCard>
       ) : null}
 

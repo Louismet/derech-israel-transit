@@ -304,6 +304,11 @@ class AccountabilityPipeline:
             counts[resolution.outcome.value] += 1
             resolutions.append(resolution)
         revisions = self.outcome_store.save_many(tuple(resolutions), resolved_at=resolved_at)
+        if isinstance(self.report_store, ReportStore):
+            self.report_store.reconcile_official_reputation(
+                tuple(resolutions),
+                resolved_at=resolved_at,
+            )
         return AccountabilityRun(
             window_start=start,
             window_end=end,
