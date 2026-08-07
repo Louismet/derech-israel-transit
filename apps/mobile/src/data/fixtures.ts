@@ -12,6 +12,7 @@ import type {
   ServiceAlertsResponse,
   SourceCapability,
   StopDeparturesResponse,
+  StopSearchResponse,
 } from '@derech/contracts';
 
 const now = new Date();
@@ -262,6 +263,31 @@ export function fixtureStopDeparturesFor(pointId: string): StopDeparturesRespons
       modes: point.modes,
     },
     arrivals: point.arrivals,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+export function fixtureStopSearch(query: string): StopSearchResponse {
+  const normalized = query.trim().replace(/\s+/g, ' ');
+  const terms = normalized ? normalized.split(' ') : [];
+  return {
+    query: normalized,
+    results: fixtureNearby
+      .filter((point) => {
+        const searchable = [point.id, point.name, point.secondaryName]
+          .filter(Boolean)
+          .join(' ');
+        return terms.length > 0 && terms.every((term) => searchable.includes(term));
+      })
+      .map((point) => ({
+        id: point.id,
+        name: point.name,
+        secondaryName: point.secondaryName,
+        coordinate: point.coordinate,
+        kind: point.kind,
+        modes: point.modes,
+      })),
+    attribution: 'נתוני הדגמה מקומיים',
     generatedAt: new Date().toISOString(),
   };
 }

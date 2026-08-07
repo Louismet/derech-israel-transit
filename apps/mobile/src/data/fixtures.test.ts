@@ -7,6 +7,7 @@ import {
   fixturePlanFor,
   fixtureReliabilityFor,
   fixtureRouteSearch,
+  fixtureStopSearch,
 } from './fixtures';
 
 describe('fixture navigation planning', () => {
@@ -69,6 +70,17 @@ describe('fixture navigation planning', () => {
       .toEqual(['route-rail-haifa']);
     expect(fixtureRouteSearch('קו שלא קיים').results).toEqual([]);
     expect(fixtureRouteSearch('  480   אגד ').query).toBe('480 אגד');
+  });
+
+  it('searches public stops without leaking nearby distance or arrivals', () => {
+    const rail = fixtureStopSearch('  סבידור   מרכז ');
+    expect(rail.query).toBe('סבידור מרכז');
+    expect(rail.results.map((point) => point.id)).toEqual(['station-savidor-center']);
+    expect(rail.results[0].modes).toEqual(['rail']);
+    expect(rail.results[0]).not.toHaveProperty('distanceMeters');
+    expect(rail.results[0]).not.toHaveProperty('arrivals');
+    expect(fixtureStopSearch('יהודית').results[0].modes).toEqual(['light_rail']);
+    expect(fixtureStopSearch('תחנה שלא קיימת').results).toEqual([]);
   });
 
   it('keeps national area patterns separate and privacy-aggregated', () => {

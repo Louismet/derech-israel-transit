@@ -193,6 +193,13 @@ export interface TransitStopSummary extends PlaceSummary {
   modes: Exclude<TransitMode, 'walk'>[];
 }
 
+export interface StopSearchResponse {
+  query: string;
+  results: TransitStopSummary[];
+  attribution: 'לוח הזמנים הרשמי של משרד התחבורה' | 'נתוני הדגמה מקומיים';
+  generatedAt: string;
+}
+
 export interface StopDeparturesResponse {
   point: TransitStopSummary;
   arrivals: Arrival[];

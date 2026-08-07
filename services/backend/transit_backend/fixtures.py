@@ -64,6 +64,24 @@ def route_detail(route_id: str) -> dict | None:
     return next((route for route in _ROUTES if route["routeId"] == route_id), None)
 
 
+def stop_search(query: str) -> list[dict]:
+    terms = " ".join(query.strip().split()).split(" ")
+    if not terms or not terms[0]:
+        return []
+    return [
+        {
+            key: point[key]
+            for key in ("id", "name", "secondaryName", "coordinate", "kind", "modes")
+            if key in point
+        }
+        for point in nearby_points()
+        if all(
+            term in " ".join((point["id"], point["name"], point.get("secondaryName", "")))
+            for term in terms
+        )
+    ]
+
+
 def nearby_points() -> list[dict]:
     return [
         {

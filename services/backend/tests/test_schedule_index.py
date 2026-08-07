@@ -173,6 +173,20 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
         "bus",
     ]
     assert index.search_routes("%") == []
+    assert index.search_stops("100") == [{
+        "id": "gtfs-stop-near",
+        "name": "Near stop",
+        "secondaryName": "ירושלים · רציף 2",
+        "coordinate": {"latitude": 31.78, "longitude": 35.22},
+        "kind": "stop",
+        "modes": ["bus", "light_rail"],
+    }]
+    assert [stop["id"] for stop in index.search_stops("ירושלים")] == [
+        "gtfs-stop-near",
+        "gtfs-stop-station",
+    ]
+    assert index.search_stops("Rail", limit=1)[0]["kind"] == "station"
+    assert index.search_stops("%") == []
     assert index.route_detail("rail") == {
         "routeId": "rail",
         "lineLabel": "רכבת",
@@ -296,6 +310,8 @@ def test_monitoring_refs_require_an_available_index(tmp_path):
         index.monitoring_refs(["gtfs-stop-one"])
     with pytest.raises(ScheduleIndexError, match="not available"):
         index.search_routes("18")
+    with pytest.raises(ScheduleIndexError, match="not available"):
+        index.search_stops("מרכז")
     with pytest.raises(ScheduleIndexError, match="not available"):
         index.route_detail("route-18")
     with pytest.raises(ScheduleIndexError, match="not available"):

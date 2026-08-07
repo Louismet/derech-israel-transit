@@ -24,6 +24,7 @@ import type {
   ServiceAlertsResponse,
   SourceCapability,
   StopDeparturesResponse,
+  StopSearchResponse,
 } from '@derech/contracts';
 import { fetch } from 'expo/fetch';
 
@@ -39,6 +40,7 @@ import {
   fixtureServiceAlerts,
   fixtureSourceCapabilities,
   fixtureStopDeparturesFor,
+  fixtureStopSearch,
 } from '@/data/fixtures';
 import { getReportActorToken } from '@/privacy/report-actor';
 import {
@@ -125,6 +127,13 @@ export const api = {
       `/v1/stops/${encodeURIComponent(pointId)}`,
       { signal },
     );
+  },
+
+  async searchStops(query: string, signal?: AbortSignal): Promise<StopSearchResponse> {
+    const normalized = query.trim().replace(/\s+/g, ' ');
+    if (!API_URL) return fixtureStopSearch(normalized);
+    const params = new URLSearchParams({ q: normalized, limit: '20' });
+    return request<StopSearchResponse>(`/v1/stops/search?${params}`, { signal });
   },
 
   async journeyPoint(

@@ -36,6 +36,17 @@ export function useStopDepartures(pointId?: string) {
   });
 }
 
+export function useStopSearch(query?: string) {
+  const normalized = query?.trim().replace(/\s+/g, ' ') ?? '';
+  return useQuery({
+    queryKey: ['stop-search', normalized],
+    queryFn: ({ signal }) => api.searchStops(normalized, signal),
+    enabled: normalized.length >= 2,
+    staleTime: 24 * 60 * 60_000,
+    meta: { persist: true },
+  });
+}
+
 export function useJourneyPoint(journeyPointId?: string) {
   return useQuery({
     queryKey: ['journey-point', journeyPointId],

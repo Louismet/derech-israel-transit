@@ -513,18 +513,54 @@ class ScheduleIndex:
             ).fetchone()
         if row is None:
             return None
-        modes = sorted(set((row["modes"] or "bus").split(",")))
-        return {
-            "id": f"{POINT_PREFIX}{row['stop_id']}",
-            "name": row["name"],
-            "secondaryName": _secondary_label(row["description"]),
-            "coordinate": {
-                "latitude": row["latitude"],
-                "longitude": row["longitude"],
-            },
-            "kind": "station" if row["location_type"] == 1 or "rail" in modes else "stop",
-            "modes": modes,
-        }
+        return _map_stop_summary(row)
+
+    def search_stops(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Search public GTFS stops nationwide without passenger coordinates."""
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        normalized = " ".join(query.strip().split())
+        if not normalized or limit <= 0:
+            return []
+        clauses: list[str] = []
+        parameters: list[Any] = []
+        for term in normalized.split(" "):
+            pattern = f"%{_escape_like(term)}%"
+            clauses.append(
+                "(COALESCE(s.stop_code, '') LIKE ? ESCAPE '\\' "
+                "OR COALESCE(s.name, '') LIKE ? ESCAPE '\\' "
+                "OR COALESCE(s.description, '') LIKE ? ESCAPE '\\')"
+            )
+            parameters.extend((pattern, pattern, pattern))
+        prefix = f"{_escape_like(normalized)}%"
+        parameters.extend(
+            (normalized, normalized, prefix, prefix, prefix, limit)
+        )
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT s.*, GROUP_CONCAT(sm.mode) AS modes
+                FROM stops s
+                JOIN stop_modes sm ON sm.stop_id = s.stop_id
+                WHERE {' AND '.join(clauses)}
+                GROUP BY s.stop_id
+                ORDER BY
+                  CASE
+                    WHEN s.stop_code = ? THEN 0
+                    WHEN s.name = ? THEN 1
+                    WHEN s.stop_code LIKE ? ESCAPE '\\' THEN 2
+                    WHEN s.name LIKE ? ESCAPE '\\' THEN 3
+                    WHEN s.description LIKE ? ESCAPE '\\' THEN 4
+                    ELSE 5
+                  END,
+                  LENGTH(s.name),
+                  s.name,
+                  s.stop_id
+                LIMIT ?
+                """,
+                tuple(parameters),
+            ).fetchall()
+        return [_map_stop_summary(row) for row in rows]
 
     def search_routes(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
         """Search the official national route catalogue without passenger location data."""
@@ -1133,6 +1169,21 @@ def _map_route(row: sqlite3.Row) -> dict[str, Any]:
     if color and re.fullmatch(r"[0-9A-Fa-f]{6}", color):
         result["color"] = f"#{color.upper()}"
     return result
+
+
+def _map_stop_summary(row: sqlite3.Row) -> dict[str, Any]:
+    modes = sorted(set((row["modes"] or "bus").split(",")))
+    return {
+        "id": f"{POINT_PREFIX}{row['stop_id']}",
+        "name": row["name"],
+        "secondaryName": _secondary_label(row["description"]),
+        "coordinate": {
+            "latitude": row["latitude"],
+            "longitude": row["longitude"],
+        },
+        "kind": "station" if row["location_type"] == 1 or "rail" in modes else "stop",
+        "modes": modes,
+    }
 
 
 def _escape_like(value: str) -> str:

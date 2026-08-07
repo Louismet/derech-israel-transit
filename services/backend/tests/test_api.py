@@ -1127,6 +1127,8 @@ def test_enabled_schedule_index_failure_is_explicit(tmp_path, monkeypatch) -> No
     assert "schedule index" in response.json()["detail"]
     arrivals = client.get("/v1/arrivals/gtfs-stop-1")
     assert arrivals.status_code == 503
+    stop_search = client.get("/v1/stops/search", params={"q": "תחנה"})
+    assert stop_search.status_code == 503
     stop = client.get("/v1/stops/gtfs-stop-1")
     assert stop.status_code == 503
     assert stop.json()["detail"] == "מאגר התחנות אינו זמין כעת"
@@ -1204,6 +1206,31 @@ def test_fixture_route_catalogue_is_searchable_and_bounded() -> None:
     assert client.get(f"/v1/journey-points/{'a' * 129}").status_code == 422
 
 
+def test_fixture_stop_catalogue_is_location_free_searchable_and_bounded() -> None:
+    response = client.get("/v1/stops/search", params={"q": "סבידור"})
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "public, max-age=60"
+    payload = response.json()
+    assert payload["query"] == "סבידור"
+    assert payload["attribution"] == "נתוני הדגמה מקומיים"
+    assert payload["results"] == [{
+        "id": "station-savidor-center",
+        "name": "תל אביב סבידור מרכז",
+        "secondaryName": "רכבת ישראל",
+        "coordinate": {"latitude": 32.0834, "longitude": 34.7982},
+        "kind": "station",
+        "modes": ["rail"],
+    }]
+    assert "distanceMeters" not in payload["results"][0]
+    assert "arrivals" not in payload["results"][0]
+    assert client.get("/v1/stops/search", params={"q": "ס"}).status_code == 422
+    assert client.get("/v1/stops/search", params={"q": "א" * 81}).status_code == 422
+    assert client.get(
+        "/v1/stops/search", params={"q": "סבידור", "limit": 21}
+    ).status_code == 422
+
+
 def test_indexed_route_search_and_empty_reliability_are_official_not_fixture(
     tmp_path, monkeypatch
 ) -> None:
@@ -1217,6 +1244,14 @@ def test_indexed_route_search_and_empty_reliability_are_official_not_fixture(
         "destinations": ["מרכז העיר", "התחנה המרכזית"],
         "color": "#2878C8",
     }
+    stop = {
+        "id": "gtfs-stop-100",
+        "name": "תחנת מרכז",
+        "secondaryName": "ירושלים · רציף 2",
+        "coordinate": {"latitude": 31.78, "longitude": 35.22},
+        "kind": "stop",
+        "modes": ["bus", "light_rail"],
+    }
 
     class FakeIndex:
         def __init__(self, path):
@@ -1227,6 +1262,11 @@ def test_indexed_route_search_and_empty_reliability_are_official_not_fixture(
             assert limit == 5
             return [route]
 
+        def search_stops(self, query, *, limit):
+            assert query == "תחנת מרכז"
+            assert limit == 5
+            return [stop]
+
         def route_detail(self, route_id):
             return route if route_id == "route-18" else None
 
@@ -1236,11 +1276,18 @@ def test_indexed_route_search_and_empty_reliability_are_official_not_fixture(
     monkeypatch.setattr(main_module, "outcome_store", None)
 
     search = client.get("/v1/routes/search", params={"q": "18", "limit": 5})
+    stop_search = client.get(
+        "/v1/stops/search",
+        params={"q": "תחנת מרכז", "limit": 5},
+    )
     reliability = client.get("/v1/reliability/route-18")
 
     assert search.status_code == 200
     assert search.json()["attribution"] == "לוח הזמנים הרשמי של משרד התחבורה"
     assert search.json()["results"] == [route]
+    assert stop_search.status_code == 200
+    assert stop_search.json()["attribution"] == "לוח הזמנים הרשמי של משרד התחבורה"
+    assert stop_search.json()["results"] == [stop]
     assert reliability.status_code == 200
     assert reliability.json() == {
         "lineId": "route-18",

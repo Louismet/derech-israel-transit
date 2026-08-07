@@ -63,6 +63,8 @@ During an active transit leg, the app separately polls the exact official journe
 
 Every indexed public-transport stop also has a Hebrew detail page that opens without passenger location. It can be reached from nearby results or a device-only favourite and shows up to 12 departures across bus, Israel Railways and light rail. The page refreshes every 30 seconds and keeps timetable, live vehicle, official alert, passenger evidence and historical prediction visibly separate. Offline copies retain only the public stop and schedule and remove every current-evidence claim.
 
+The nearby screen also searches the national public GTFS stop catalogue by stop name, city/description terms, or official stop code without sending passenger coordinates. Results are bounded to 20, ranked by exact code/name before partial matches, contain only public stop metadata, and open the same stop-detail page. The query uses cancellable React Query requests and a short public HTTP cache; production access logs still need the documented retention and redaction policy because the search term is part of the request URL.
+
 The implementation follows OTP's [`planConnection`](https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/queries/planConnection) pagination contract, its [`TransferPreferencesInput.slack`](https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/types/TransferPreferencesInput) contract, and its [accessibility configuration guidance](https://docs.opentripplanner.org/en/latest/Accessibility/).
 
 ## Hebrew place search and Google maps

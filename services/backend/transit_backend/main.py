@@ -35,6 +35,7 @@ from .fixtures import (
 from .fixtures import (
     route_search as fixture_route_search,
 )
+from .fixtures import stop_search as fixture_stop_search
 from .google_places import (
     GooglePlacesGateway,
     PlaceSearchError,
@@ -69,6 +70,7 @@ from .models import (
     SiriFeedStatus,
     SourceCapability,
     StopDeparturesResponse,
+    StopSearchResponse,
 )
 from .otp import OtpClient, OtpPlanError
 from .outcomes import aggregate_reliability
@@ -509,6 +511,36 @@ def search_routes(
     else:
         results = fixture_route_search(query)[:limit]
     return RouteSearchResponse(
+        query=query,
+        results=results,
+        attribution=(
+            "לוח הזמנים הרשמי של משרד התחבורה"
+            if settings.schedule_index_enabled
+            else "נתוני הדגמה מקומיים"
+        ),
+        generatedAt=datetime.now(UTC),
+    )
+
+
+@app.get("/v1/stops/search", response_model=StopSearchResponse)
+def search_stops(
+    response: Response,
+    q: str = Query(min_length=2, max_length=80),
+    limit: int = Query(default=20, ge=1, le=20),
+) -> StopSearchResponse:
+    query = " ".join(q.strip().split())
+    response.headers["Cache-Control"] = "public, max-age=60"
+    if settings.schedule_index_enabled:
+        try:
+            results = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE).search_stops(
+                query,
+                limit=limit,
+            )
+        except ScheduleIndexError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+    else:
+        results = fixture_stop_search(query)[:limit]
+    return StopSearchResponse(
         query=query,
         results=results,
         attribution=(

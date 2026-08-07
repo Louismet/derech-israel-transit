@@ -171,6 +171,13 @@ class TransitStopSummary(BaseModel):
     modes: list[Literal["bus", "rail", "light_rail"]]
 
 
+class StopSearchResponse(BaseModel):
+    query: str
+    results: list[TransitStopSummary]
+    attribution: str
+    generatedAt: datetime
+
+
 class StopDeparturesResponse(BaseModel):
     point: TransitStopSummary
     arrivals: list[dict]
