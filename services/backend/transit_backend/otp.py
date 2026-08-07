@@ -1,6 +1,7 @@
 import math
 from collections.abc import Callable
 from datetime import date, datetime
+from itertools import pairwise
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,7 @@ query DerechPlan {
     }
     preferences: {
       accessibility: { wheelchair: { enabled: %(wheelchair_enabled)s } }
+      transit: { transfer: { slack: "%(transfer_slack)s" } }
     }
   ) {
     edges {
@@ -41,6 +43,7 @@ query DerechPlan {
           headsign
           realTime
           realtimeState
+          interlineWithPreviousLeg
           serviceDate
           trip { gtfsId }
           from {
@@ -103,6 +106,7 @@ class OtpClient:
             "departure": departure.isoformat(),
             "date_time_field": "latestArrival" if request.arriveBy else "earliestDeparture",
             "wheelchair_enabled": str(request.accessible).lower(),
+            "transfer_slack": "PT6M" if request.accessible else "PT3M",
         }
         owns_client = self.client is None
         http = self.client or httpx.AsyncClient(timeout=30)
@@ -145,6 +149,10 @@ PREFERENCE_ORDER = (
     "accessible",
 )
 
+STANDARD_TRANSFER_SAFETY_MINUTES = 3
+ACCESSIBLE_TRANSFER_SAFETY_MINUTES = 6
+TRANSFER_RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
+
 
 def _map_plan(
     edges: list[dict[str, Any]],
@@ -158,22 +166,35 @@ def _map_plan(
         _map_itinerary(
             edge["node"],
             index,
+            accessible=accessible,
             journey_point_resolver=journey_point_resolver,
         )
         for index, edge in enumerate(edges)
     ]
+    walking_eligible = [
+        itinerary
+        for itinerary in candidates
+        if itinerary["_walkingMeters"] <= max_walking_meters
+    ]
+    if not walking_eligible:
+        raise OtpPlanError("לא נמצא מסלול שעומד במגבלת ההליכה שבחרת", status_code=422)
+    transfer_eligible = [
+        itinerary for itinerary in walking_eligible if not itinerary["_unsafeTransfer"]
+    ]
+    if not transfer_eligible:
+        raise OtpPlanError(
+            "לא נמצא מסלול עם זמן בטוח מספיק לביצוע ההחלפות",
+            status_code=422,
+        )
+
     filtered = []
     signatures = set()
-    for itinerary in candidates:
-        if itinerary["_walkingMeters"] > max_walking_meters:
-            continue
+    for itinerary in transfer_eligible:
         signature = _itinerary_signature(itinerary)
         if signature in signatures:
             continue
         signatures.add(signature)
         filtered.append(itinerary)
-    if not filtered:
-        raise OtpPlanError("לא נמצא מסלול שעומד במגבלת ההליכה שבחרת", status_code=422)
 
     winners = {
         "recommended": min(filtered, key=lambda item: item["_otpCost"]),
@@ -228,6 +249,7 @@ def _map_itinerary(
     node: dict[str, Any],
     index: int,
     *,
+    accessible: bool = False,
     journey_point_resolver: JourneyPointResolver | None = None,
 ) -> dict[str, Any]:
     legs = [
@@ -245,6 +267,16 @@ def _map_itinerary(
     transfers = node.get("numberOfTransfers")
     if not isinstance(transfers, int):
         transfers = max(0, transit_legs - 1)
+    transfer_margins, transfer_risk, unsafe_transfer = _transfer_profile(
+        node["legs"],
+        legs,
+        declared_transfers=transfers,
+        safety_minutes=(
+            ACCESSIBLE_TRANSFER_SAFETY_MINUTES
+            if accessible
+            else STANDARD_TRANSFER_SAFETY_MINUTES
+        ),
+    )
     otp_cost = node.get("generalizedCost")
     if not isinstance(otp_cost, (int, float)):
         otp_cost = duration * 60 + walking_minutes * 30 + transfers * 600
@@ -255,16 +287,100 @@ def _map_itinerary(
         "durationMinutes": duration,
         "walkingMinutes": walking_minutes,
         "transfers": transfers,
-        "transferRisk": "unknown",
+        "transferRisk": transfer_risk,
         "legs": legs,
         "_walkingMeters": walking_meters,
         "_otpCost": float(otp_cost),
         "_highlights": [],
+        "_unsafeTransfer": unsafe_transfer,
     }
+    if transfer_margins:
+        itinerary["transferMargins"] = transfer_margins
+        itinerary["minimumTransferSlackMinutes"] = min(
+            margin["slackMinutes"] for margin in transfer_margins
+        )
     score = node.get("accessibilityScore")
     if isinstance(score, (int, float)) and 0 <= score <= 1:
         itinerary["accessibilityScore"] = round(float(score), 3)
     return itinerary
+
+
+def _transfer_profile(
+    raw_legs: list[dict[str, Any]],
+    mapped_legs: list[dict[str, Any]],
+    *,
+    declared_transfers: int,
+    safety_minutes: int,
+) -> tuple[list[dict[str, Any]], str, bool]:
+    transit_indexes = [
+        index for index, leg in enumerate(mapped_legs) if leg["mode"] != "walk"
+    ]
+    expected_connections = []
+    for from_index, to_index in pairwise(transit_indexes):
+        if raw_legs[to_index].get("interlineWithPreviousLeg"):
+            continue
+        expected_connections.append((from_index, to_index))
+
+    if declared_transfers == 0 and not expected_connections:
+        return [], "low", False
+    if declared_transfers != len(expected_connections):
+        return [], "unknown", True
+
+    margins = []
+    for from_index, to_index in expected_connections:
+        margin = _transfer_margin(
+            raw_legs,
+            mapped_legs,
+            from_index=from_index,
+            to_index=to_index,
+            safety_minutes=safety_minutes,
+        )
+        if margin is None:
+            return [], "unknown", True
+        margins.append(margin)
+    unsafe = any(margin["slackMinutes"] < 0 for margin in margins)
+    risk = max(
+        (margin["risk"] for margin in margins),
+        key=lambda value: TRANSFER_RISK_ORDER[value],
+        default="low",
+    )
+    return margins, risk, unsafe
+
+
+def _transfer_margin(
+    raw_legs: list[dict[str, Any]],
+    mapped_legs: list[dict[str, Any]],
+    *,
+    from_index: int,
+    to_index: int,
+    safety_minutes: int,
+) -> dict[str, Any] | None:
+    try:
+        arrival = _parse_time(mapped_legs[from_index]["arrivalAt"])
+        departure = _parse_time(mapped_legs[to_index]["departureAt"])
+        available_seconds = (departure - arrival).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(available_seconds):
+        return None
+    available_minutes = math.floor(available_seconds / 60)
+    walking_seconds = sum(
+        max(0.0, float(raw_legs[index].get("duration") or 0))
+        for index in range(from_index + 1, to_index)
+        if mapped_legs[index]["mode"] == "walk"
+    )
+    walking_minutes = math.ceil(walking_seconds / 60)
+    slack_minutes = available_minutes - walking_minutes - safety_minutes
+    risk = "high" if slack_minutes <= 1 else "medium" if slack_minutes <= 4 else "low"
+    return {
+        "fromLegId": mapped_legs[from_index]["id"],
+        "toLegId": mapped_legs[to_index]["id"],
+        "availableMinutes": available_minutes,
+        "walkingMinutes": walking_minutes,
+        "safetyBufferMinutes": safety_minutes,
+        "slackMinutes": slack_minutes,
+        "risk": risk,
+    }
 
 
 def _itinerary_signature(itinerary: dict[str, Any]) -> tuple[Any, ...]:

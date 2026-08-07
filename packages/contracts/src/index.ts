@@ -174,6 +174,16 @@ export interface NavigationStep {
   coordinate?: Coordinate;
 }
 
+export interface TransferMargin {
+  fromLegId: string;
+  toLegId: string;
+  availableMinutes: number;
+  walkingMinutes: number;
+  safetyBufferMinutes: number;
+  slackMinutes: number;
+  risk: 'low' | 'medium' | 'high';
+}
+
 export interface Itinerary {
   id: string;
   label: ItineraryPreference;
@@ -186,6 +196,8 @@ export interface Itinerary {
   reliabilityScore?: number;
   accessibilityScore?: number;
   transferRisk: 'low' | 'medium' | 'high' | 'unknown';
+  transferMargins?: TransferMargin[];
+  minimumTransferSlackMinutes?: number;
   reason: string;
   legs: NavigationLeg[];
 }

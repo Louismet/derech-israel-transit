@@ -11,6 +11,7 @@ import { RouteLeg } from '@/components/route-leg';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
 import { TransitMap } from '@/components/transit-map/index';
+import { TransferMarginNotice } from '@/components/transfer-margin-notice';
 import { useActiveJourney } from '@/hooks/use-active-journey';
 import {
   itineraryWithoutLiveEvidence,
@@ -240,6 +241,7 @@ export function ActiveTripScreen() {
 
       <SectionCard eyebrow={`שלב ${step + 1} מתוך ${itinerary.legs.length}`} title="ההנחיה הבאה">
         <RouteLeg leg={currentLeg} isLast />
+        <TransferMarginNotice itinerary={itinerary} currentStep={step} />
         <PrimaryButton disabled={step >= itinerary.legs.length - 1} onPress={() => progress.setCurrentStep(Math.min(step + 1, itinerary.legs.length - 1))}>
           סימון השלב כהושלם
         </PrimaryButton>

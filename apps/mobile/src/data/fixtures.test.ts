@@ -14,9 +14,10 @@ describe('fixture navigation planning', () => {
     const requested = '2026-08-09T05:00:00.000Z';
     const shifted = fixturePlanFor(requested);
     expect(shifted.itineraries[0].departureAt).toBe(requested);
-    expect(shifted.itineraries[0].arrivalAt).toBe('2026-08-09T05:28:00.000Z');
+    expect(shifted.itineraries[0].arrivalAt).toBe('2026-08-09T05:31:00.000Z');
     expect(shifted.itineraries[0].legs[0].departureAt).toBe(requested);
-    expect(shifted.itineraries[0].legs[2].arrivalAt).toBe('2026-08-09T05:28:00.000Z');
+    expect(shifted.itineraries[0].legs[2].arrivalAt).toBe('2026-08-09T05:31:00.000Z');
+    expect(shifted.itineraries[0].minimumTransferSlackMinutes).toBe(3);
     expect(shifted.itineraries[0].durationMinutes).toBe(fixturePlan.itineraries[0].durationMinutes);
   });
 

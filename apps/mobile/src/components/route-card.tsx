@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 
 import { EvidenceBadge } from '@/components/evidence-badge';
 import { ModeMark } from '@/components/mode-mark';
+import { TransferMarginNotice } from '@/components/transfer-margin-notice';
 import { routePreferenceLabels } from '@/navigation/route-preferences';
 import {
   type CurrentArrivalMap,
@@ -22,13 +23,18 @@ export function RouteCard({
 }) {
   const highlights = itinerary.highlights?.length ? itinerary.highlights : [itinerary.label];
   const evidence = routeCurrentEvidenceSummary(itinerary, currentArrivals);
+  const transferLabel = itinerary.transfers
+    ? itinerary.minimumTransferSlackMinutes === undefined
+      ? 'זמן ההחלפה לא אומת'
+      : `${itinerary.minimumTransferSlackMinutes} דקות נוספות להחלפה`
+    : '';
   const communityTone = evidence.communityTone === 'supported'
     ? { color: colors.primary, backgroundColor: colors.primarySoft, label: 'עדות נוסעים נתמכת' }
     : { color: colors.amber, backgroundColor: colors.amberSoft, label: evidence.communityTone === 'disputed' ? 'דיווחי נוסעים סותרים' : 'עדות נוסעים ממתינה' };
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${highlights.map((item) => routePreferenceLabels[item]).join(', ')}, ${itinerary.durationMinutes} דקות, ${formatTransfers(itinerary.transfers)}`}
+      accessibilityLabel={`${highlights.map((item) => routePreferenceLabels[item]).join(', ')}, ${itinerary.durationMinutes} דקות, ${formatTransfers(itinerary.transfers)}${transferLabel ? `, ${transferLabel}` : ''}`}
       onPress={onPress}
       style={({ pressed }) => ({
       backgroundColor: colors.surface,
@@ -72,6 +78,8 @@ export function RouteCard({
       <Text selectable style={{ color: colors.secondaryLabel, fontSize: 13, lineHeight: 19, textAlign: 'right' }}>
         {itinerary.reason}
       </Text>
+
+      <TransferMarginNotice itinerary={itinerary} />
 
       {itinerary.accessibilityScore !== undefined ? (
         <Text selectable style={{ color: colors.amber, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>

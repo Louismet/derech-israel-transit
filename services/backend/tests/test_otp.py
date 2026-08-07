@@ -159,6 +159,7 @@ def test_maps_multimodal_otp_plan_with_evidence_and_steps():
     assert "first: 8" in captured["query"]
     assert 'locale: "he"' in captured["query"]
     assert "wheelchair: { enabled: false }" in captured["query"]
+    assert 'transfer: { slack: "PT3M" }' in captured["query"]
     assert "mode: TRAM" in captured["query"]
     assert "trip { gtfsId }" in captured["query"]
     assert itinerary["durationMinutes"] == 65
@@ -189,7 +190,41 @@ def test_multiple_itineraries_are_distinct_honest_and_sorted_by_preference():
         start = datetime.fromisoformat(node["start"])
         node["end"] = (start + timedelta(minutes=duration)).isoformat()
         node["legs"][0]["distance"] = walk
-        node["legs"][1]["route"]["shortName"] = line
+        first_departure = start + timedelta(minutes=10)
+        transfer_gap = 10
+        riding_minutes = duration - 10 - transfers * transfer_gap
+        leg_count = transfers + 1
+        transit_legs = []
+        cursor = first_departure
+        template = node["legs"][1]
+        for leg_index in range(leg_count):
+            transit_leg = copy.deepcopy(template)
+            remaining_legs = leg_count - leg_index
+            if leg_index == leg_count - 1:
+                arrival = start + timedelta(minutes=duration)
+            else:
+                segment = max(1, riding_minutes // remaining_legs)
+                arrival = cursor + timedelta(minutes=segment)
+            transit_leg["duration"] = (arrival - cursor).total_seconds()
+            transit_leg["realTime"] = False
+            transit_leg["from"]["name"] = f"תחנה {leg_index + 1}"
+            transit_leg["from"]["departure"] = {
+                "scheduledTime": cursor.isoformat(),
+                "estimated": None,
+            }
+            transit_leg["to"]["name"] = f"תחנה {leg_index + 2}"
+            transit_leg["to"]["arrival"] = {
+                "scheduledTime": arrival.isoformat(),
+                "estimated": None,
+            }
+            transit_leg["route"]["shortName"] = (
+                line if leg_index == 0 else f"{line}-{leg_index + 1}"
+            )
+            transit_leg["trip"] = {"gtfsId": f"israel-mot:{line}-{leg_index}"}
+            transit_leg["interlineWithPreviousLeg"] = False
+            transit_legs.append(transit_leg)
+            cursor = arrival + timedelta(minutes=transfer_gap)
+        node["legs"] = [node["legs"][0], *transit_legs]
         node["numberOfTransfers"] = transfers
         node["generalizedCost"] = cost
         node["accessibilityScore"] = accessibility
@@ -213,6 +248,83 @@ def test_multiple_itineraries_are_distinct_honest_and_sorted_by_preference():
     assert next(item for item in itineraries if item["label"] == "fastest")["durationMinutes"] == 52
     assert next(item for item in itineraries if item["label"] == "fewest_transfers")["transfers"] == 0
     assert next(item for item in itineraries if item["label"] == "recommended")["legs"][1]["line"] == "A"
+    accessible_route = itineraries[0]
+    assert accessible_route["transferRisk"] == "medium"
+    assert accessible_route["minimumTransferSlackMinutes"] == 4
+    assert len(accessible_route["transferMargins"]) == 2
+    assert all(
+        margin["safetyBufferMinutes"] == 6
+        for margin in accessible_route["transferMargins"]
+    )
+
+
+def test_transfer_margin_subtracts_walking_and_rejects_below_safety_buffer():
+    node = copy.deepcopy(_payload()["data"]["planConnection"]["edges"][0]["node"])
+    first_transit = node["legs"][1]
+    first_transit["to"]["arrival"] = {
+        "scheduledTime": "2026-08-07T08:30:00+03:00",
+        "estimated": None,
+    }
+    first_transit["duration"] = 18 * 60
+
+    transfer_walk = copy.deepcopy(node["legs"][0])
+    transfer_walk["from"]["name"] = "רציף 2"
+    transfer_walk["to"]["name"] = "רציף 5"
+    transfer_walk["from"]["departure"] = {
+        "scheduledTime": "2026-08-07T08:30:00+03:00",
+        "estimated": None,
+    }
+    transfer_walk["to"]["arrival"] = {
+        "scheduledTime": "2026-08-07T08:34:00+03:00",
+        "estimated": None,
+    }
+    transfer_walk["duration"] = 4 * 60
+
+    second_transit = copy.deepcopy(first_transit)
+    second_transit["from"]["name"] = "רציף 5"
+    second_transit["from"]["departure"] = {
+        "scheduledTime": "2026-08-07T08:40:00+03:00",
+        "estimated": None,
+    }
+    second_transit["to"]["name"] = "היעד"
+    second_transit["to"]["arrival"] = {
+        "scheduledTime": "2026-08-07T09:00:00+03:00",
+        "estimated": None,
+    }
+    second_transit["duration"] = 20 * 60
+    second_transit["route"]["shortName"] = "רכבת המשך"
+    second_transit["interlineWithPreviousLeg"] = False
+
+    node["legs"] = [node["legs"][0], first_transit, transfer_walk, second_transit]
+    node["numberOfTransfers"] = 1
+    node["end"] = "2026-08-07T09:00:00+03:00"
+    itinerary = _map_plan([{"node": node}], 1200)["itineraries"][0]
+    assert itinerary["transferRisk"] == "medium"
+    assert itinerary["transferMargins"] == [
+        {
+            "fromLegId": "leg-1-israel-mot:rail-1",
+            "toLegId": "leg-3-israel-mot:rail-1",
+            "availableMinutes": 10,
+            "walkingMinutes": 4,
+            "safetyBufferMinutes": 3,
+            "slackMinutes": 3,
+            "risk": "medium",
+        }
+    ]
+
+    unsafe = copy.deepcopy(node)
+    unsafe["legs"][3]["from"]["departure"]["scheduledTime"] = (
+        "2026-08-07T08:36:00+03:00"
+    )
+    duplicate_result = _map_plan(
+        [{"node": unsafe}, {"node": node}],
+        1200,
+    )
+    assert duplicate_result["itineraries"][0]["minimumTransferSlackMinutes"] == 3
+
+    with pytest.raises(OtpPlanError, match="זמן בטוח מספיק") as error:
+        _map_plan([{"node": unsafe}], 1200)
+    assert error.value.status_code == 422
 
 
 def test_accessible_highlight_is_not_claimed_without_accessibility_search():
@@ -272,6 +384,7 @@ def test_arrive_by_accessibility_and_walking_limit_are_enforced():
         query = json.loads(request.content)["query"]
         assert "latestArrival" in query
         assert "wheelchair: { enabled: true }" in query
+        assert 'transfer: { slack: "PT6M" }' in query
         return httpx.Response(200, json=payload)
 
     request = _request()

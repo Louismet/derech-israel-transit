@@ -216,9 +216,14 @@ export const fixturePlan: NavigationPlanResponse = {
   sourceHealth: 'healthy',
   itineraries: [
     {
-      id: 'route-recommended', label: 'recommended', departureAt: at(3), arrivalAt: at(31),
-      highlights: ['recommended'], durationMinutes: 28, walkingMinutes: 7, transfers: 1,
-      transferRisk: 'low', reason: 'האיזון הטוב ביותר בין זמן, הליכה והחלפות',
+      id: 'route-recommended', label: 'recommended', departureAt: at(3), arrivalAt: at(34),
+      highlights: ['recommended'], durationMinutes: 31, walkingMinutes: 7, transfers: 1,
+      transferRisk: 'medium', minimumTransferSlackMinutes: 3,
+      transferMargins: [{
+        fromLegId: 'leg-red-1', toLegId: 'leg-bus-1', availableMinutes: 6,
+        walkingMinutes: 0, safetyBufferMinutes: 3, slackMinutes: 3, risk: 'medium',
+      }],
+      reason: 'האיזון הטוב ביותר בין זמן, הליכה והחלפות',
       legs: [
         {
           id: 'leg-walk-1', mode: 'walk', from: 'המיקום שלך', to: 'תחנת יהודית',
@@ -240,8 +245,8 @@ export const fixturePlan: NavigationPlanResponse = {
         },
         {
           id: 'leg-bus-1', mode: 'bus', line: '44', color: '#2878C8', from: 'אליפלט',
-          to: 'יפו העתיקה', direction: 'מסוף כרמלית', departureAt: at(25), arrivalAt: at(31),
-          durationMinutes: 6, status: 'live', instruction: 'עלו על קו 44 ורדו אחרי 4 תחנות',
+          to: 'יפו העתיקה', direction: 'מסוף כרמלית', departureAt: at(29), arrivalAt: at(34),
+          durationMinutes: 5, status: 'live', instruction: 'עלו על קו 44 ורדו אחרי 4 תחנות',
           geometry: [
             { latitude: 32.0618, longitude: 34.7680 },
             { latitude: 32.0542, longitude: 34.7519 },
@@ -276,8 +281,19 @@ export const fixturePlan: NavigationPlanResponse = {
       ],
     },
     {
-      id: 'route-fastest', label: 'fastest', highlights: ['fastest'], departureAt: at(4), arrivalAt: at(28),
-      durationMinutes: 24, walkingMinutes: 5, transfers: 2, transferRisk: 'medium',
+      id: 'route-fastest', label: 'fastest', highlights: ['fastest'], departureAt: at(4), arrivalAt: at(34),
+      durationMinutes: 30, walkingMinutes: 5, transfers: 2, transferRisk: 'medium',
+      minimumTransferSlackMinutes: 2,
+      transferMargins: [
+        {
+          fromLegId: 'leg-red-fast', toLegId: 'leg-bus-fast-1', availableMinutes: 5,
+          walkingMinutes: 0, safetyBufferMinutes: 3, slackMinutes: 2, risk: 'medium',
+        },
+        {
+          fromLegId: 'leg-bus-fast-1', toLegId: 'leg-bus-fast-2', availableMinutes: 5,
+          walkingMinutes: 0, safetyBufferMinutes: 3, slackMinutes: 2, risk: 'medium',
+        },
+      ],
       reason: 'זמן הנסיעה הקצר ביותר מבין החלופות',
       legs: [
         {
@@ -296,19 +312,24 @@ export const fixturePlan: NavigationPlanResponse = {
         },
         {
           id: 'leg-bus-fast-1', mode: 'bus', line: '44', from: 'אליפלט', to: 'שוק הפשפשים',
-          departureAt: at(19), arrivalAt: at(23), durationMinutes: 4, status: 'live',
+          departureAt: at(23), arrivalAt: at(27), durationMinutes: 4, status: 'live',
           instruction: 'עלו על קו 44 עד שוק הפשפשים',
         },
         {
           id: 'leg-bus-fast-2', mode: 'bus', line: '10', from: 'שוק הפשפשים', to: 'יפו העתיקה',
-          departureAt: at(24), arrivalAt: at(28), durationMinutes: 4, status: 'scheduled_only',
+          departureAt: at(32), arrivalAt: at(34), durationMinutes: 2, status: 'scheduled_only',
           instruction: 'החליפו לקו 10 עד יפו העתיקה',
         },
       ],
     },
     {
-      id: 'route-least-walking', label: 'least_walking', highlights: ['least_walking'], departureAt: at(5), arrivalAt: at(41),
-      durationMinutes: 36, walkingMinutes: 2, transfers: 1, transferRisk: 'low',
+      id: 'route-least-walking', label: 'least_walking', highlights: ['least_walking'], departureAt: at(5), arrivalAt: at(45),
+      durationMinutes: 40, walkingMinutes: 2, transfers: 1, transferRisk: 'medium',
+      minimumTransferSlackMinutes: 3,
+      transferMargins: [{
+        fromLegId: 'leg-bus-short-1', toLegId: 'leg-bus-short-2', availableMinutes: 6,
+        walkingMinutes: 0, safetyBufferMinutes: 3, slackMinutes: 3, risk: 'medium',
+      }],
       reason: 'מרחק ההליכה הקצר ביותר מבין החלופות',
       legs: [
         {
@@ -323,7 +344,7 @@ export const fixturePlan: NavigationPlanResponse = {
         },
         {
           id: 'leg-bus-short-2', mode: 'bus', line: '46', from: 'המסגר', to: 'יפו העתיקה',
-          departureAt: at(26), arrivalAt: at(41), durationMinutes: 15, status: 'scheduled_only',
+          departureAt: at(30), arrivalAt: at(45), durationMinutes: 15, status: 'scheduled_only',
           instruction: 'החליפו לקו 46 עד יפו העתיקה',
         },
       ],
