@@ -1,4 +1,5 @@
 import type { Coordinate, ItineraryPreference, SavedJourney } from '@derech/contracts';
+import * as Crypto from 'expo-crypto';
 
 import { useStorage } from '@/hooks/use-storage';
 import { isValidDepartureTime, normalizeWeekdays } from '@/saved/journey-schedule';
@@ -7,6 +8,7 @@ const STORAGE_KEY = 'favorites.journeys.v1';
 const MAXIMUM_SAVED_JOURNEYS = 20;
 
 export interface SaveJourneyInput {
+  notificationReference?: string;
   title: string;
   origin: { label: string; coordinate: Coordinate };
   destination: { label: string; coordinate: Coordinate };
@@ -37,6 +39,9 @@ export function useSavedJourneys() {
     const now = new Date().toISOString();
     const journey: SavedJourney = {
       id,
+      notificationReference: input.notificationReference
+        ?? existing?.notificationReference
+        ?? Crypto.randomUUID(),
       title,
       origin: input.origin,
       destination: input.destination,

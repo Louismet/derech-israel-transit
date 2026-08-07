@@ -176,8 +176,12 @@ def test_push_worker_marks_expo_ticket_results_without_logging_tokens(tmp_path) 
     payload = json.loads(requests[0].content)
     assert payload[0]["to"] == TOKEN
     assert payload[0]["data"] == {
+        "kind": "journey_point",
         "journeyPointId": "jp:2026-08-07:trip-18:1",
-        "url": "derech:///",
+        "url": (
+            "derech:///(tabs)/(report)?"
+            "journeyPointId=jp%3A2026-08-07%3Atrip-18%3A1"
+        ),
     }
     with sqlite_connection(path) as connection:
         statuses = dict(connection.execute("SELECT id, status FROM journey_alerts"))

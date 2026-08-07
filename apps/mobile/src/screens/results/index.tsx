@@ -155,19 +155,26 @@ export function ResultsScreen() {
       const previous = savedJourneys.journeys.find((journey) => journey.id === saved.id);
       if (arriveBy) {
         await cancelSavedJourneyReminders(previous?.reminderNotificationIds);
-        savedJourneys.save(input);
+        savedJourneys.save({
+          ...input,
+          notificationReference: saved.notificationReference,
+        });
         setSaveMessage('הנסיעה נשמרה; זמן היציאה יחושב מחדש בכל פתיחה ולכן לא נקבעה תזכורת קבועה');
         return;
       }
       if (!remindersEnabled) {
         await cancelSavedJourneyReminders(previous?.reminderNotificationIds);
-        savedJourneys.save(input);
+        savedJourneys.save({
+          ...input,
+          notificationReference: saved.notificationReference,
+        });
         setSaveMessage('הנסיעה נשמרה במכשיר');
         return;
       }
       const result = await scheduleSavedJourneyReminders(saved, previous?.reminderNotificationIds);
       savedJourneys.save({
         ...input,
+        notificationReference: saved.notificationReference,
         remindersEnabled: result.accepted,
         reminderNotificationIds: result.notificationIds,
       });

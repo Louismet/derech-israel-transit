@@ -422,6 +422,7 @@ export interface SavedJourneyEndpoint {
 
 export interface SavedJourney {
   id: string;
+  notificationReference?: string;
   title: string;
   origin: SavedJourneyEndpoint;
   destination: SavedJourneyEndpoint;

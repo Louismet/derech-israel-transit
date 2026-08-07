@@ -3,6 +3,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
 import httpx
 
@@ -429,8 +430,12 @@ def _push_payload(
     advisory: OperationRiskAdvisory | None,
 ) -> dict[str, object]:
     data = {
+        "kind": "journey_point",
         "journeyPointId": alert.journey_point_id,
-        "url": "derech:///",
+        "url": (
+            "derech:///(tabs)/(report)?journeyPointId="
+            f"{quote(alert.journey_point_id, safe='')}"
+        ),
     }
     if advisory is None:
         title = f"דרך · קו {alert.route_label} מתקרב"

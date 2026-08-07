@@ -2,6 +2,10 @@ import type { Itinerary } from '@derech/contracts';
 import { Platform } from 'react-native';
 
 import { buildJourneyAlertMoments } from '@/notifications/active-journey-alert-plan';
+import {
+  activeJourneyNotificationUrl,
+  NOTIFICATION_KIND,
+} from '@/notifications/notification-deep-links';
 
 const CHANNEL_ID = 'active-journey';
 
@@ -40,7 +44,12 @@ export async function scheduleActiveJourneyAlerts(
         content: {
           title: moment.title,
           body: moment.body,
-          data: { url: 'derech:///', itineraryId: itinerary.id, event: moment.key },
+          data: {
+            kind: NOTIFICATION_KIND.activeJourney,
+            itineraryId: itinerary.id,
+            event: moment.key,
+            url: activeJourneyNotificationUrl(itinerary.id),
+          },
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,

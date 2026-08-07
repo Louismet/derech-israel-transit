@@ -2,6 +2,10 @@ import type { SavedJourney } from '@derech/contracts';
 import { Platform } from 'react-native';
 
 import { weeklyReminderSlots } from '@/saved/journey-schedule';
+import {
+  savedJourneyReminderContent,
+  validSavedJourneyNotificationReference,
+} from '@/notifications/notification-deep-links';
 
 const CHANNEL_ID = 'saved-journeys';
 
@@ -15,6 +19,13 @@ export async function scheduleSavedJourneyReminders(
   journey: SavedJourney,
   previousNotificationIds: string[] = [],
 ): Promise<SavedJourneyReminderResult> {
+  if (!validSavedJourneyNotificationReference(journey.notificationReference)) {
+    return {
+      accepted: false,
+      message: 'הנסיעה נשמרה, אך לא ניתן היה ליצור הפניה פרטית לתזכורת',
+      notificationIds: [],
+    };
+  }
   if (journey.arriveBy) {
     return {
       accepted: false,
@@ -49,11 +60,7 @@ export async function scheduleSavedJourneyReminders(
   try {
     for (const slot of slots) {
       created.push(await Notifications.scheduleNotificationAsync({
-        content: {
-          title: `דרך · ${journey.title}`,
-          body: 'כדאי לפתוח את האפליקציה ולבדוק את המסלול והעדכונים לפני היציאה.',
-          data: { url: 'derech:///', savedJourneyId: journey.id },
-        },
+        content: savedJourneyReminderContent(journey.notificationReference),
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
           weekday: slot.weekday + 1,

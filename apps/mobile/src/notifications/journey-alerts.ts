@@ -4,6 +4,10 @@ import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 
 import { api } from '@/api/client';
+import {
+  journeyPointNotificationUrl,
+  NOTIFICATION_KIND,
+} from '@/notifications/notification-deep-links';
 
 export interface JourneyAlertResult {
   accepted: boolean;
@@ -27,7 +31,11 @@ export async function createJourneyAlert(arrival: Arrival): Promise<JourneyAlert
       content: {
         title: `דרך · קו ${arrival.line} מתקרב`,
         body: `הגיע הזמן להתכונן לעלייה לכיוון ${arrival.destination}.`,
-        data: { journeyPointId: arrival.journeyPointId, url: 'derech:///' },
+        data: {
+          kind: NOTIFICATION_KIND.journeyPoint,
+          journeyPointId: arrival.journeyPointId,
+          url: journeyPointNotificationUrl(arrival.journeyPointId),
+        },
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,

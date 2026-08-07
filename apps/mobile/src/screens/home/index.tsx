@@ -1,6 +1,6 @@
 import type { Coordinate, ItineraryPreference, PlaceSearchItem, SavedJourney, SavedPlace } from '@derech/contracts';
-import { Link, router } from 'expo-router';
-import { useState } from 'react';
+import { Link, router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { api } from '@/api/client';
@@ -34,6 +34,8 @@ import { formatClock, formatDistance } from '@/utils/format';
 const fixtureDestination: Coordinate = { latitude: 32.0542, longitude: 34.7519 };
 
 export function HomeScreen() {
+  const params = useLocalSearchParams<{ savedJourneyRef?: string }>();
+  const handledSavedJourneyRef = useRef<string | undefined>(undefined);
   const passengerLocation = usePassengerLocation();
   const activeJourney = useActiveJourney();
   const [origin, setOrigin] = useState('המיקום שלי');
@@ -127,6 +129,33 @@ export function HomeScreen() {
       },
     });
   }
+
+  useEffect(() => {
+    const reference = params.savedJourneyRef;
+    if (!reference || handledSavedJourneyRef.current === reference) return;
+    handledSavedJourneyRef.current = reference;
+    const journey = savedJourneys.journeys.find(
+      (candidate) => candidate.notificationReference === reference,
+    );
+    if (!journey) return;
+    const departure = nextIsraeliOccurrence(journey.weekdays, journey.departureTime);
+    if (!departure) return;
+    router.replace({
+      pathname: '/results',
+      params: {
+        originLat: String(journey.origin.coordinate.latitude),
+        originLon: String(journey.origin.coordinate.longitude),
+        destinationLat: String(journey.destination.coordinate.latitude),
+        destinationLon: String(journey.destination.coordinate.longitude),
+        originLabel: journey.origin.label,
+        destinationLabel: journey.destination.label,
+        departureAt: departure.toISOString(),
+        arriveBy: String(journey.arriveBy ?? false),
+        accessible: String(journey.accessible),
+        preference: journey.preference ?? 'recommended',
+      },
+    });
+  }, [params.savedJourneyRef, savedJourneys.journeys]);
 
   async function removeSavedJourney(journey: SavedJourney) {
     await cancelSavedJourneyReminders(journey.reminderNotificationIds);

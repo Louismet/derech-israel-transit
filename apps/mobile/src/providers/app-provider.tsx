@@ -2,8 +2,9 @@ import NetInfo from '@react-native-community/netinfo';
 import { QueryClient, onlineManager } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import type { NotificationResponse } from 'expo-notifications';
+import { router } from 'expo-router';
 import { type PropsWithChildren, useEffect, useState } from 'react';
-import { Linking, Platform } from 'react-native';
+import { Platform } from 'react-native';
 
 import {
   shouldPersistTransitQuery,
@@ -12,6 +13,7 @@ import {
   transitPersister,
 } from '@/offline/transit-cache';
 import { PassengerLocationProvider } from '@/location/passenger-location';
+import { notificationDestination } from '@/notifications/notification-deep-links';
 
 onlineManager.setEventListener((setOnline) =>
   NetInfo.addEventListener((state) => setOnline(state.isConnected ?? true)),
@@ -47,16 +49,25 @@ export function AppProvider({ children }: PropsWithChildren) {
     if (Platform.OS === 'web') return;
     let active = true;
     let removeListener: (() => void) | undefined;
-    void import('expo-notifications').then(async (Notifications) => {
+    void import('expo-notifications').then((Notifications) => {
       const openResponse = (response: NotificationResponse | null) => {
-        const url = response?.notification.request.content.data?.url;
-        if (typeof url === 'string' && url.startsWith('derech://')) {
-          void Linking.openURL(url);
-        }
+        const destination = notificationDestination(
+          response?.notification.request.content.data,
+        );
+        if (!destination) return false;
+        router.push(destination);
+        return true;
       };
-      openResponse(await Notifications.getLastNotificationResponseAsync());
+      const initialResponse = Notifications.getLastNotificationResponse();
+      if (initialResponse) {
+        openResponse(initialResponse);
+        Notifications.clearLastNotificationResponse();
+      }
       if (!active) return;
-      const subscription = Notifications.addNotificationResponseReceivedListener(openResponse);
+      const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+        openResponse(response);
+        Notifications.clearLastNotificationResponse();
+      });
       removeListener = () => subscription.remove();
     });
     return () => {
