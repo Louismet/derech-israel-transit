@@ -6,6 +6,7 @@ import {
   activeJourneyNotificationUrl,
   NOTIFICATION_KIND,
 } from '@/notifications/notification-deep-links';
+import { prepareNotificationPermission } from '@/notifications/notification-permission';
 
 const CHANNEL_ID = 'active-journey';
 
@@ -23,15 +24,13 @@ export async function scheduleActiveJourneyAlerts(
     return { accepted: false, message: 'התראות מסע זמינות באפליקציה המותקנת בטלפון', notificationIds: [] };
   }
   const Notifications = await import('expo-notifications');
-  const permission = await Notifications.requestPermissionsAsync();
-  if (!permission.granted) {
+  const granted = await prepareNotificationPermission(Notifications, {
+    id: CHANNEL_ID,
+    name: 'ליווי נסיעה פעילה',
+    importance: 'high',
+  }, Platform.OS);
+  if (!granted) {
     return { accepted: false, message: 'ההתראות חסומות בהגדרות המכשיר', notificationIds: [] };
-  }
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-      name: 'ליווי נסיעה פעילה',
-      importance: Notifications.AndroidImportance.HIGH,
-    });
   }
   const moments = buildJourneyAlertMoments(itinerary);
   if (!moments.length) {

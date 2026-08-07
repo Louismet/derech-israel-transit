@@ -22,6 +22,7 @@ from .siri_store import SiriAuditStore
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
 EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts"
 LOGGER = logging.getLogger("derech.push-alerts")
+JOURNEY_ALERT_CHANNEL_ID = "journey-alerts"
 
 
 @dataclass(frozen=True)
@@ -452,6 +453,7 @@ def _push_payload(
         "title": title,
         "body": body,
         "sound": "default",
+        "channelId": JOURNEY_ALERT_CHANNEL_ID,
         "data": data,
     }
 

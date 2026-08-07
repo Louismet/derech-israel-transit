@@ -6,6 +6,7 @@ import {
   savedJourneyReminderContent,
   validSavedJourneyNotificationReference,
 } from '@/notifications/notification-deep-links';
+import { prepareNotificationPermission } from '@/notifications/notification-permission';
 
 const CHANNEL_ID = 'saved-journeys';
 
@@ -41,19 +42,17 @@ export async function scheduleSavedJourneyReminders(
     };
   }
   const Notifications = await import('expo-notifications');
-  const permission = await Notifications.requestPermissionsAsync();
-  if (!permission.granted) {
+  const granted = await prepareNotificationPermission(Notifications, {
+    id: CHANNEL_ID,
+    name: 'תזכורות לנסיעות קבועות',
+    importance: 'default',
+  }, Platform.OS);
+  if (!granted) {
     return {
       accepted: false,
       message: 'הנסיעה נשמרה, אך ההתראות חסומות בהגדרות המכשיר',
       notificationIds: [],
     };
-  }
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-      name: 'תזכורות לנסיעות קבועות',
-      importance: Notifications.AndroidImportance.DEFAULT,
-    });
   }
   const slots = weeklyReminderSlots(journey.weekdays, journey.departureTime);
   const created: string[] = [];

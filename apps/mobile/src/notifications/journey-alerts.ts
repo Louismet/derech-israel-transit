@@ -8,6 +8,9 @@ import {
   journeyPointNotificationUrl,
   NOTIFICATION_KIND,
 } from '@/notifications/notification-deep-links';
+import { prepareNotificationPermission } from '@/notifications/notification-permission';
+
+const CHANNEL_ID = 'journey-alerts';
 
 export interface JourneyAlertResult {
   accepted: boolean;
@@ -20,8 +23,12 @@ export async function createJourneyAlert(arrival: Arrival): Promise<JourneyAlert
     return { accepted: false, message: 'התראות זמינות באפליקציה המותקנת בטלפון' };
   }
   const Notifications = await import('expo-notifications');
-  const permission = await Notifications.requestPermissionsAsync();
-  if (!permission.granted) {
+  const granted = await prepareNotificationPermission(Notifications, {
+    id: CHANNEL_ID,
+    name: 'התראות לנסיעות קרובות',
+    importance: 'high',
+  }, Platform.OS);
+  if (!granted) {
     return { accepted: false, message: 'ההתראות חסומות בהגדרות המכשיר' };
   }
   if (api.fixtureMode) {
@@ -40,6 +47,7 @@ export async function createJourneyAlert(arrival: Arrival): Promise<JourneyAlert
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
         seconds,
+        channelId: CHANNEL_ID,
       },
     });
     return { accepted: true, message: 'ההתראה נשמרה במכשיר' };

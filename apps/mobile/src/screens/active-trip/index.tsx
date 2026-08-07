@@ -266,7 +266,7 @@ export function ActiveTripScreen() {
 
       <SectionCard title="התראות למסע" eyebrow="ללא מיקום ברקע">
         <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 21, textAlign: 'right' }}>
-          נשמור במכשיר תזכורות ליציאה, להחלפה ולהגעה לפי הזמנים במסלול הזה. שינוי חי דורש לפתוח את האפליקציה ולבדוק שוב.
+          נשמור במכשיר תזכורות ליציאה, לעלייה, להכנה לירידה, להחלפה ולהגעה לפי הזמנים במסלול הזה. שינוי חי דורש לפתוח את האפליקציה ולבדוק שוב.
         </Text>
         <PrimaryButton secondary disabled={alertBusy} onPress={() => void toggleJourneyAlerts()}>
           {alertBusy
