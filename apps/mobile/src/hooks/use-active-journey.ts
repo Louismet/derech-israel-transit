@@ -1,6 +1,12 @@
-import { useEffect } from 'react';
+import type { Itinerary } from '@derech/contracts';
+import { useCallback } from 'react';
 
 import { useStorage } from '@/hooks/use-storage';
+import {
+  createActiveJourneySnapshot,
+  type ActiveJourneySnapshot,
+  type ActiveJourneySnapshotCopy,
+} from '@/navigation/active-journey-snapshot';
 import { cancelActiveJourneyAlerts } from '@/notifications/active-journey-alerts';
 
 interface ActiveJourneyProgress {
@@ -10,46 +16,79 @@ interface ActiveJourneyProgress {
   updatedAt: string;
   alertsEnabled?: boolean;
   alertNotificationIds?: string[];
+  snapshot?: ActiveJourneySnapshot;
 }
 
 const STORAGE_KEY = 'journey.active-progress';
 
 export function useActiveJourney(itineraryId?: string) {
   const [saved, setSaved] = useStorage<ActiveJourneyProgress | null>(STORAGE_KEY, null);
-  const matches = Boolean(itineraryId && saved?.itineraryId === itineraryId);
+  const effectiveItineraryId = itineraryId ?? saved?.itineraryId;
+  const matches = Boolean(effectiveItineraryId && saved?.itineraryId === effectiveItineraryId);
   const currentStep = matches ? saved?.currentStep ?? 0 : 0;
 
-  useEffect(() => {
-    if (!itineraryId || matches) return;
+  const storeSnapshot = useCallback(async (
+    itinerary: Itinerary,
+    copy: ActiveJourneySnapshotCopy,
+    resetProgress: boolean,
+  ) => {
     const now = new Date().toISOString();
-    void cancelActiveJourneyAlerts(saved?.alertNotificationIds).finally(() => {
-      setSaved({ itineraryId, currentStep: 0, startedAt: now, updatedAt: now });
+    const sameJourney = saved?.itineraryId === itinerary.id;
+    if (resetProgress || !sameJourney) {
+      await cancelActiveJourneyAlerts(saved?.alertNotificationIds);
+    }
+    setSaved({
+      itineraryId: itinerary.id,
+      currentStep: resetProgress || !sameJourney ? 0 : saved.currentStep,
+      startedAt: resetProgress || !sameJourney ? now : saved.startedAt,
+      updatedAt: now,
+      alertsEnabled: !resetProgress && sameJourney ? saved.alertsEnabled : false,
+      alertNotificationIds: !resetProgress && sameJourney
+        ? saved.alertNotificationIds
+        : undefined,
+      snapshot: createActiveJourneySnapshot(itinerary, copy, now),
     });
-  }, [itineraryId, matches, saved, setSaved]);
+  }, [saved, setSaved]);
+
+  const start = useCallback(
+    (itinerary: Itinerary, copy: ActiveJourneySnapshotCopy) => (
+      storeSnapshot(itinerary, copy, true)
+    ),
+    [storeSnapshot],
+  );
+
+  const refreshSnapshot = useCallback(
+    (itinerary: Itinerary, copy: ActiveJourneySnapshotCopy) => (
+      storeSnapshot(itinerary, copy, false)
+    ),
+    [storeSnapshot],
+  );
 
   function setCurrentStep(step: number, preserveAlerts = true) {
-    if (!itineraryId) return;
+    if (!effectiveItineraryId) return;
     const now = new Date().toISOString();
     setSaved({
-      itineraryId,
+      itineraryId: effectiveItineraryId,
       currentStep: Math.max(0, step),
       startedAt: matches && saved ? saved.startedAt : now,
       updatedAt: now,
       alertsEnabled: preserveAlerts && matches ? saved?.alertsEnabled : false,
       alertNotificationIds: preserveAlerts && matches ? saved?.alertNotificationIds : undefined,
+      snapshot: matches ? saved?.snapshot : undefined,
     });
   }
 
   function setAlerts(notificationIds: string[]) {
-    if (!itineraryId) return;
+    if (!effectiveItineraryId) return;
     const now = new Date().toISOString();
     setSaved({
-      itineraryId,
+      itineraryId: effectiveItineraryId,
       currentStep,
       startedAt: matches && saved ? saved.startedAt : now,
       updatedAt: now,
       alertsEnabled: notificationIds.length > 0,
       alertNotificationIds: notificationIds,
+      snapshot: matches ? saved?.snapshot : undefined,
     });
   }
 
@@ -62,8 +101,12 @@ export function useActiveJourney(itineraryId?: string) {
     setCurrentStep,
     clear,
     restored: matches,
+    snapshot: matches ? saved?.snapshot : undefined,
+    updatedAt: matches ? saved?.updatedAt : undefined,
     alertsEnabled: Boolean(matches && saved?.alertsEnabled),
     alertNotificationIds: matches ? saved?.alertNotificationIds ?? [] : [],
     setAlerts,
+    start,
+    refreshSnapshot,
   };
 }

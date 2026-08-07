@@ -23,10 +23,11 @@ export function useNearby(coordinate?: Coordinate) {
   });
 }
 
-export function usePlan(request: NavigationPlanRequest) {
+export function usePlan(request?: NavigationPlanRequest) {
   return useQuery({
     queryKey: ['plan', request],
-    queryFn: ({ signal }) => api.plan(request, signal),
+    queryFn: ({ signal }) => api.plan(request!, signal),
+    enabled: Boolean(request),
     meta: { persist: true },
   });
 }

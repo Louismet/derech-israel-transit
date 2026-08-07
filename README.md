@@ -49,6 +49,8 @@ Android and iOS keep Expo Router's platform-native tab bars. Web uses the docume
 
 Trip time is an explicit Hebrew choice: `עכשיו`, `יציאה בשעה`, or `הגעה עד`. Scheduled searches use an Israel-time-zone date/time picker, reject past or invalid daylight-saving wall times, and allow planning up to 30 days ahead. The chosen meaning is preserved through route results and the active trip; an in-progress reroute deliberately returns to a fresh `now` request. OTP receives `latestArrival` for arrival-by searches, and fixture alternatives obey the same constraint so the review build does not teach a false interaction.
 
+Starting a route stores a device-only resume snapshot with the selected itinerary, Hebrew place labels, and completed-step index. The snapshot deliberately removes route geometry and step coordinates, and downgrades every former live/confirmed transit state to `DATA_UNAVAILABLE` (`SCHEDULED_ONLY` for walking). Reopening the app therefore restores the exact selected route without silently substituting the first newly available alternative and without presenting old evidence as live. A fresh reroute is allowed only after the passenger explicitly supplies location and destination again.
+
 The implementation follows OTP's [`planConnection`](https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/queries/planConnection) pagination contract and its [accessibility configuration guidance](https://docs.opentripplanner.org/en/latest/Accessibility/).
 
 ## Hebrew place search and Google maps

@@ -1,8 +1,9 @@
-import type { Coordinate } from '@derech/contracts';
+import type { Coordinate, Itinerary } from '@derech/contracts';
 import { Link, router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { api } from '@/api/client';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
 import { RouteLeg } from '@/components/route-leg';
@@ -12,11 +13,12 @@ import { TransitMap } from '@/components/transit-map/index';
 import { useActiveJourney } from '@/hooks/use-active-journey';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { useJourneyCompanion } from '@/hooks/use-journey-companion';
-import { defaultCoordinate, usePlan } from '@/hooks/use-transit-data';
+import { usePlan } from '@/hooks/use-transit-data';
 import {
   cancelActiveJourneyAlerts,
   scheduleActiveJourneyAlerts,
 } from '@/notifications/active-journey-alerts';
+import { selectActiveItinerary } from '@/navigation/active-itinerary-selection';
 import { validRoutePreference } from '@/navigation/route-preferences';
 import { colors, modeColors } from '@/theme/colors';
 
@@ -31,44 +33,82 @@ export function ActiveTripScreen() {
     arriveBy?: string;
     accessible?: string;
     preference?: string;
+    originLabel?: string;
+    destinationLabel?: string;
   }>();
   const online = useOnlineStatus();
-  const requestedOrigin = coordinateFromParams(params.originLat, params.originLon, defaultCoordinate);
-  const destinationCoordinate = coordinateFromParams(
-    params.destinationLat,
-    params.destinationLon,
-    { latitude: 32.0542, longitude: 34.7519 },
-  );
-  const [origin, setOrigin] = useState(requestedOrigin);
+  const requestedOrigin = coordinateFromParams(params.originLat, params.originLon);
+  const destinationCoordinate = coordinateFromParams(params.destinationLat, params.destinationLon);
+  const [origin, setOrigin] = useState<Coordinate | undefined>(requestedOrigin);
+  const [activeItineraryId, setActiveItineraryId] = useState(params.id);
   const [rerouteRequested, setRerouteRequested] = useState(false);
+  const [rerouteBusy, setRerouteBusy] = useState(false);
+  const [reroutedItinerary, setReroutedItinerary] = useState<Itinerary>();
   const [rerouteMessage, setRerouteMessage] = useState<string>();
   const [alertMessage, setAlertMessage] = useState<string>();
   const [alertBusy, setAlertBusy] = useState(false);
-  const query = usePlan({
+  const progress = useActiveJourney(activeItineraryId);
+  const snapshot = progress.snapshot;
+  const requestedItineraryId = activeItineraryId ?? snapshot?.itinerary.id;
+  const originLabel = params.originLabel ?? snapshot?.originLabel ?? 'נקודת המוצא';
+  const destinationLabel = params.destinationLabel ?? snapshot?.destinationLabel ?? 'היעד';
+  const planRequest = useMemo(() => (
+    !rerouteRequested && origin && destinationCoordinate
+      ? {
+          origin,
+          destination: destinationCoordinate,
+          departureAt: validIsoDate(params.departureAt),
+          arriveBy: params.arriveBy === 'true',
+          accessible: params.accessible === 'true',
+          preference: validRoutePreference(params.preference),
+        }
+      : undefined
+  ), [
+    destinationCoordinate,
     origin,
-    destination: destinationCoordinate,
-    departureAt: rerouteRequested ? undefined : validIsoDate(params.departureAt),
-    arriveBy: rerouteRequested ? false : params.arriveBy === 'true',
-    accessible: params.accessible === 'true',
-    preference: validRoutePreference(params.preference),
-  });
-  const itinerary = useMemo(
-    () => query.data?.itineraries.find((item) => item.id === params.id) ?? query.data?.itineraries[0],
-    [params.id, query.data],
-  );
-  const progress = useActiveJourney(itinerary?.id);
+    params.accessible,
+    params.arriveBy,
+    params.departureAt,
+    params.preference,
+    rerouteRequested,
+  ]);
+  const query = usePlan(planRequest);
+  const { freshItinerary, itinerary, usingSnapshot } = useMemo(() => selectActiveItinerary({
+    availableItineraries: query.data?.itineraries,
+    requestedId: requestedItineraryId,
+    snapshot,
+    rerouteRequested,
+    reroutedItinerary,
+  }), [query.data, requestedItineraryId, rerouteRequested, reroutedItinerary, snapshot]);
   const step = Math.min(progress.currentStep, (itinerary?.legs.length ?? 1) - 1);
   const currentLeg = itinerary?.legs[Math.max(0, step)];
   const companion = useJourneyCompanion(currentLeg?.geometry);
+
+  useEffect(() => {
+    if (rerouteRequested || !freshItinerary || snapshot?.itinerary.id === freshItinerary.id) return;
+    void progress.refreshSnapshot(freshItinerary, { originLabel, destinationLabel });
+  }, [
+    destinationLabel,
+    freshItinerary,
+    originLabel,
+    progress,
+    rerouteRequested,
+    snapshot?.itinerary.id,
+  ]);
+
   const displayedRerouteMessage = rerouteRequested
-    ? query.isFetching
+    ? rerouteBusy
       ? 'מחשבים מסלול חלופי…'
-      : query.error?.message ?? (query.data ? 'המסלול חושב מחדש מהמיקום הנוכחי' : rerouteMessage)
+      : rerouteMessage
     : rerouteMessage;
 
-  function rerouteFromCurrentPosition() {
+  async function rerouteFromCurrentPosition() {
     if (!online) {
       setRerouteMessage('צריך חיבור לרשת כדי לחשב מסלול חדש');
+      return;
+    }
+    if (!destinationCoordinate) {
+      setRerouteMessage('כדי לחשב מסלול חדש צריך לבחור שוב את היעד ממסך הבית');
       return;
     }
     if (!companion.position) {
@@ -77,12 +117,39 @@ export function ActiveTripScreen() {
     }
     setRerouteMessage('מחשבים מסלול חלופי…');
     setRerouteRequested(true);
-    if (progress.alertsEnabled) {
-      void cancelActiveJourneyAlerts(progress.alertNotificationIds);
-      setAlertMessage('התראות המסלול הקודם בוטלו; אפשר להפעיל אותן מחדש לאחר החישוב');
+    setRerouteBusy(true);
+    const nextOrigin = companion.position.coordinate;
+    setOrigin(nextOrigin);
+    try {
+      if (progress.alertsEnabled) {
+        await cancelActiveJourneyAlerts(progress.alertNotificationIds);
+        progress.setAlerts([]);
+        setAlertMessage('התראות המסלול הקודם בוטלו; אפשר להפעיל אותן מחדש לאחר החישוב');
+      }
+      const response = await api.plan({
+        origin: nextOrigin,
+        destination: destinationCoordinate,
+        arriveBy: false,
+        accessible: params.accessible === 'true',
+        preference: validRoutePreference(params.preference),
+      });
+      const nextItinerary = response.itineraries[0];
+      if (!nextItinerary) {
+        setRerouteMessage('לא נמצא מסלול חלופי מהמיקום הנוכחי');
+        return;
+      }
+      await progress.start(nextItinerary, {
+        originLabel: 'המיקום הנוכחי',
+        destinationLabel,
+      });
+      setReroutedItinerary(nextItinerary);
+      setActiveItineraryId(nextItinerary.id);
+      setRerouteMessage('המסלול חושב מחדש מהמיקום הנוכחי');
+    } catch (error) {
+      setRerouteMessage(error instanceof Error ? error.message : 'לא ניתן היה לחשב מסלול חלופי');
+    } finally {
+      setRerouteBusy(false);
     }
-    setOrigin(companion.position.coordinate);
-    progress.setCurrentStep(0, false);
   }
 
   async function toggleJourneyAlerts() {
@@ -113,11 +180,16 @@ export function ActiveTripScreen() {
   }
 
   if (!itinerary || !currentLeg) {
+    const missingMessage = requestedItineraryId && query.data
+      ? 'המסלול המדויק שבחרתם כבר אינו זמין. לא החלפנו אותו במסלול אחר — בחרו מסלול חדש כדי להמשיך.'
+      : 'לא נמצאה נסיעה שמורה במכשיר. בחרו מסלול חדש כדי להתחיל.';
     return (
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 16 }}>
         <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
-        {query.isLoading ? <LoadingState label="טוענים את הנסיעה…" /> : null}
+        {planRequest && query.isLoading ? <LoadingState label="טוענים את הנסיעה…" /> : null}
         {query.error ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
+        {!query.isLoading && !query.error ? <ErrorState message={missingMessage} /> : null}
+        <PrimaryButton onPress={() => router.replace('/(tabs)/(home)')}>בחירת מסלול חדש</PrimaryButton>
       </ScrollView>
     );
   }
@@ -125,15 +197,33 @@ export function ActiveTripScreen() {
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 16 }}>
       <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
-      <TransitMap
-        origin={currentLeg.geometry?.[0] ?? origin}
-        destination={currentLeg.geometry?.at(-1) ?? destinationCoordinate}
-        passenger={companion.position?.coordinate}
-        geometry={currentLeg.geometry}
-        routeColor={modeColors[currentLeg.mode]}
-        overlayTitle={currentLeg.instruction}
-        overlayDetail={`${currentLeg.durationMinutes} דק׳ לשלב הבא`}
-      />
+      {usingSnapshot ? (
+        <View accessibilityRole="alert" style={{ backgroundColor: colors.amberSoft, borderRadius: 18, borderCurve: 'continuous', padding: 14, gap: 4 }}>
+          <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>
+            הנסיעה שוחזרה מהמכשיר
+          </Text>
+          <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>
+            מוצגים הזמנים וההנחיות שנשמרו, ללא מידע חי. המיקום המדויק ותוואי המפה לא נשמרו.
+          </Text>
+        </View>
+      ) : null}
+      {currentLeg.geometry?.length || origin || destinationCoordinate || companion.position ? (
+        <TransitMap
+          origin={currentLeg.geometry?.[0] ?? origin}
+          destination={currentLeg.geometry?.at(-1) ?? destinationCoordinate}
+          passenger={companion.position?.coordinate}
+          geometry={currentLeg.geometry}
+          routeColor={modeColors[currentLeg.mode]}
+          overlayTitle={currentLeg.instruction}
+          overlayDetail={`${currentLeg.durationMinutes} דק׳ לשלב הבא`}
+        />
+      ) : (
+        <SectionCard title="המפה לא נשמרה" eyebrow="הגנה על המיקום שלך">
+          <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 21, textAlign: 'right' }}>
+            אפשר להמשיך לפי שלבי הנסיעה השמורים. לצפייה במפה או לחישוב מסלול חדש, בחרו שוב מוצא ויעד ממסך הבית.
+          </Text>
+        </SectionCard>
+      )}
 
       <View style={{ flexDirection: 'row-reverse', gap: 6 }}>
         {itinerary.legs.map((leg, index) => (
@@ -192,7 +282,9 @@ export function ActiveTripScreen() {
         ) : null}
         {companion.status === 'watching' && !currentLeg.geometry?.length ? (
           <Text selectable style={{ color: colors.amber, fontWeight: '800', textAlign: 'right', lineHeight: 20 }}>
-            לשלב הזה אין עדיין תוואי מפה מספיק לזיהוי סטייה אוטומטי. עדיין אפשר לחשב מסלול מחדש ידנית.
+            {destinationCoordinate
+              ? 'לשלב הזה אין עדיין תוואי מפה מספיק לזיהוי סטייה אוטומטי. עדיין אפשר לחשב מסלול מחדש ידנית.'
+              : 'למסלול השמור אין תוואי מפה או יעד מדויק. כדי לחשב מחדש צריך לבחור שוב יעד ממסך הבית.'}
           </Text>
         ) : null}
         {companion.deviated ? (
@@ -204,10 +296,10 @@ export function ActiveTripScreen() {
           </View>
         ) : null}
         <PrimaryButton
-          disabled={!online || !companion.position || query.isFetching}
-          onPress={rerouteFromCurrentPosition}
+          disabled={!online || !destinationCoordinate || !companion.position || rerouteBusy}
+          onPress={() => void rerouteFromCurrentPosition()}
         >
-          {query.isFetching && rerouteRequested ? 'מחשבים מסלול חדש…' : 'חישוב מסלול מחדש מהמיקום שלי'}
+          {rerouteBusy ? 'מחשבים מסלול חדש…' : 'חישוב מסלול מחדש מהמיקום שלי'}
         </PrimaryButton>
         {displayedRerouteMessage ? (
           <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
@@ -237,10 +329,11 @@ function validIsoDate(value?: string) {
 function coordinateFromParams(
   latitude: string | undefined,
   longitude: string | undefined,
-  fallback: Coordinate,
-): Coordinate {
+): Coordinate | undefined {
   const parsedLatitude = Number(latitude);
   const parsedLongitude = Number(longitude);
-  if (!Number.isFinite(parsedLatitude) || !Number.isFinite(parsedLongitude)) return fallback;
+  if (!latitude || !longitude || !Number.isFinite(parsedLatitude) || !Number.isFinite(parsedLongitude)) {
+    return undefined;
+  }
   return { latitude: parsedLatitude, longitude: parsedLongitude };
 }

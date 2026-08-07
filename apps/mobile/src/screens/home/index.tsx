@@ -11,6 +11,7 @@ import { SectionCard } from '@/components/section-card';
 import { TransitMap } from '@/components/transit-map/index';
 import { TravelTimePicker } from '@/components/travel-time-picker';
 import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
+import { useActiveJourney } from '@/hooks/use-active-journey';
 import { useNearby, usePlaceSearch } from '@/hooks/use-transit-data';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
 import { useFavoriteLines } from '@/hooks/use-favorite-lines';
@@ -34,6 +35,7 @@ const fixtureDestination: Coordinate = { latitude: 32.0542, longitude: 34.7519 }
 
 export function HomeScreen() {
   const passengerLocation = usePassengerLocation();
+  const activeJourney = useActiveJourney();
   const [origin, setOrigin] = useState('המיקום שלי');
   const [originCoordinate, setOriginCoordinate] = useState<Coordinate | undefined>(passengerLocation.coordinate);
   const [destination, setDestination] = useState(api.fixtureMode ? 'יפו העתיקה' : '');
@@ -171,6 +173,24 @@ export function HomeScreen() {
       </View>
 
       <OfflineDataNotice online={online} updatedAt={nearby.dataUpdatedAt || undefined} />
+
+      {activeJourney.snapshot ? (
+        <SectionCard title="המשך הנסיעה" eyebrow="נשמרה רק במכשיר">
+          <Text selectable style={{ color: colors.label, fontSize: 17, fontWeight: '900', textAlign: 'right' }}>
+            {activeJourney.snapshot.originLabel} ← {activeJourney.snapshot.destinationLabel}
+          </Text>
+          <Text selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+            שלב {Math.min(activeJourney.currentStep + 1, activeJourney.snapshot.itinerary.legs.length)} מתוך {activeJourney.snapshot.itinerary.legs.length}
+            {activeJourney.updatedAt ? ` · נשמרה ב־${formatClock(activeJourney.updatedAt)}` : ''}
+          </Text>
+          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>
+            המסלול השמור אינו כולל מיקום מדויק או מידע חי. כדי לבדוק עדכונים או לחשב מחדש, צריך לבחור שוב יעד עם חיבור לרשת.
+          </Text>
+          <PrimaryButton secondary onPress={() => router.push('/active-trip')}>
+            המשך מהמקום שבו עצרתי
+          </PrimaryButton>
+        </SectionCard>
+      ) : null}
 
       <SectionCard>
         <View style={{ gap: 10 }}>

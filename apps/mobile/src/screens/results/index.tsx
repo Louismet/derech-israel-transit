@@ -1,4 +1,4 @@
-import type { Coordinate, ItineraryPreference } from '@derech/contracts';
+import type { Coordinate, Itinerary, ItineraryPreference } from '@derech/contracts';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
@@ -9,6 +9,7 @@ import { ErrorState, LoadingState } from '@/components/screen-state';
 import { RouteCard } from '@/components/route-card';
 import { SectionCard } from '@/components/section-card';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
+import { useActiveJourney } from '@/hooks/use-active-journey';
 import { useSavedJourneys } from '@/hooks/use-saved-journeys';
 import { useStorage } from '@/hooks/use-storage';
 import { defaultCoordinate, usePlan } from '@/hooks/use-transit-data';
@@ -40,6 +41,7 @@ export function ResultsScreen() {
     preference?: string;
   }>();
   const online = useOnlineStatus();
+  const activeJourney = useActiveJourney();
   const [accessibilityPreference] = useStorage('settings.accessibility', false);
   const savedJourneys = useSavedJourneys();
   const origin: Coordinate = coordinateFromParams(params.originLat, params.originLon, defaultCoordinate);
@@ -137,6 +139,33 @@ export function ResultsScreen() {
       setSavingJourney(false);
     }
   }
+
+  async function openItinerary(itinerary: Itinerary) {
+    const originLabel = params.originLabel ?? 'המיקום שלי';
+    const destinationLabel = params.destinationLabel ?? 'היעד';
+    try {
+      await activeJourney.start(itinerary, { originLabel, destinationLabel });
+    } catch {
+      // Opening the chosen route remains useful if device-local storage is unavailable.
+    } finally {
+      router.push({
+        pathname: '/active-trip',
+        params: {
+          id: itinerary.id,
+          originLat: String(origin.latitude),
+          originLon: String(origin.longitude),
+          destinationLat: String(destination.latitude),
+          destinationLon: String(destination.longitude),
+          originLabel,
+          destinationLabel,
+          departureAt: requestedDepartureAt,
+          arriveBy: String(arriveBy),
+          accessible: String(accessible),
+          preference: routePreference,
+        },
+      });
+    }
+  }
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 16 }}>
       <View style={{ gap: 5 }}>
@@ -190,20 +219,7 @@ export function ResultsScreen() {
         <RouteCard
           key={itinerary.id}
           itinerary={itinerary}
-          onPress={() => router.push({
-            pathname: '/active-trip',
-            params: {
-              id: itinerary.id,
-              originLat: String(origin.latitude),
-              originLon: String(origin.longitude),
-              destinationLat: String(destination.latitude),
-              destinationLon: String(destination.longitude),
-              departureAt: requestedDepartureAt,
-              arriveBy: String(arriveBy),
-              accessible: String(accessible),
-              preference: routePreference,
-            },
-          })}
+          onPress={() => void openItinerary(itinerary)}
         />
       ))}
       <SectionCard title="שמירת נסיעה קבועה" eyebrow="נשמרת רק במכשיר">
