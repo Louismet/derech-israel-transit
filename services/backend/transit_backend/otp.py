@@ -385,10 +385,15 @@ def _resolve_journey_point(
 
 
 def _parse_service_date(value: Any) -> date | None:
-    if not isinstance(value, str):
+    if (
+        not isinstance(value, str)
+        or len(value) != 8
+        or not value.isascii()
+        or not value.isdigit()
+    ):
         return None
     try:
-        return datetime.strptime(value, "%Y%m%d").date()
+        return date(int(value[0:4]), int(value[4:6]), int(value[6:8]))
     except ValueError:
         return None
 

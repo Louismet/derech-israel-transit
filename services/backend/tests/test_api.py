@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -397,7 +397,7 @@ def test_live_router_fails_closed_when_journey_point_index_is_missing(
         kwargs["journey_point_resolver"](
             "trip",
             "stop",
-            datetime(2026, 8, 7).date(),
+            date(2026, 8, 7),
             datetime.fromisoformat("2026-08-07T08:00:00+03:00"),
         )
 

@@ -1,7 +1,7 @@
 import asyncio
 import copy
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -167,7 +167,7 @@ def test_maps_multimodal_otp_plan_with_evidence_and_steps():
     assert itinerary["legs"][0]["steps"][0]["instruction"] == "פנו ימינה אל דרך נמיר"
     assert itinerary["legs"][1]["platform"] == "2"
     assert itinerary["legs"][1]["journeyPointId"] == "jp:2026-08-07:rail-trip:1"
-    assert resolved[0][0:3] == ("rail-trip", "station", datetime(2026, 8, 7).date())
+    assert resolved[0][0:3] == ("rail-trip", "station", date(2026, 8, 7))
     assert resolved[0][3].isoformat() == "2026-08-07T08:10:00+03:00"
     assert itinerary["legs"][1]["status"] == "live"
     assert plan["sourceHealth"] == "healthy"
