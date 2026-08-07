@@ -5,6 +5,65 @@ def _iso(minutes: int = 0) -> str:
     return (datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(minutes=minutes)).isoformat()
 
 
+_ROUTES = [
+    {
+        "routeId": "route-480",
+        "lineLabel": "480",
+        "longName": "תל אביב–יפו — ירושלים",
+        "operatorId": "egged",
+        "operatorName": "אגד",
+        "mode": "bus",
+        "destinations": ["ירושלים — התחנה המרכזית", "תל אביב — מסוף ארלוזורוב"],
+        "color": "#2878C8",
+    },
+    {
+        "routeId": "route-rail-haifa",
+        "lineLabel": "רכבת",
+        "longName": "מודיעין מרכז — נהריה",
+        "operatorId": "israel-railways",
+        "operatorName": "רכבת ישראל",
+        "mode": "rail",
+        "destinations": ["נהריה", "מודיעין מרכז"],
+        "color": "#6D3FD1",
+    },
+    {
+        "routeId": "route-red-line",
+        "lineLabel": "R1",
+        "longName": "הקו האדום — בת ים עד פתח תקווה",
+        "operatorId": "tevel",
+        "operatorName": "תבל מטרו",
+        "mode": "light_rail",
+        "destinations": ["בת ים", "פתח תקווה מרכז"],
+        "color": "#D32F2F",
+    },
+]
+
+
+def route_search(query: str) -> list[dict]:
+    terms = " ".join(query.strip().split()).split(" ")
+    if not terms or not terms[0]:
+        return []
+    return [
+        route
+        for route in _ROUTES
+        if all(
+            term in " ".join(
+                (
+                    route["lineLabel"],
+                    route.get("longName", ""),
+                    route["operatorName"],
+                    *route["destinations"],
+                )
+            )
+            for term in terms
+        )
+    ]
+
+
+def route_detail(route_id: str) -> dict | None:
+    return next((route for route in _ROUTES if route["routeId"] == route_id), None)
+
+
 def nearby_points() -> list[dict]:
     return [
         {

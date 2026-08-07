@@ -534,6 +534,90 @@ def test_arrivals_and_capabilities_are_exposed() -> None:
     assert "טרם הוגדר" in bus["note"]
 
 
+def test_fixture_route_catalogue_is_searchable_and_bounded() -> None:
+    response = client.get("/v1/routes/search", params={"q": "480 אגד"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["query"] == "480 אגד"
+    assert payload["attribution"] == "נתוני הדגמה מקומיים"
+    assert payload["results"][0] == {
+        "routeId": "route-480",
+        "lineLabel": "480",
+        "longName": "תל אביב–יפו — ירושלים",
+        "operatorId": "egged",
+        "operatorName": "אגד",
+        "mode": "bus",
+        "destinations": ["ירושלים — התחנה המרכזית", "תל אביב — מסוף ארלוזורוב"],
+        "color": "#2878C8",
+    }
+    assert client.get("/v1/routes/search", params={"q": " "}).json()["results"] == []
+    assert client.get("/v1/routes/search", params={"q": "a" * 81}).status_code == 422
+    assert client.get("/v1/routes/search", params={"q": "480", "limit": 21}).status_code == 422
+    assert client.get(f"/v1/reliability/{'a' * 129}").status_code == 422
+    assert client.get(f"/v1/journey-points/{'a' * 129}").status_code == 422
+
+
+def test_indexed_route_search_and_empty_reliability_are_official_not_fixture(
+    tmp_path, monkeypatch
+) -> None:
+    route = {
+        "routeId": "route-18",
+        "lineLabel": "18",
+        "longName": "מרכז העיר — התחנה המרכזית",
+        "operatorId": "operator-1",
+        "operatorName": "מפעיל בדיקה",
+        "mode": "bus",
+        "destinations": ["מרכז העיר", "התחנה המרכזית"],
+        "color": "#2878C8",
+    }
+
+    class FakeIndex:
+        def __init__(self, path):
+            assert path == tmp_path / INDEX_FILE
+
+        def search_routes(self, query, *, limit):
+            assert query == "18"
+            assert limit == 5
+            return [route]
+
+        def route_detail(self, route_id):
+            return route if route_id == "route-18" else None
+
+    monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    monkeypatch.setattr(main_module, "outcome_store", None)
+
+    search = client.get("/v1/routes/search", params={"q": "18", "limit": 5})
+    reliability = client.get("/v1/reliability/route-18")
+
+    assert search.status_code == 200
+    assert search.json()["attribution"] == "לוח הזמנים הרשמי של משרד התחבורה"
+    assert search.json()["results"] == [route]
+    assert reliability.status_code == 200
+    assert reliability.json() == {
+        "lineId": "route-18",
+        "lineLabel": "18",
+        "operator": "מפעיל בדיקה",
+        "mode": "bus",
+        "periodLabel": "עדיין אין מדגם אמינות לקו הזה",
+        "sampleSize": 0,
+        "coveragePercent": 0,
+        "measurementStatus": "learning",
+        "unknownCount": 0,
+        "conflictingCount": 0,
+        "metrics": [
+            {"label": "נסיעות שפעלו מתוך המדגם שנפתר", "value": None, "unit": "percent"},
+            {"label": "איחור חציוני שנצפה", "value": None, "unit": "minutes"},
+            {"label": "מועמדות לאי-הפעלה", "value": None, "unit": "count"},
+            {"label": "נסיעות ללא מספיק ראיות", "value": None, "unit": "count"},
+        ],
+        "byHour": [],
+    }
+    assert client.get("/v1/reliability/missing").status_code == 404
+
+
 def test_prediction_advisory_overlay_is_supplemental_and_never_relabels_live(
     monkeypatch,
 ) -> None:

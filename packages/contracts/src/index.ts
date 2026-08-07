@@ -81,6 +81,24 @@ export interface PlaceSearchResponse {
   generatedAt: string;
 }
 
+export interface RouteSearchItem {
+  routeId: string;
+  lineLabel: string;
+  longName?: string;
+  operatorId: string;
+  operatorName: string;
+  mode: Exclude<TransitMode, 'walk'>;
+  destinations: string[];
+  color?: string;
+}
+
+export interface RouteSearchResponse {
+  query: string;
+  results: RouteSearchItem[];
+  attribution: 'לוח הזמנים הרשמי של משרד התחבורה' | 'נתוני הדגמה מקומיים';
+  generatedAt: string;
+}
+
 export interface Arrival {
   id: string;
   journeyPointId: string;

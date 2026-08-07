@@ -122,6 +122,35 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
         date(2026, 8, 10),
         datetime.fromisoformat("2026-08-10T09:00:00+03:00"),
     ) is None
+    routes = index.search_routes("18")
+    assert routes == [
+        {
+            "routeId": "bus",
+            "lineLabel": "18",
+            "longName": "City bus",
+            "operatorId": "a1",
+            "operatorName": "Operator",
+            "mode": "bus",
+            "destinations": ["לילה", "מרכז העיר"],
+            "color": "#2878C8",
+        }
+    ]
+    assert [route["routeId"] for route in index.search_routes("Operator", limit=2)] == [
+        "tram",
+        "bus",
+    ]
+    assert index.search_routes("%") == []
+    assert index.route_detail("rail") == {
+        "routeId": "rail",
+        "lineLabel": "רכבת",
+        "longName": "Intercity rail",
+        "operatorId": "a1",
+        "operatorName": "Operator",
+        "mode": "rail",
+        "destinations": ["תל אביב"],
+        "color": "#6D3FD1",
+    }
+    assert index.route_detail("missing") is None
     context = index.journey_point_context(points[0]["arrivals"][0]["journeyPointId"])
     assert context.stop_id == "near"
     assert context.stop_code == "100"
@@ -222,6 +251,10 @@ def test_monitoring_refs_require_an_available_index(tmp_path):
     assert index.monitoring_refs([]) == {}
     with pytest.raises(ScheduleIndexError, match="not available"):
         index.monitoring_refs(["gtfs-stop-one"])
+    with pytest.raises(ScheduleIndexError, match="not available"):
+        index.search_routes("18")
+    with pytest.raises(ScheduleIndexError, match="not available"):
+        index.route_detail("route-18")
     with pytest.raises(ScheduleIndexError, match="not available"):
         index.boarding_journey_point(
             "trip",

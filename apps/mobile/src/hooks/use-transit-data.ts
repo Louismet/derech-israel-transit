@@ -54,6 +54,17 @@ export function usePlaceSearch(query?: string) {
   });
 }
 
+export function useRouteSearch(query?: string) {
+  const normalized = query?.trim().replace(/\s+/g, ' ') ?? '';
+  return useQuery({
+    queryKey: ['route-search', normalized],
+    queryFn: ({ signal }) => api.searchRoutes(normalized, signal),
+    enabled: normalized.length >= 1,
+    staleTime: 24 * 60 * 60_000,
+    meta: { persist: true },
+  });
+}
+
 export function useReliability(lineId?: string) {
   return useQuery({
     queryKey: ['reliability', lineId],

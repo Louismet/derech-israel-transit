@@ -133,6 +133,24 @@ class PlaceSearchResponse(BaseModel):
     generatedAt: datetime
 
 
+class RouteSearchItem(BaseModel):
+    routeId: str
+    lineLabel: str
+    longName: str | None = None
+    operatorId: str
+    operatorName: str
+    mode: Literal["bus", "rail", "light_rail"]
+    destinations: list[str]
+    color: str | None = Field(default=None, pattern=r"^#[0-9A-F]{6}$")
+
+
+class RouteSearchResponse(BaseModel):
+    query: str
+    results: list[RouteSearchItem]
+    attribution: str
+    generatedAt: datetime
+
+
 class ReportSubmission(BaseModel):
     journeyPointId: str = Field(min_length=3, max_length=128)
     type: ReportType

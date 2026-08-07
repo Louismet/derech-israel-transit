@@ -6,6 +6,7 @@ import {
   fixturePlan,
   fixturePlanFor,
   fixtureReliabilityFor,
+  fixtureRouteSearch,
 } from './fixtures';
 
 describe('fixture navigation planning', () => {
@@ -53,6 +54,15 @@ describe('fixture navigation planning', () => {
     });
     expect(fixtureIssuePatternsFor('route-66').patterns).toEqual([]);
     expect(fixtureIssuePatternsFor('route-480').patterns.length).toBeGreaterThan(0);
+  });
+
+  it('searches the national route catalogue by line, operator, and destination terms', () => {
+    expect(fixtureRouteSearch('480 אגד').results.map((route) => route.routeId))
+      .toEqual(['route-480']);
+    expect(fixtureRouteSearch('נהריה').results.map((route) => route.routeId))
+      .toEqual(['route-rail-haifa']);
+    expect(fixtureRouteSearch('קו שלא קיים').results).toEqual([]);
+    expect(fixtureRouteSearch('  480   אגד ').query).toBe('480 אגד');
   });
 
   it('keeps national area patterns separate and privacy-aggregated', () => {

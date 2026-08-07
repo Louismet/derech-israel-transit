@@ -2,7 +2,7 @@ import logging
 import statistics
 from datetime import UTC, datetime, timedelta
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Path, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .accountability import OutcomeStore
@@ -29,6 +29,12 @@ from .fixtures import (
     reliability,
 )
 from .fixtures import journey_point_detail as fixture_journey_point_detail
+from .fixtures import (
+    route_detail as fixture_route_detail,
+)
+from .fixtures import (
+    route_search as fixture_route_search,
+)
 from .google_places import (
     GooglePlacesGateway,
     PlaceSearchError,
@@ -55,6 +61,7 @@ from .models import (
     ReportConfirmationSubmission,
     ReportReceipt,
     ReportSubmission,
+    RouteSearchResponse,
     SiriFeedStatus,
     SourceCapability,
 )
@@ -316,6 +323,34 @@ async def nearby(
     return nearby_points()
 
 
+@app.get("/v1/routes/search", response_model=RouteSearchResponse)
+def search_routes(
+    q: str = Query(min_length=1, max_length=80),
+    limit: int = Query(default=20, ge=1, le=20),
+) -> RouteSearchResponse:
+    query = " ".join(q.strip().split())
+    if settings.schedule_index_enabled:
+        try:
+            results = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE).search_routes(
+                query,
+                limit=limit,
+            )
+        except ScheduleIndexError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+    else:
+        results = fixture_route_search(query)[:limit]
+    return RouteSearchResponse(
+        query=query,
+        results=results,
+        attribution=(
+            "לוח הזמנים הרשמי של משרד התחבורה"
+            if settings.schedule_index_enabled
+            else "נתוני הדגמה מקומיים"
+        ),
+        generatedAt=datetime.now(UTC),
+    )
+
+
 @app.get("/v1/arrivals/{point_id}")
 async def arrivals(point_id: str) -> list[dict]:
     if settings.schedule_index_enabled:
@@ -334,7 +369,9 @@ async def arrivals(point_id: str) -> list[dict]:
 
 
 @app.get("/v1/journey-points/{journey_point_id}")
-async def journey_point(journey_point_id: str) -> dict:
+async def journey_point(
+    journey_point_id: str = Path(min_length=3, max_length=128),
+) -> dict:
     if settings.schedule_index_enabled:
         index_path = settings.gtfs_data_dir / INDEX_FILE
         if not index_path.exists():
@@ -398,13 +435,13 @@ async def plan_route(request: NavigationPlanRequest) -> dict:
 
 
 @app.get("/v1/reliability/{line_id}")
-def line_reliability(line_id: str) -> dict:
+def line_reliability(line_id: str = Path(min_length=1, max_length=128)) -> dict:
     if outcome_store is not None:
         end = datetime.now(UTC)
         start = end - timedelta(days=28)
         records = outcome_store.latest(start, end, route_id=line_id)
         if not records:
-            raise HTTPException(status_code=404, detail="אין עדיין מדגם אמינות לקו הזה")
+            return _unmeasured_route_reliability(line_id)
         hours = aggregate_reliability(records)
         scheduled = sum(item.scheduled_count for item in hours)
         resolved = sum(item.resolved_count for item in hours)
@@ -458,7 +495,44 @@ def line_reliability(line_id: str) -> dict:
                 for item in hours
             ],
         }
-    return reliability(line_id)
+    if settings.schedule_index_enabled:
+        return _unmeasured_route_reliability(line_id)
+    route = fixture_route_detail(line_id)
+    return _learning_reliability(route) if route else reliability(line_id)
+
+
+def _unmeasured_route_reliability(route_id: str) -> dict:
+    if not settings.schedule_index_enabled:
+        raise HTTPException(status_code=404, detail="אין עדיין מדגם אמינות לקו הזה")
+    try:
+        route = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE).route_detail(route_id)
+    except ScheduleIndexError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    if route is None:
+        raise HTTPException(status_code=404, detail="הקו לא נמצא בלוח הזמנים הרשמי")
+    return _learning_reliability(route)
+
+
+def _learning_reliability(route: dict) -> dict:
+    return {
+        "lineId": route["routeId"],
+        "lineLabel": route["lineLabel"],
+        "operator": route["operatorName"],
+        "mode": route["mode"],
+        "periodLabel": "עדיין אין מדגם אמינות לקו הזה",
+        "sampleSize": 0,
+        "coveragePercent": 0,
+        "measurementStatus": "learning",
+        "unknownCount": 0,
+        "conflictingCount": 0,
+        "metrics": [
+            {"label": "נסיעות שפעלו מתוך המדגם שנפתר", "value": None, "unit": "percent"},
+            {"label": "איחור חציוני שנצפה", "value": None, "unit": "minutes"},
+            {"label": "מועמדות לאי-הפעלה", "value": None, "unit": "count"},
+            {"label": "נסיעות ללא מספיק ראיות", "value": None, "unit": "count"},
+        ],
+        "byHour": [],
+    }
 
 
 @app.get("/v1/accountability/issues")

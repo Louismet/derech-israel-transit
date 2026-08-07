@@ -1,7 +1,7 @@
-import type { SourceCapability } from '@derech/contracts';
+import type { RouteSearchItem, SourceCapability, TransitMode } from '@derech/contracts';
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { type ColorValue, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { api } from '@/api/client';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
@@ -16,6 +16,7 @@ import {
   useNationalIssuePatterns,
   useNearby,
   useReliability,
+  useRouteSearch,
   useSourceCapabilities,
 } from '@/hooks/use-transit-data';
 import { usePassengerLocation } from '@/location/passenger-location';
@@ -34,10 +35,16 @@ export function ReliabilityScreen() {
     routeParam?: string;
     routeId: string;
   }>();
+  const [routeSearchText, setRouteSearchText] = useState('');
+  const routeSearchTerm = useDebouncedValue(
+    routeSearchText.trim().replace(/\s+/g, ' '),
+    250,
+  );
   const online = useOnlineStatus();
   const passengerLocation = usePassengerLocation();
   const nearby = useNearby(params.routeId ? undefined : passengerLocation.coordinate);
   const routeOptions = useMemo(() => nearbyRouteOptions(nearby.data), [nearby.data]);
+  const routeSearch = useRouteSearch(routeSearchTerm);
   const locallySelectedRouteId = selection && selection.routeParam === params.routeId
     ? selection.routeId
     : undefined;
@@ -61,8 +68,77 @@ export function ReliabilityScreen() {
           issues.dataUpdatedAt,
           nationalIssues.dataUpdatedAt,
           capabilities.dataUpdatedAt,
+          routeSearch.dataUpdatedAt,
         ) || undefined}
       />
+      <SectionCard
+        title="חיפוש קו בכל הארץ"
+        eyebrow={api.fixtureMode ? 'הדגמה מקומית' : 'לפי לוח הזמנים הרשמי'}
+      >
+        <TextInput
+          accessibilityLabel="חיפוש לפי מספר קו, מפעיל או מסלול"
+          value={routeSearchText}
+          onChangeText={setRouteSearchText}
+          placeholder="מספר קו, מפעיל או מסלול"
+          placeholderTextColor={colors.secondaryLabel}
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={80}
+          returnKeyType="search"
+          style={{
+            minHeight: 48,
+            borderWidth: 1,
+            borderColor: colors.separator,
+            borderRadius: 14,
+            paddingHorizontal: 13,
+            color: colors.label,
+            backgroundColor: colors.elevated,
+            textAlign: 'right',
+            writingDirection: 'rtl',
+          }}
+        />
+        {!routeSearchText.trim() ? (
+          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+            אפשר למצוא אוטובוס, רכבת ישראל או רכבת קלה גם כשהקו אינו עובר לידכם.
+          </Text>
+        ) : null}
+        {routeSearch.isFetching ? (
+          <Text accessibilityLiveRegion="polite" selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
+            מחפשים בלוח הזמנים הארצי…
+          </Text>
+        ) : null}
+        {routeSearch.error && !routeSearch.data ? (
+          <View style={{ gap: 7 }}>
+            <Text accessibilityRole="alert" selectable style={{ color: colors.red, textAlign: 'right' }}>
+              לא ניתן לחפש קווים כרגע.
+            </Text>
+            <Pressable accessibilityRole="button" onPress={() => void routeSearch.refetch()}>
+              <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>ניסיון נוסף</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {routeSearchTerm && routeSearch.data && !routeSearch.data.results.length && !routeSearch.isFetching ? (
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
+            לא נמצא קו תואם. אפשר לנסות מספר קו, שם מפעיל או יעד אחר.
+          </Text>
+        ) : null}
+        {routeSearch.data?.results.map((route) => (
+          <RouteSearchRow
+            key={route.routeId}
+            route={route}
+            onSelect={() => {
+              setSelection({ routeParam: params.routeId, routeId: route.routeId });
+              setRouteSearchText('');
+            }}
+          />
+        ))}
+        {routeSearchTerm && routeSearch.data?.results.length ? (
+          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, textAlign: 'right' }}>
+            מקור: {routeSearch.data.attribution}
+          </Text>
+        ) : null}
+      </SectionCard>
+
       {!params.routeId && !passengerLocation.coordinate ? (
         <SectionCard title="אמינות הקווים לידך">
           <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
@@ -282,6 +358,72 @@ export function ReliabilityScreen() {
   );
 }
 
+function RouteSearchRow({
+  route,
+  onSelect,
+}: {
+  route: RouteSearchItem;
+  onSelect: () => void;
+}) {
+  const destinations = route.destinations.slice(0, 2).join(' ↔ ');
+  const operatorAndMode = route.operatorName === modeLabels[route.mode]
+    ? route.operatorName
+    : `${route.operatorName} · ${modeLabels[route.mode]}`;
+  const badgeColor = route.color ?? colors.primary;
+  const badgeTextColor = contrastingTextColor(badgeColor);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`פתיחת אמינות קו ${route.lineLabel} של ${route.operatorName}`}
+      onPress={onSelect}
+      style={{
+        minHeight: 58,
+        borderTopWidth: 1,
+        borderTopColor: colors.separator,
+        paddingVertical: 11,
+        flexDirection: 'row-reverse',
+        alignItems: 'center',
+        gap: 12,
+      }}
+    >
+      <View
+        style={{
+          minWidth: 54,
+          minHeight: 42,
+          borderRadius: 12,
+          borderCurve: 'continuous',
+          backgroundColor: badgeColor,
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingHorizontal: 9,
+        }}
+      >
+        <Text selectable style={{ color: badgeTextColor, fontWeight: '900', fontSize: 16 }}>
+          {route.lineLabel}
+        </Text>
+      </View>
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right' }}>
+          {operatorAndMode}
+        </Text>
+        {route.longName ? (
+          <Text selectable numberOfLines={1} style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+            {route.longName}
+          </Text>
+        ) : null}
+        {destinations ? (
+          <Text selectable numberOfLines={1} style={{ color: colors.secondaryLabel, fontSize: 11, textAlign: 'right' }}>
+            כיוונים: {destinations}
+          </Text>
+        ) : null}
+      </View>
+      <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ color: colors.primary, fontSize: 22 }}>
+        ‹
+      </Text>
+    </Pressable>
+  );
+}
+
 function SourceCapabilityRow({
   source,
   separated,
@@ -325,6 +467,41 @@ function SourceCapabilityRow({
       </Text>
     </View>
   );
+}
+
+function useDebouncedValue<T>(value: T, delay: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timeout = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timeout);
+  }, [delay, value]);
+  return debounced;
+}
+
+const modeLabels: Record<Exclude<TransitMode, 'walk'>, string> = {
+  bus: 'אוטובוס',
+  rail: 'רכבת ישראל',
+  light_rail: 'רכבת קלה',
+};
+
+function contrastingTextColor(hex: string): ColorValue {
+  const match = /^#([0-9A-F]{6})$/i.exec(hex);
+  if (!match) return colors.white;
+  const value = Number.parseInt(match[1], 16);
+  const linear = (channel: number) => {
+    const normalized = channel / 255;
+    return normalized <= 0.03928
+      ? normalized / 12.92
+      : ((normalized + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = (
+    linear((value >> 16) & 255) * 0.2126
+    + linear((value >> 8) & 255) * 0.7152
+    + linear(value & 255) * 0.0722
+  );
+  return luminance > 0.179
+    ? colors.label
+    : colors.white;
 }
 
 function sourceTone(tone: SourceStatusTone) {

@@ -7,6 +7,8 @@ import type {
   NavigationPlanResponse,
   PlaceSearchItem,
   ReliabilitySummary,
+  RouteSearchItem,
+  RouteSearchResponse,
   SourceCapability,
 } from '@derech/contracts';
 
@@ -36,6 +38,58 @@ export const fixturePlaces: PlaceSearchItem[] = [
     primaryType: 'transit_station',
   },
 ];
+
+export const fixtureRoutes: RouteSearchItem[] = [
+  {
+    routeId: 'route-480',
+    lineLabel: '480',
+    longName: 'תל אביב–יפו — ירושלים',
+    operatorId: 'egged',
+    operatorName: 'אגד',
+    mode: 'bus',
+    destinations: ['ירושלים — התחנה המרכזית', 'תל אביב — מסוף ארלוזורוב'],
+    color: '#2878C8',
+  },
+  {
+    routeId: 'route-rail-haifa',
+    lineLabel: 'רכבת',
+    longName: 'מודיעין מרכז — נהריה',
+    operatorId: 'israel-railways',
+    operatorName: 'רכבת ישראל',
+    mode: 'rail',
+    destinations: ['נהריה', 'מודיעין מרכז'],
+    color: '#6D3FD1',
+  },
+  {
+    routeId: 'route-red-line',
+    lineLabel: 'R1',
+    longName: 'הקו האדום — בת ים עד פתח תקווה',
+    operatorId: 'tevel',
+    operatorName: 'תבל מטרו',
+    mode: 'light_rail',
+    destinations: ['בת ים', 'פתח תקווה מרכז'],
+    color: '#D32F2F',
+  },
+];
+
+export function fixtureRouteSearch(query: string): RouteSearchResponse {
+  const normalized = query.trim().replace(/\s+/g, ' ');
+  const terms = normalized.split(' ').filter(Boolean);
+  return {
+    query: normalized,
+    results: fixtureRoutes.filter((route) => {
+      const searchable = [
+        route.lineLabel,
+        route.longName,
+        route.operatorName,
+        ...route.destinations,
+      ].filter(Boolean).join(' ');
+      return terms.every((term) => searchable.includes(term));
+    }),
+    attribution: 'נתוני הדגמה מקומיים',
+    generatedAt: new Date().toISOString(),
+  };
+}
 
 export const fixtureNearby: NearbyPoint[] = [
   {

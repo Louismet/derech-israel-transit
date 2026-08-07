@@ -402,6 +402,101 @@ class ScheduleIndex:
                 return []
             return self._departures(connection, stop_id, _israel_time(at))
 
+    def search_routes(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Search the official national route catalogue without passenger location data."""
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        normalized = " ".join(query.strip().split())
+        if not normalized or limit <= 0:
+            return []
+        terms = normalized.split(" ")
+        clauses: list[str] = []
+        parameters: list[Any] = []
+        for term in terms:
+            pattern = f"%{_escape_like(term)}%"
+            clauses.append(
+                "(COALESCE(r.short_name, '') LIKE ? ESCAPE '\\' "
+                "OR COALESCE(r.long_name, '') LIKE ? ESCAPE '\\' "
+                "OR COALESCE(a.name, '') LIKE ? ESCAPE '\\')"
+            )
+            parameters.extend((pattern, pattern, pattern))
+        escaped_query = _escape_like(normalized)
+        parameters.extend(
+            (
+                normalized,
+                f"{escaped_query}%",
+                f"{escaped_query}%",
+                f"{escaped_query}%",
+                limit,
+            )
+        )
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT r.route_id, r.short_name, r.long_name, r.route_type, r.color,
+                       a.agency_id, a.name AS agency_name,
+                       (
+                         SELECT GROUP_CONCAT(headsign, '|||')
+                         FROM (
+                           SELECT DISTINCT t2.headsign AS headsign
+                           FROM trips t2
+                           WHERE t2.route_id = r.route_id
+                             AND t2.headsign IS NOT NULL
+                             AND TRIM(t2.headsign) <> ''
+                           ORDER BY t2.headsign
+                           LIMIT 4
+                         )
+                       ) AS headsigns
+                FROM routes r
+                LEFT JOIN agencies a ON a.agency_id = r.agency_id
+                WHERE {' AND '.join(clauses)}
+                ORDER BY
+                  CASE
+                    WHEN r.short_name = ? THEN 0
+                    WHEN r.short_name LIKE ? ESCAPE '\\' THEN 1
+                    WHEN r.long_name LIKE ? ESCAPE '\\' THEN 2
+                    WHEN a.name LIKE ? ESCAPE '\\' THEN 3
+                    ELSE 4
+                  END,
+                  LENGTH(COALESCE(NULLIF(r.short_name, ''), r.long_name, '')),
+                  COALESCE(NULLIF(r.short_name, ''), r.long_name, ''),
+                  a.name,
+                  r.route_id
+                LIMIT ?
+                """,
+                tuple(parameters),
+            ).fetchall()
+        return [_map_route(row) for row in rows]
+
+    def route_detail(self, route_id: str) -> dict[str, Any] | None:
+        """Return bounded official metadata for one route, even before evidence exists."""
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT r.route_id, r.short_name, r.long_name, r.route_type, r.color,
+                       a.agency_id, a.name AS agency_name,
+                       (
+                         SELECT GROUP_CONCAT(headsign, '|||')
+                         FROM (
+                           SELECT DISTINCT t2.headsign AS headsign
+                           FROM trips t2
+                           WHERE t2.route_id = r.route_id
+                             AND t2.headsign IS NOT NULL
+                             AND TRIM(t2.headsign) <> ''
+                           ORDER BY t2.headsign
+                           LIMIT 4
+                         )
+                       ) AS headsigns
+                FROM routes r
+                LEFT JOIN agencies a ON a.agency_id = r.agency_id
+                WHERE r.route_id = ?
+                """,
+                (route_id,),
+            ).fetchone()
+        return _map_route(row) if row is not None else None
+
     def monitoring_refs(self, point_ids: Iterable[str]) -> dict[str, str]:
         parsed = {
             point_id: _stop_id_from_point(point_id)
@@ -804,6 +899,31 @@ def _map_arrival(
     if platform := _platform_from_description(row["description"]):
         arrival["platform"] = platform
     return arrival
+
+
+def _map_route(row: sqlite3.Row) -> dict[str, Any]:
+    mode = _mode_for_route_type(row["route_type"])
+    line_label = row["short_name"] or ("רכבת" if mode == "rail" else row["long_name"] or "—")
+    color = row["color"]
+    result: dict[str, Any] = {
+        "routeId": row["route_id"],
+        "lineLabel": line_label,
+        "operatorId": row["agency_id"] or "unknown",
+        "operatorName": row["agency_name"] or "מפעיל לא צוין",
+        "mode": mode,
+        "destinations": [
+            value for value in (row["headsigns"] or "").split("|||") if value
+        ],
+    }
+    if row["long_name"]:
+        result["longName"] = row["long_name"]
+    if color and re.fullmatch(r"[0-9A-Fa-f]{6}", color):
+        result["color"] = f"#{color.upper()}"
+    return result
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _select_diverse_stops(

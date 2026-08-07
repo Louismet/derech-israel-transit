@@ -19,6 +19,7 @@ import type {
   ReportConfirmationReceipt,
   ReportConfirmationSubmission,
   ReportSubmission,
+  RouteSearchResponse,
   SourceCapability,
 } from '@derech/contracts';
 import { fetch } from 'expo/fetch';
@@ -31,6 +32,7 @@ import {
   fixturePlanFor,
   fixturePlaces,
   fixtureReliabilityFor,
+  fixtureRouteSearch,
   fixtureSourceCapabilities,
 } from '@/data/fixtures';
 import { getReportActorToken } from '@/privacy/report-actor';
@@ -150,6 +152,13 @@ export const api = {
       headers: { 'X-Report-Actor': actorToken },
       signal,
     });
+  },
+
+  async searchRoutes(query: string, signal?: AbortSignal): Promise<RouteSearchResponse> {
+    const normalized = query.trim().replace(/\s+/g, ' ');
+    if (!API_URL) return fixtureRouteSearch(normalized);
+    const params = new URLSearchParams({ q: normalized, limit: '20' });
+    return request<RouteSearchResponse>(`/v1/routes/search?${params}`, { signal });
   },
 
   async reliability(lineId: string, signal?: AbortSignal): Promise<ReliabilitySummary> {
