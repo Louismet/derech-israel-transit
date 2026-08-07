@@ -1353,6 +1353,17 @@ def test_indexed_route_search_and_empty_reliability_are_official_not_fixture(
             ],
         },
         "byHour": [],
+        "byWeekday": [
+            {
+                "weekday": weekday,
+                "observedPercent": None,
+                "medianDelayMinutes": None,
+                "coveragePercent": 0,
+                "sampleSize": 0,
+                "measurementStatus": "learning",
+            }
+            for weekday in range(7)
+        ],
     }
     assert client.get("/v1/reliability/missing").status_code == 404
 
@@ -1765,6 +1776,15 @@ def test_real_reliability_compares_two_eligible_periods(tmp_path, monkeypatch) -
         for bucket in body["delayDistribution"]["buckets"]
         if bucket["id"] == "near_schedule"
     )["percent"] == 100
+    assert [item["weekday"] for item in body["byWeekday"]] == list(range(7))
+    assert sum(item["sampleSize"] for item in body["byWeekday"]) == 40
+    measured_weekday = next(
+        item for item in body["byWeekday"] if item["sampleSize"] > 0
+    )
+    assert measured_weekday["observedPercent"] == 100
+    assert measured_weekday["medianDelayMinutes"] == 1
+    assert measured_weekday["coveragePercent"] == 100
+    assert measured_weekday["measurementStatus"] == "eligible"
 
     operator_response = client.get("/v1/accountability/operators?mode=bus")
     operator_body = operator_response.json()

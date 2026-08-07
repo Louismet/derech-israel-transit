@@ -63,6 +63,14 @@ describe('fixture navigation planning', () => {
       0,
     )).toBe(measured.delayDistribution?.sampleSize);
     expect(measured.delayDistribution?.definition).toContain('לא תקן רשמי');
+    expect(measured.byWeekday).toHaveLength(7);
+    expect(measured.byWeekday?.reduce(
+      (total, weekday) => total + weekday.sampleSize,
+      0,
+    )).toBe(measured.sampleSize);
+    expect(measured.byWeekday?.every(
+      (weekday) => weekday.measurementStatus === 'eligible',
+    )).toBe(true);
     expect(learning).toMatchObject({
       lineId: 'route-66',
       lineLabel: '66',
@@ -73,6 +81,7 @@ describe('fixture navigation planning', () => {
       sampleSize: 0,
       measurementStatus: 'learning',
     });
+    expect(learning.byWeekday).toEqual([]);
     expect(fixtureIssuePatternsFor('route-66').patterns).toEqual([]);
     expect(fixtureIssuePatternsFor('route-480').patterns.length).toBeGreaterThan(0);
   });

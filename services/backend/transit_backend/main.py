@@ -74,7 +74,12 @@ from .models import (
     StopSearchResponse,
 )
 from .otp import OtpClient, OtpPlanError
-from .outcomes import JourneyResolution, ReliabilityAggregate, aggregate_reliability
+from .outcomes import (
+    JourneyResolution,
+    ReliabilityAggregate,
+    aggregate_reliability,
+    aggregate_reliability_by_weekday,
+)
 from .prediction_activation import ActivationPolicy, PredictionActivationStore
 from .report_store import (
     ActivePassengerReport,
@@ -778,6 +783,11 @@ def line_reliability(line_id: str = Path(min_length=1, max_length=128)) -> dict:
             route_id=line_id,
         )
         current = _route_reliability_period(current_records)
+        weekdays = aggregate_reliability_by_weekday(
+            current_records,
+            minimum_scheduled=_RELIABILITY_MINIMUM_SCHEDULED,
+            minimum_coverage=_RELIABILITY_MINIMUM_COVERAGE,
+        )
         previous = _route_reliability_period(previous_records) if previous_records else None
         comparison_eligible = bool(previous and current.eligible and previous.eligible)
         operation_metric = {
@@ -862,6 +872,19 @@ def line_reliability(line_id: str = Path(min_length=1, max_length=128)) -> dict:
                     "sampleSize": item.scheduled_count,
                 }
                 for item in current.hours
+            ],
+            "byWeekday": [
+                {
+                    "weekday": item.weekday,
+                    "observedPercent": item.observed_operation_percent,
+                    "medianDelayMinutes": round(item.median_actual_delay_seconds / 60, 1)
+                    if item.median_actual_delay_seconds is not None
+                    else None,
+                    "coveragePercent": item.evidence_coverage_percent,
+                    "sampleSize": item.scheduled_count,
+                    "measurementStatus": item.measurement_status,
+                }
+                for item in weekdays
             ],
         }
     if settings.schedule_index_enabled:
@@ -1144,7 +1167,22 @@ def _learning_reliability(route: dict) -> dict:
             ],
         },
         "byHour": [],
+        "byWeekday": _empty_weekday_reliability(),
     }
+
+
+def _empty_weekday_reliability() -> list[dict]:
+    return [
+        {
+            "weekday": weekday,
+            "observedPercent": None,
+            "medianDelayMinutes": None,
+            "coveragePercent": 0,
+            "sampleSize": 0,
+            "measurementStatus": "learning",
+        }
+        for weekday in range(7)
+    ]
 
 
 @app.get("/v1/accountability/issues")

@@ -322,6 +322,17 @@ export interface DelayDistribution {
   }>;
 }
 
+export type IsraelWeekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+export interface WeekdayReliability {
+  weekday: IsraelWeekday;
+  observedPercent: number | null;
+  medianDelayMinutes: number | null;
+  coveragePercent: number;
+  sampleSize: number;
+  measurementStatus: 'learning' | 'eligible';
+}
+
 export interface ReliabilitySummary {
   lineId: string;
   lineLabel: string;
@@ -343,6 +354,7 @@ export interface ReliabilitySummary {
     coveragePercent?: number;
     sampleSize?: number;
   }>;
+  byWeekday?: WeekdayReliability[];
 }
 
 export interface OperatorReliabilityItem {

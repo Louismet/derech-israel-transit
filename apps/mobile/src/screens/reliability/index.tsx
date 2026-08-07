@@ -31,6 +31,7 @@ import {
 import { AreaAccountability } from './area-accountability';
 import { DelayDistributionSection } from './delay-distribution-section';
 import { OperatorReliabilitySection } from './operator-reliability-section';
+import { WeekdayReliabilitySection } from './weekday-reliability-section';
 
 export function ReliabilityScreen() {
   const params = useLocalSearchParams<{ routeId?: string }>();
@@ -287,6 +288,8 @@ export function ReliabilityScreen() {
           ) : null}
 
           <DelayDistributionSection distribution={data.delayDistribution} />
+
+          <WeekdayReliabilitySection weekdays={data.byWeekday} />
 
           {data.byHour.length ? (
             <SectionCard title="מה קורה בשעות העומס?" eyebrow="אחוז נסיעות שנצפו">

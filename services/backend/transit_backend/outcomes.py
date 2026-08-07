@@ -112,6 +112,44 @@ class ReliabilityAggregate:
     measurement_status: str
 
 
+@dataclass(frozen=True)
+class WeekdayReliabilityAggregate:
+    route_id: str
+    route_label: str
+    operator_id: str
+    operator_name: str
+    mode: str
+    weekday: int
+    scheduled_count: int
+    resolved_count: int
+    unknown_count: int
+    conflicting_count: int
+    operated_count: int
+    official_cancelled_count: int
+    likely_not_operated_count: int
+    evidence_coverage_percent: float
+    observed_operation_percent: float | None
+    median_actual_delay_seconds: int | None
+    delay_sample_count: int
+    measurement_status: str
+
+
+@dataclass(frozen=True)
+class _ReliabilityStats:
+    scheduled_count: int
+    resolved_count: int
+    unknown_count: int
+    conflicting_count: int
+    operated_count: int
+    official_cancelled_count: int
+    likely_not_operated_count: int
+    evidence_coverage_percent: float
+    observed_operation_percent: float | None
+    median_actual_delay_seconds: int | None
+    delay_sample_count: int
+    measurement_status: str
+
+
 def resolve_journey(
     evidence: JourneyEvidence,
     *,
@@ -217,21 +255,11 @@ def aggregate_reliability(
 
     aggregates = []
     for key, records in sorted(groups.items()):
-        counts = {outcome: 0 for outcome in ResolvedOutcome}
-        for record in records:
-            counts[record.outcome] += 1
-        resolved = (
-            counts[ResolvedOutcome.OPERATED]
-            + counts[ResolvedOutcome.OFFICIAL_CANCELLED]
-            + counts[ResolvedOutcome.LIKELY_NOT_OPERATED]
+        stats = _reliability_stats(
+            records,
+            minimum_scheduled=minimum_scheduled,
+            minimum_coverage=minimum_coverage,
         )
-        scheduled = len(records)
-        coverage = resolved / scheduled if scheduled else 0
-        delays = [
-            record.actual_delay_seconds
-            for record in records
-            if record.actual_delay_seconds is not None
-        ]
         aggregates.append(
             ReliabilityAggregate(
                 route_id=key[0],
@@ -240,29 +268,103 @@ def aggregate_reliability(
                 operator_name=key[3],
                 mode=key[4],
                 hour=key[5],
-                scheduled_count=scheduled,
-                resolved_count=resolved,
-                unknown_count=counts[ResolvedOutcome.INSUFFICIENT_EVIDENCE],
-                conflicting_count=counts[ResolvedOutcome.CONFLICTING],
-                operated_count=counts[ResolvedOutcome.OPERATED],
-                official_cancelled_count=counts[ResolvedOutcome.OFFICIAL_CANCELLED],
-                likely_not_operated_count=counts[ResolvedOutcome.LIKELY_NOT_OPERATED],
-                evidence_coverage_percent=round(coverage * 100, 2),
-                observed_operation_percent=(
-                    round(counts[ResolvedOutcome.OPERATED] / resolved * 100, 2)
-                    if resolved
-                    else None
-                ),
-                median_actual_delay_seconds=(round(statistics.median(delays)) if delays else None),
-                delay_sample_count=len(delays),
-                measurement_status=(
-                    "eligible"
-                    if scheduled >= minimum_scheduled and coverage >= minimum_coverage
-                    else "learning"
-                ),
+                **stats.__dict__,
             )
         )
     return tuple(aggregates)
+
+
+def aggregate_reliability_by_weekday(
+    resolutions: Iterable[JourneyResolution],
+    *,
+    minimum_scheduled: int = 30,
+    minimum_coverage: float = 0.30,
+) -> tuple[WeekdayReliabilityAggregate, ...]:
+    route_groups: dict[
+        tuple[str, str, str, str, str],
+        dict[int, list[JourneyResolution]],
+    ] = defaultdict(lambda: defaultdict(list))
+    for resolution in resolutions:
+        route_key = (
+            resolution.route_id,
+            resolution.route_label,
+            resolution.operator_id,
+            resolution.operator_name,
+            resolution.mode,
+        )
+        israel_weekday = (
+            resolution.scheduled_at.astimezone(ISRAEL_TZ).weekday() + 1
+        ) % 7
+        route_groups[route_key][israel_weekday].append(resolution)
+
+    aggregates = []
+    for route_key, weekday_groups in sorted(route_groups.items()):
+        for weekday in range(7):
+            stats = _reliability_stats(
+                weekday_groups.get(weekday, ()),
+                minimum_scheduled=minimum_scheduled,
+                minimum_coverage=minimum_coverage,
+            )
+            aggregates.append(
+                WeekdayReliabilityAggregate(
+                    route_id=route_key[0],
+                    route_label=route_key[1],
+                    operator_id=route_key[2],
+                    operator_name=route_key[3],
+                    mode=route_key[4],
+                    weekday=weekday,
+                    **stats.__dict__,
+                )
+            )
+    return tuple(aggregates)
+
+
+def _reliability_stats(
+    records: Iterable[JourneyResolution],
+    *,
+    minimum_scheduled: int,
+    minimum_coverage: float,
+) -> _ReliabilityStats:
+    items = tuple(records)
+    counts = {outcome: 0 for outcome in ResolvedOutcome}
+    for record in items:
+        counts[record.outcome] += 1
+    resolved = (
+        counts[ResolvedOutcome.OPERATED]
+        + counts[ResolvedOutcome.OFFICIAL_CANCELLED]
+        + counts[ResolvedOutcome.LIKELY_NOT_OPERATED]
+    )
+    scheduled = len(items)
+    coverage = resolved / scheduled if scheduled else 0
+    delays = [
+        record.actual_delay_seconds
+        for record in items
+        if record.actual_delay_seconds is not None
+    ]
+    return _ReliabilityStats(
+        scheduled_count=scheduled,
+        resolved_count=resolved,
+        unknown_count=counts[ResolvedOutcome.INSUFFICIENT_EVIDENCE],
+        conflicting_count=counts[ResolvedOutcome.CONFLICTING],
+        operated_count=counts[ResolvedOutcome.OPERATED],
+        official_cancelled_count=counts[ResolvedOutcome.OFFICIAL_CANCELLED],
+        likely_not_operated_count=counts[ResolvedOutcome.LIKELY_NOT_OPERATED],
+        evidence_coverage_percent=round(coverage * 100, 2),
+        observed_operation_percent=(
+            round(counts[ResolvedOutcome.OPERATED] / resolved * 100, 2)
+            if resolved
+            else None
+        ),
+        median_actual_delay_seconds=(
+            round(statistics.median(delays)) if delays else None
+        ),
+        delay_sample_count=len(delays),
+        measurement_status=(
+            "eligible"
+            if scheduled >= minimum_scheduled and coverage >= minimum_coverage
+            else "learning"
+        ),
+    )
 
 
 def _corroborated(

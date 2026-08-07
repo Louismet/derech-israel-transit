@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from transit_backend.outcomes import (
     JourneyEvidence,
@@ -7,6 +8,7 @@ from transit_backend.outcomes import (
     PassengerReportEvidence,
     ResolvedOutcome,
     aggregate_reliability,
+    aggregate_reliability_by_weekday,
     resolve_journey,
 )
 
@@ -141,3 +143,55 @@ def test_aggregates_keep_unknowns_in_coverage_denominator_and_gate_small_samples
     assert aggregate.delay_sample_count == 30
     assert aggregate.measurement_status == "eligible"
     assert aggregate_reliability(records[:2])[0].measurement_status == "learning"
+
+
+def test_weekday_aggregates_use_israel_time_and_keep_empty_days_visible() -> None:
+    israel = ZoneInfo("Asia/Jerusalem")
+    sunday_at = datetime(2026, 8, 9, 0, 30, tzinfo=israel).astimezone(UTC)
+    monday_at = datetime(2026, 8, 10, 8, 0, tzinfo=israel).astimezone(UTC)
+    operated = resolve_journey(
+        _evidence(
+            official=OfficialJourneyEvidence(
+                observation_count=1,
+                actual_delay_seconds=(120,),
+            )
+        )
+    )
+    unknown = resolve_journey(_evidence(journey_key="unknown"))
+    records = [
+        replace(
+            operated,
+            journey_key=f"sunday-operated-{index}",
+            scheduled_at=sunday_at,
+        )
+        for index in range(30)
+    ]
+    records += [
+        replace(
+            unknown,
+            journey_key=f"sunday-unknown-{index}",
+            scheduled_at=sunday_at,
+        )
+        for index in range(10)
+    ]
+    records += [
+        replace(
+            operated,
+            journey_key=f"monday-operated-{index}",
+            scheduled_at=monday_at,
+        )
+        for index in range(2)
+    ]
+
+    weekdays = aggregate_reliability_by_weekday(records)
+
+    assert [item.weekday for item in weekdays] == list(range(7))
+    assert weekdays[0].scheduled_count == 40
+    assert weekdays[0].evidence_coverage_percent == 75
+    assert weekdays[0].observed_operation_percent == 100
+    assert weekdays[0].median_actual_delay_seconds == 120
+    assert weekdays[0].measurement_status == "eligible"
+    assert weekdays[1].scheduled_count == 2
+    assert weekdays[1].measurement_status == "learning"
+    assert weekdays[2].scheduled_count == 0
+    assert weekdays[2].observed_operation_percent is None

@@ -620,6 +620,15 @@ export const fixtureReliability: ReliabilitySummary = {
     { hour: 17, observedPercent: 89, medianDelayMinutes: 8.2 },
     { hour: 18, observedPercent: 90, medianDelayMinutes: 7.7 },
   ],
+  byWeekday: [
+    { weekday: 0, observedPercent: 95.4, medianDelayMinutes: 3.8, coveragePercent: 97.4, sampleSize: 196, measurementStatus: 'eligible' },
+    { weekday: 1, observedPercent: 94.8, medianDelayMinutes: 4.1, coveragePercent: 96.5, sampleSize: 202, measurementStatus: 'eligible' },
+    { weekday: 2, observedPercent: 93.2, medianDelayMinutes: 5.3, coveragePercent: 96.1, sampleSize: 204, measurementStatus: 'eligible' },
+    { weekday: 3, observedPercent: 91.7, medianDelayMinutes: 6.2, coveragePercent: 95.5, sampleSize: 202, measurementStatus: 'eligible' },
+    { weekday: 4, observedPercent: 94.6, medianDelayMinutes: 4.7, coveragePercent: 96.9, sampleSize: 196, measurementStatus: 'eligible' },
+    { weekday: 5, observedPercent: 96.1, medianDelayMinutes: 3.2, coveragePercent: 97.2, sampleSize: 176, measurementStatus: 'eligible' },
+    { weekday: 6, observedPercent: 97.3, medianDelayMinutes: 2.4, coveragePercent: 94.4, sampleSize: 72, measurementStatus: 'eligible' },
+  ],
 };
 
 export function fixtureReliabilityFor(routeId: string): ReliabilitySummary {
@@ -664,6 +673,7 @@ export function fixtureReliabilityFor(routeId: string): ReliabilitySummary {
       ],
     },
     byHour: [],
+    byWeekday: [],
   };
 }
 
