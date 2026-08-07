@@ -3,6 +3,12 @@ import * as Location from 'expo-location';
 import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
+import {
+  shouldSuggestWalkingTurn,
+  updateWalkingTurnProximity,
+  walkingTurnTargetKey,
+  type WalkingTurnProximityState,
+} from '@/navigation/walking-turn-proximity';
 import { distanceToPathMeters } from '@/utils/geo';
 
 interface JourneyPosition {
@@ -24,18 +30,25 @@ function keyForPath(path?: Coordinate[]) {
   return `${path.length}:${first.latitude}:${first.longitude}:${last.latitude}:${last.longitude}`;
 }
 
-export function useJourneyCompanion(path?: Coordinate[]) {
+export function useJourneyCompanion(path?: Coordinate[], turnTarget?: Coordinate) {
   const [position, setPosition] = useState<JourneyPosition>();
   const [status, setStatus] = useState<'idle' | 'requesting' | 'watching'>('idle');
   const [message, setMessage] = useState<string>();
   const [deviation, setDeviation] = useState<DeviationState>();
+  const [turnProximity, setTurnProximity] = useState<WalkingTurnProximityState>();
   const subscription = useRef<Location.LocationSubscription | undefined>(undefined);
   const pathRef = useRef(path);
+  const turnTargetRef = useRef(turnTarget);
   const pathKey = keyForPath(path);
+  const turnTargetKey = walkingTurnTargetKey(turnTarget);
 
   useEffect(() => {
     pathRef.current = path;
   }, [path]);
+
+  useEffect(() => {
+    turnTargetRef.current = turnTarget;
+  }, [turnTarget]);
 
   function acceptPosition(location: Location.LocationObject) {
     const coordinate = {
@@ -58,6 +71,11 @@ export function useJourneyCompanion(path?: Coordinate[]) {
         : 0,
       distanceMeters: distance,
     }));
+    setTurnProximity((previous) => updateWalkingTurnProximity(
+      previous,
+      turnTargetRef.current,
+      { coordinate, accuracyMeters, observedAt: location.timestamp },
+    ));
   }
 
   async function start() {
@@ -97,6 +115,7 @@ export function useJourneyCompanion(path?: Coordinate[]) {
     subscription.current = undefined;
     setPosition(undefined);
     setDeviation(undefined);
+    setTurnProximity(undefined);
     setStatus('idle');
     setMessage('ליווי המיקום הופסק');
   }
@@ -104,6 +123,9 @@ export function useJourneyCompanion(path?: Coordinate[]) {
   useEffect(() => () => subscription.current?.remove(), []);
 
   const currentDeviation = deviation?.pathKey === pathKey ? deviation : undefined;
+  const currentTurnProximity = turnProximity?.targetKey === turnTargetKey
+    ? turnProximity
+    : undefined;
   return {
     position,
     status,
@@ -112,5 +134,7 @@ export function useJourneyCompanion(path?: Coordinate[]) {
     stop,
     deviationDistanceMeters: currentDeviation?.distanceMeters,
     deviated: (currentDeviation?.consecutiveSamples ?? 0) >= 2,
+    walkingTurnDistanceMeters: currentTurnProximity?.distanceMeters,
+    nearWalkingTurn: shouldSuggestWalkingTurn(currentTurnProximity),
   };
 }

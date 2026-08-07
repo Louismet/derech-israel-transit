@@ -11,7 +11,7 @@
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "il.derech.transit",
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "דרך משתמשת במיקום רק כדי למצוא תחנות סמוכות, לתכנן מסלול ולאמת דיווח ליד תחנה."
+        "NSLocationWhenInUseUsageDescription": "דרך משתמשת במיקום רק כדי למצוא תחנות סמוכות, לתכנן וללוות מסלול ולאמת דיווח ליד תחנה."
       }
     },
     "android": {
@@ -47,7 +47,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "דרך משתמשת במיקום רק כדי למצוא תחנות סמוכות, לתכנן מסלול ולאמת דיווח ליד תחנה."
+          "locationWhenInUsePermission": "דרך משתמשת במיקום רק כדי למצוא תחנות סמוכות, לתכנן וללוות מסלול ולאמת דיווח ליד תחנה."
         }
       ],
       "expo-notifications"

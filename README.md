@@ -282,9 +282,11 @@ The cache can include the recent route request and therefore remains device-loca
 
 ## Journey recovery
 
-An active itinerary stores only its itinerary identifier, current step and timestamps on the device, so the passenger can return after the app closes. Finishing the journey explicitly deletes that progress. Foreground location companionship is opt-in and requests `when in use` permission only after a tap. Coordinates and accuracy remain in memory, are never written to the offline cache, and are discarded when companionship stops or the screen unmounts.
+An active itinerary stores only its itinerary identifier, current leg, current walking turn and timestamps on the device, so the passenger can return after the app closes. Finishing the journey explicitly deletes that progress. Foreground location companionship is opt-in and requests `when in use` permission only after a tap. Coordinates and accuracy remain in memory, are never written to the offline cache, and are discarded when companionship stops or the screen unmounts.
 
-Where OTP supplies leg geometry, two consecutive readings with at most 100-metre reported accuracy and more than 250 metres from the current leg produce a deviation warning. The app never reroutes from one noisy reading: the passenger must confirm recalculation, which sends the current origin to the normal routing endpoint and restarts progress on the returned itinerary. Legs without geometry are disclosed as unsupported for automatic deviation detection while manual recalculation remains available.
+When OTP step coordinates are available, the location companion treats the start of the next step as the current turn target and the leg endpoint as the final target. It offers a Hebrew confirmation hint only after two distinct readings within 45 metres, each reporting at most 50 metres of accuracy. A duplicate timestamp, noisy reading, distant reading, changed target or coordinate-free restored snapshot fails closed. The passenger must still tap to advance; location never completes a turn automatically.
+
+Where OTP supplies leg geometry, two consecutive readings with at most 100-metre reported accuracy and more than 250 metres from the current leg produce a deviation warning. The app never reroutes from one noisy reading: the passenger must confirm recalculation, which sends the current origin to the normal routing endpoint and restarts progress on the returned itinerary. Legs without geometry are disclosed as unsupported for automatic deviation detection while manual recalculation remains available. Both features use Expo's foreground subscription only; the app does not request background location.
 
 ## Verification
 

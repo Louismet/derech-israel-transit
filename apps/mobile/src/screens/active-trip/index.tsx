@@ -27,6 +27,7 @@ import {
 import { selectActiveItinerary } from '@/navigation/active-itinerary-selection';
 import { validRoutePreference } from '@/navigation/route-preferences';
 import { walkingDistanceLabel, walkingStepProgress } from '@/navigation/walking-step-progress';
+import { walkingTurnTarget } from '@/navigation/walking-turn-proximity';
 import { colors, modeColors } from '@/theme/colors';
 
 export function ActiveTripScreen() {
@@ -93,7 +94,15 @@ export function ActiveTripScreen() {
   const step = Math.min(progress.currentStep, (itinerary?.legs.length ?? 1) - 1);
   const currentLeg = itinerary?.legs[Math.max(0, step)];
   const walkingProgress = walkingStepProgress(currentLeg, progress.currentWalkingStep);
-  const companion = useJourneyCompanion(currentLeg?.geometry);
+  const walkingTarget = walkingTurnTarget(currentLeg, progress.currentWalkingStep);
+  const companion = useJourneyCompanion(currentLeg?.geometry, walkingTarget);
+  const walkingActionLabel = walkingProgress?.hasNext
+    ? companion.nearWalkingTurn
+      ? 'הגעתי לפנייה — להנחיה הבאה'
+      : 'להנחיית ההליכה הבאה'
+    : walkingProgress && companion.nearWalkingTurn
+      ? 'הגעתי לסוף ההליכה — לשלב הבא'
+      : 'סימון השלב כהושלם';
 
   useEffect(() => {
     if (rerouteRequested || !freshItinerary || snapshot?.itinerary.id === freshItinerary.id) return;
@@ -247,10 +256,30 @@ export function ActiveTripScreen() {
       <SectionCard eyebrow={`שלב ${step + 1} מתוך ${itinerary.legs.length}`} title="ההנחיה הבאה">
         <RouteLeg leg={currentLeg} isLast />
         <WalkingStepGuide leg={currentLeg} stepIndex={progress.currentWalkingStep} />
+        {walkingProgress && companion.nearWalkingTurn ? (
+          <View
+            accessibilityRole="alert"
+            style={{ backgroundColor: colors.blueSoft, borderRadius: 16, borderCurve: 'continuous', padding: 13, gap: 4 }}>
+            <Text selectable style={{ color: colors.blue, fontWeight: '900', textAlign: 'right' }}>
+              {walkingProgress.hasNext ? 'נראה שהתקרבת לפנייה הבאה' : 'נראה שהתקרבת לסוף מקטע ההליכה'}
+            </Text>
+            <Text selectable style={{ color: colors.label, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+              התקבלו שתי מדידות מדויקות במרחק של כ־{walkingDistanceLabel(companion.walkingTurnDistanceMeters ?? 0)}. בדקו את הסביבה ואשרו לפני המעבר.
+            </Text>
+          </View>
+        ) : null}
+        {walkingProgress && companion.status !== 'watching' ? (
+          <PrimaryButton
+            secondary
+            disabled={companion.status === 'requesting'}
+            onPress={() => void companion.start()}>
+            {companion.status === 'requesting' ? 'מאתרים את המיקום…' : 'הפעלת רמזי פנייה לפי מיקום'}
+          </PrimaryButton>
+        ) : null}
         <TransferMarginNotice itinerary={itinerary} currentStep={step} />
         <PrimaryButton
           disabled={!walkingProgress?.hasNext && step >= itinerary.legs.length - 1}
-          accessibilityLabel={walkingProgress?.hasNext ? 'מעבר להנחיית ההליכה הבאה' : 'סימון שלב הנסיעה כהושלם'}
+          accessibilityLabel={walkingActionLabel}
           onPress={() => {
             if (walkingProgress?.hasNext) {
               progress.setCurrentWalkingStep(walkingProgress.index + 1);
@@ -258,7 +287,7 @@ export function ActiveTripScreen() {
             }
             progress.setCurrentStep(Math.min(step + 1, itinerary.legs.length - 1));
           }}>
-          {walkingProgress?.hasNext ? 'להנחיית ההליכה הבאה' : 'סימון השלב כהושלם'}
+          {walkingActionLabel}
         </PrimaryButton>
         {walkingProgress ? (
           <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
