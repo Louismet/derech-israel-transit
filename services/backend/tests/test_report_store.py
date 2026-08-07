@@ -205,6 +205,17 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
     )
     assert supported[0].independent_confirmations == 2
     assert supported[0].agreement_status == "supported"
+    summaries = store.active_evidence_for_journey_points(
+        (report.journeyPointId, "jp:2026-08-07:trip-missing:1"),
+        now=NOW,
+    )
+    assert summaries[report.journeyPointId][0].report_type == "arrived"
+    assert summaries[report.journeyPointId][0].report_count == 1
+    assert summaries[report.journeyPointId][0].supporter_count == 3
+    assert summaries[report.journeyPointId][0].disagreement_count == 0
+    assert summaries[report.journeyPointId][0].agreement_status == "supported"
+    assert summaries["jp:2026-08-07:trip-missing:1"] == ()
+    assert store.active_evidence_for_journey_points((), now=NOW) == {}
     grouped = store.evidence_for_journeys(
         ("jp:2026-08-07:trip-18", "jp:2026-08-07:trip-missing")
     )
@@ -259,6 +270,17 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
         actor_token=ACTOR_C,
         now=NOW,
     )[0].agreement_status == "disputed"
+    disputed_summary = store.active_evidence_for_journey_points(
+        (disputed_submission.journeyPointId,),
+        now=NOW,
+    )[disputed_submission.journeyPointId][0]
+    assert disputed_summary.supporter_count == 1
+    assert disputed_summary.disagreement_count == 1
+    assert disputed_summary.agreement_status == "disputed"
+    assert store.active_evidence_for_journey_points(
+        (disputed_submission.journeyPointId,),
+        now=NOW + timedelta(minutes=31),
+    )[disputed_submission.journeyPointId] == ()
 
 
 def test_strong_report_requires_attested_reporter_confirmers_and_verified_history(

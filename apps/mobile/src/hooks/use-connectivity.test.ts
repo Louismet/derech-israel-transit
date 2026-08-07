@@ -17,6 +17,15 @@ const liveArrival: Arrival = {
   sourceLabel: 'מיקום רכב ממשרד התחבורה',
   observedAt: '2026-08-07T07:58:00+03:00',
   confidence: 0.97,
+  communityEvidence: [{
+    type: 'arrived',
+    reportCount: 1,
+    supporterCount: 3,
+    disagreementCount: 0,
+    agreementStatus: 'supported',
+    occurredAt: '2026-08-07T07:57:00+03:00',
+    expiresAt: '2026-08-07T08:27:00+03:00',
+  }],
   riskAdvisory: {
     status: 'higher_risk',
     riskLevel: 'elevated',
@@ -41,5 +50,6 @@ it('removes live claims from an offline snapshot', () => {
     observedAt: undefined,
     confidence: undefined,
     riskAdvisory: undefined,
+    communityEvidence: undefined,
   });
 });

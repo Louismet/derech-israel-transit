@@ -84,6 +84,18 @@ class ActivePassengerReport:
 
 
 @dataclass(frozen=True)
+class PassengerEvidenceSummary:
+    journey_point_id: str
+    report_type: str
+    report_count: int
+    supporter_count: int
+    disagreement_count: int
+    occurred_at: datetime
+    expires_at: datetime
+    agreement_status: str
+
+
+@dataclass(frozen=True)
 class ContributorReputation:
     verified_events: int
     correct_events: int
@@ -264,6 +276,108 @@ class ReportStore:
             )
             for row in rows
         )
+
+    def active_evidence_for_journey_points(
+        self,
+        journey_point_ids: Iterable[str],
+        *,
+        now: datetime,
+    ) -> dict[str, tuple[PassengerEvidenceSummary, ...]]:
+        """Aggregate current reports without returning actor or location identifiers."""
+        point_ids = tuple(dict.fromkeys(journey_point_ids))
+        grouped: dict[str, tuple[PassengerEvidenceSummary, ...]] = {
+            point_id: () for point_id in point_ids
+        }
+        if not point_ids:
+            return grouped
+        aggregates: dict[tuple[str, str], dict[str, object]] = {}
+        with self._connect() as connection:
+            for chunk in _chunks(point_ids):
+                placeholders = ",".join("?" for _ in chunk)
+                rows = connection.execute(
+                    f"""
+                    SELECT r.journey_point_id, r.id, r.report_type, r.occurred_at,
+                           r.expires_at, r.actor_hash, c.actor_hash, c.agrees
+                    FROM reports r
+                    LEFT JOIN confirmations c ON c.report_id = r.id
+                    WHERE r.journey_point_id IN ({placeholders})
+                      AND r.expires_at > ?
+                      AND r.superseded_at IS NULL
+                      AND r.eligibility_strength IN ('eligible', 'strong')
+                    ORDER BY r.occurred_at DESC
+                    """,
+                    (*chunk, _iso(now)),
+                ).fetchall()
+                for row in rows:
+                    key = (row[0], row[2])
+                    aggregate = aggregates.setdefault(
+                        key,
+                        {
+                            "report_ids": set(),
+                            "supporters": set(),
+                            "disagreements": set(),
+                            "occurred_at": _parse_iso(row[3]),
+                            "expires_at": _parse_iso(row[4]),
+                        },
+                    )
+                    report_ids = aggregate["report_ids"]
+                    supporters = aggregate["supporters"]
+                    disagreements = aggregate["disagreements"]
+                    assert isinstance(report_ids, set)
+                    assert isinstance(supporters, set)
+                    assert isinstance(disagreements, set)
+                    report_ids.add(row[1])
+                    supporters.add(row[5])
+                    if row[6] is not None:
+                        (supporters if row[7] else disagreements).add(row[6])
+                    occurred_at = _parse_iso(row[3])
+                    expires_at = _parse_iso(row[4])
+                    aggregate["occurred_at"] = max(
+                        aggregate["occurred_at"], occurred_at
+                    )
+                    aggregate["expires_at"] = max(
+                        aggregate["expires_at"], expires_at
+                    )
+        mutable_grouped: dict[str, list[PassengerEvidenceSummary]] = {
+            point_id: [] for point_id in point_ids
+        }
+        for (point_id, report_type), aggregate in aggregates.items():
+            report_ids = aggregate["report_ids"]
+            supporters = aggregate["supporters"]
+            disagreements = aggregate["disagreements"]
+            occurred_at = aggregate["occurred_at"]
+            expires_at = aggregate["expires_at"]
+            assert isinstance(report_ids, set)
+            assert isinstance(supporters, set)
+            assert isinstance(disagreements, set)
+            assert isinstance(occurred_at, datetime)
+            assert isinstance(expires_at, datetime)
+            disagreement_count = len(disagreements)
+            agreement_status = (
+                "disputed"
+                if disagreement_count
+                else "supported"
+                if len(supporters) >= 3
+                else "awaiting"
+            )
+            mutable_grouped[point_id].append(
+                PassengerEvidenceSummary(
+                    journey_point_id=point_id,
+                    report_type=report_type,
+                    report_count=len(report_ids),
+                    supporter_count=len(supporters),
+                    disagreement_count=disagreement_count,
+                    occurred_at=occurred_at,
+                    expires_at=expires_at,
+                    agreement_status=agreement_status,
+                )
+            )
+        return {
+            point_id: tuple(
+                sorted(items, key=lambda item: (-item.supporter_count, item.report_type))
+            )
+            for point_id, items in mutable_grouped.items()
+        }
 
     def evidence_for_journey(self, journey_key: str) -> tuple[PassengerReportEvidence, ...]:
         return self.evidence_for_journeys((journey_key,)).get(journey_key, ())

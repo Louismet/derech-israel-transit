@@ -107,12 +107,22 @@ export const fixtureNearby: NearbyPoint[] = [
         minutes: 6, status: 'live', feedHealth: 'healthy',
         sourceLabel: 'מיקום רכב ממשרד התחבורה', observedAt: at(0), crowding: 'standing',
         confidence: 0.94,
+        communityEvidence: [{
+          type: 'completely_full', reportCount: 1, supporterCount: 3,
+          disagreementCount: 0, agreementStatus: 'supported',
+          occurredAt: at(-1), expiresAt: at(19),
+        }],
       },
       {
         id: 'arrival-66', journeyPointId: 'jp-66-02', routeId: 'route-66', mode: 'bus', line: '66',
         destination: 'פתח תקווה', scheduledAt: at(12), expectedAt: at(12), minutes: 12,
         status: 'scheduled_only', feedHealth: 'healthy', sourceLabel: 'לוח זמנים — אין אות חי',
         crowding: 'unknown',
+        communityEvidence: [{
+          type: 'wrong_prediction', reportCount: 1, supporterCount: 1,
+          disagreementCount: 0, agreementStatus: 'awaiting',
+          occurredAt: at(7), expiresAt: at(37),
+        }],
         riskAdvisory: {
           status: 'higher_risk', riskLevel: 'elevated',
           message: 'דפוס היסטורי מאומת מצביע על סיכון גבוה מהרגיל לנסיעה הזו. זו אינה הודעת ביטול; מומלץ לבדוק מידע חי לפני היציאה.',

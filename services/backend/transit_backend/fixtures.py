@@ -90,6 +90,17 @@ def nearby_points() -> list[dict]:
                     "observedAt": _iso(0),
                     "crowding": "standing",
                     "confidence": 0.94,
+                    "communityEvidence": [
+                        {
+                            "type": "completely_full",
+                            "reportCount": 1,
+                            "supporterCount": 3,
+                            "disagreementCount": 0,
+                            "agreementStatus": "supported",
+                            "occurredAt": _iso(-1),
+                            "expiresAt": _iso(19),
+                        }
+                    ],
                 },
                 {
                     "id": "arrival-66",
@@ -104,6 +115,17 @@ def nearby_points() -> list[dict]:
                     "feedHealth": "healthy",
                     "sourceLabel": "לוח זמנים — אין אות חי",
                     "crowding": "unknown",
+                    "communityEvidence": [
+                        {
+                            "type": "wrong_prediction",
+                            "reportCount": 1,
+                            "supporterCount": 1,
+                            "disagreementCount": 0,
+                            "agreementStatus": "awaiting",
+                            "occurredAt": _iso(7),
+                            "expiresAt": _iso(37),
+                        }
+                    ],
                 },
             ],
         },

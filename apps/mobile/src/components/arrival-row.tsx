@@ -3,10 +3,17 @@ import { Text, View } from 'react-native';
 
 import { EvidenceBadge } from '@/components/evidence-badge';
 import { ModeMark } from '@/components/mode-mark';
+import {
+  communityEvidencePresentation,
+  type CommunityEvidenceTone,
+  visibleCommunityEvidence,
+} from '@/reporting/community-evidence';
 import { colors } from '@/theme/colors';
 import { formatClock, relativeSignalTime } from '@/utils/format';
 
 export function ArrivalRow({ arrival }: { arrival: Arrival }) {
+  const communityEvidence = visibleCommunityEvidence(arrival.communityEvidence);
+
   return (
     <View style={{ gap: 9, paddingVertical: 11 }}>
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }}>
@@ -48,6 +55,74 @@ export function ArrivalRow({ arrival }: { arrival: Arrival }) {
           </Text>
         </View>
       ) : null}
+      {communityEvidence.map((notice) => {
+        const presentation = communityEvidencePresentation(notice);
+        const tone = communityEvidenceTone(presentation.tone);
+        return (
+          <View
+            accessible
+            accessibilityLabel={[
+              presentation.title,
+              presentation.statusLabel,
+              presentation.detail,
+              presentation.safetyNote,
+            ].filter(Boolean).join('. ')}
+            key={`${notice.type}:${notice.occurredAt}`}
+            style={{
+              backgroundColor: tone.backgroundColor,
+              borderColor: tone.borderColor,
+              borderRadius: 14,
+              borderWidth: 1,
+              gap: 5,
+              padding: 10,
+            }}
+          >
+            <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+              <Text selectable style={{ color: colors.label, flexShrink: 1, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
+                {presentation.title}
+              </Text>
+              <View style={{ backgroundColor: tone.badgeBackground, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+                <Text selectable style={{ color: tone.foreground, fontSize: 10, fontWeight: '800', textAlign: 'right' }}>
+                  {presentation.statusLabel}
+                </Text>
+              </View>
+            </View>
+            <Text selectable style={{ color: colors.label, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+              {presentation.detail}
+            </Text>
+            {presentation.safetyNote ? (
+              <Text selectable style={{ color: tone.foreground, fontSize: 11, fontWeight: '700', lineHeight: 17, textAlign: 'right' }}>
+                {presentation.safetyNote}
+              </Text>
+            ) : null}
+          </View>
+        );
+      })}
     </View>
   );
+}
+
+function communityEvidenceTone(tone: CommunityEvidenceTone) {
+  if (tone === 'supported') {
+    return {
+      foreground: colors.primary,
+      backgroundColor: colors.primarySoft,
+      badgeBackground: colors.white,
+      borderColor: '#B9D7CA',
+    };
+  }
+  if (tone === 'disputed') {
+    return {
+      foreground: colors.amber,
+      backgroundColor: colors.amberSoft,
+      badgeBackground: colors.white,
+      borderColor: '#E6C681',
+    };
+  }
+  return {
+    foreground: colors.blue,
+    backgroundColor: colors.blueSoft,
+    badgeBackground: colors.white,
+    borderColor: '#B8CCE4',
+  };
 }

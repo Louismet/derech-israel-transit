@@ -30,7 +30,11 @@ from transit_backend.models import (
 from transit_backend.otp import OtpClient, OtpPlanError
 from transit_backend.outcomes import JourneyEvidence, OfficialJourneyEvidence, resolve_journey
 from transit_backend.prediction_activation import OperationRiskAdvisory
-from transit_backend.report_store import ReportIssueEvidence, ReportStore
+from transit_backend.report_store import (
+    PassengerEvidenceSummary,
+    ReportIssueEvidence,
+    ReportStore,
+)
 from transit_backend.schedule_index import INDEX_FILE, JourneyPointContext
 from transit_backend.siri import SiriLiveResult, SiriStopVisit
 
@@ -673,6 +677,72 @@ def test_prediction_advisory_overlay_is_supplemental_and_never_relabels_live(
     assert "riskAdvisory" not in result[0]["arrivals"][0]
     assert result[0]["arrivals"][1]["status"] == "scheduled_only"
     assert result[0]["arrivals"][1]["riskAdvisory"]["status"] == "higher_risk"
+
+
+def test_current_passenger_evidence_is_separate_bounded_and_conservative(
+    monkeypatch,
+) -> None:
+    now = datetime.now(UTC)
+
+    def summary(point_id, report_type, supporters, status="supported", disagreements=0):
+        return PassengerEvidenceSummary(
+            journey_point_id=point_id,
+            report_type=report_type,
+            report_count=1,
+            supporter_count=supporters,
+            disagreement_count=disagreements,
+            occurred_at=now,
+            expires_at=now + timedelta(minutes=20),
+            agreement_status=status,
+        )
+
+    class EvidenceStore:
+        def active_evidence_for_journey_points(self, point_ids, *, now):
+            del now
+            assert tuple(point_ids) == (
+                "jp-confirmed",
+                "jp-live",
+                "jp-conflict",
+                "jp-full",
+            )
+            return {
+                "jp-confirmed": (summary("jp-confirmed", "arrived", 3),),
+                "jp-live": (summary("jp-live", "arrived", 3),),
+                "jp-conflict": (
+                    summary("jp-conflict", "arrived", 3),
+                    summary("jp-conflict", "did_not_arrive", 1, "awaiting"),
+                ),
+                "jp-full": (summary("jp-full", "completely_full", 3),),
+            }
+
+    points = [{
+        "id": "stop-1",
+        "arrivals": [
+            {"journeyPointId": "jp-confirmed", "status": "scheduled_only"},
+            {"journeyPointId": "jp-live", "status": "live"},
+            {"journeyPointId": "jp-conflict", "status": "scheduled_only"},
+            {"journeyPointId": "jp-full", "status": "scheduled_only"},
+        ],
+    }]
+    monkeypatch.setattr(main_module, "report_store", EvidenceStore())
+
+    result = main_module._overlay_passenger_evidence(points)
+    arrivals = result[0]["arrivals"]
+
+    assert arrivals[0]["status"] == "confirmed"
+    assert arrivals[0]["communityEvidence"][0]["supporterCount"] == 3
+    assert arrivals[1]["status"] == "live"
+    assert arrivals[2]["status"] == "scheduled_only"
+    assert {item["agreementStatus"] for item in arrivals[2]["communityEvidence"]} == {
+        "disputed"
+    }
+    assert arrivals[3]["status"] == "scheduled_only"
+    assert arrivals[3]["communityEvidence"][0]["type"] == "completely_full"
+    serialized = json.dumps(result)
+    assert "actor" not in serialized
+    assert "latitude" not in serialized
+    assert "longitude" not in serialized
+    assert "likely_not_arriving" not in serialized
 
 
 def test_enabled_but_unconfigured_siri_never_fakes_live_data(monkeypatch) -> None:

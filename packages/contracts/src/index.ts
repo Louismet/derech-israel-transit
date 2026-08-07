@@ -43,6 +43,16 @@ export interface OperationRiskAdvisory {
   routeEvidenceCount: number;
 }
 
+export interface PassengerEvidenceNotice {
+  type: ReportType;
+  reportCount: number;
+  supporterCount: number;
+  disagreementCount: number;
+  agreementStatus: 'awaiting' | 'supported' | 'disputed';
+  occurredAt: string;
+  expiresAt: string;
+}
+
 export type ReportType =
   | 'arrived'
   | 'did_not_arrive'
@@ -118,6 +128,7 @@ export interface Arrival {
   crowding?: 'unknown' | 'seats' | 'standing' | 'full';
   confidence?: number;
   riskAdvisory?: OperationRiskAdvisory;
+  communityEvidence?: PassengerEvidenceNotice[];
 }
 
 export interface NearbyPoint extends PlaceSummary {

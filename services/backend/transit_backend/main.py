@@ -317,7 +317,8 @@ async def nearby(
             index = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE)
             points = index.nearby(latitude, longitude, radius_meters)
             live_points = await _overlay_live_points(index, points)
-            return _overlay_prediction_advisories(live_points)
+            passenger_points = _overlay_passenger_evidence(live_points)
+            return _overlay_prediction_advisories(passenger_points)
         except ScheduleIndexError as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
     return nearby_points()
@@ -359,7 +360,8 @@ async def arrivals(point_id: str) -> list[dict]:
             scheduled = index.arrivals(point_id)
             point = {"id": point_id, "arrivals": scheduled}
             live_points = await _overlay_live_points(index, [point])
-            return _overlay_prediction_advisories(live_points)[0]["arrivals"]
+            passenger_points = _overlay_passenger_evidence(live_points)
+            return _overlay_prediction_advisories(passenger_points)[0]["arrivals"]
         except ScheduleIndexError as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
     for point in nearby_points():
@@ -389,7 +391,8 @@ async def journey_point(
                 )
             point = {**detail["point"], "arrivals": [detail["arrival"]]}
             live_points = await _overlay_live_points(index, [point])
-            resolved = _overlay_prediction_advisories(live_points)[0]
+            passenger_points = _overlay_passenger_evidence(live_points)
+            resolved = _overlay_prediction_advisories(passenger_points)[0]
             return {"point": detail["point"], "arrival": resolved["arrivals"][0]}
         except ScheduleIndexError as error:
             raise HTTPException(
@@ -905,6 +908,69 @@ def _overlay_prediction_advisories(points: list[dict]) -> list[dict]:
                 advisory = None
             if advisory is not None:
                 arrival["riskAdvisory"] = advisory.as_api()
+    return points
+
+
+def _overlay_passenger_evidence(points: list[dict]) -> list[dict]:
+    if report_store is None or not points:
+        return points
+    arrivals = [
+        arrival
+        for point in points
+        for arrival in point.get("arrivals", [])
+        if isinstance(arrival.get("journeyPointId"), str)
+    ]
+    if not arrivals:
+        return points
+    try:
+        evidence_by_point = report_store.active_evidence_for_journey_points(
+            (arrival["journeyPointId"] for arrival in arrivals),
+            now=datetime.now(UTC),
+        )
+    except Exception:
+        LOGGER.exception("passenger_evidence_overlay_failed")
+        return points
+    for arrival in arrivals:
+        summaries = evidence_by_point.get(arrival["journeyPointId"], ())
+        active_types = {summary.report_type for summary in summaries}
+        conflicting_types: set[str] = set()
+        if "arrived" in active_types and "did_not_arrive" in active_types:
+            conflicting_types.update(("arrived", "did_not_arrive"))
+        if "arrived" in active_types and "passed_without_stopping" in active_types:
+            conflicting_types.update(("arrived", "passed_without_stopping"))
+        notices = [
+            {
+                "type": summary.report_type,
+                "reportCount": summary.report_count,
+                "supporterCount": summary.supporter_count,
+                "disagreementCount": summary.disagreement_count,
+                "agreementStatus": (
+                    "disputed"
+                    if summary.report_type in conflicting_types
+                    else summary.agreement_status
+                ),
+                "occurredAt": summary.occurred_at.isoformat(),
+                "expiresAt": summary.expires_at.isoformat(),
+            }
+            for summary in summaries
+        ]
+        if notices:
+            arrival["communityEvidence"] = notices
+        confirmed_arrival = next(
+            (
+                notice
+                for notice in notices
+                if notice["type"] == "arrived"
+                and notice["agreementStatus"] == "supported"
+            ),
+            None,
+        )
+        if confirmed_arrival and arrival.get("status") in {
+            "scheduled_only",
+            "data_unavailable",
+            "learning",
+        }:
+            arrival["status"] = "confirmed"
     return points
 
 
