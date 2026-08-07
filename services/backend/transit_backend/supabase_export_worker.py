@@ -6,6 +6,7 @@ from dataclasses import asdict
 from .accountability import OutcomeStore
 from .config import get_settings
 from .coordination_monitoring import CoordinationMonitoringStore
+from .gtfs_history import GTFS_HISTORY_INDEX_FILE, GtfsHistoryStore
 from .prediction_activation import PredictionActivationStore
 from .prediction_shadow import PredictionAuditStore
 from .report_store import ReportStore
@@ -44,6 +45,10 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
         if settings.schedule_index_enabled and schedule_index_path.exists()
         else None
     )
+    gtfs_history_path = settings.gtfs_data_dir / GTFS_HISTORY_INDEX_FILE
+    gtfs_history_store = (
+        GtfsHistoryStore(gtfs_history_path) if gtfs_history_path.exists() else None
+    )
     prediction_audit_store = (
         PredictionAuditStore(settings.prediction_audit_path)
         if settings.prediction_audit_path.exists()
@@ -66,6 +71,7 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
                 client,
                 report_store=report_store,
                 schedule_index=schedule_index,
+                gtfs_history_store=gtfs_history_store,
                 prediction_audit_store=prediction_audit_store,
                 prediction_activation_store=prediction_activation_store,
                 coordination_monitoring_store=coordination_monitoring_store,

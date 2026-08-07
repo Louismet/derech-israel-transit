@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -22,6 +23,8 @@ METADATA_FILE = "gtfs-metadata.json"
 TRIP_ID_ARCHIVE = "TripIdToDate.zip"
 TRIP_ID_METADATA_FILE = "trip-id-metadata.json"
 TRIP_ID_FILENAME = "TripIdToDate.txt"
+GTFS_HISTORY_MANIFEST_FILE = "gtfs-history.json"
+ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
 TRIP_ID_REQUIRED_HEADERS = {
     "LineDetailRecordId",
     "Direction",
@@ -65,6 +68,7 @@ async def sync_gtfs(
     data_dir: str | Path,
     *,
     client: httpx.AsyncClient | None = None,
+    observed_at: datetime | None = None,
 ) -> FeedArtifact:
     directory = Path(data_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -75,12 +79,14 @@ async def sync_gtfs(
     headers = _conditional_headers(previous)
     owns_client = client is None
     http = client or httpx.AsyncClient(follow_redirects=True, timeout=180)
+    observed = _aware_utc(observed_at or datetime.now(UTC))
 
     try:
         async with http.stream("GET", source_url, headers=headers) as response:
             if response.status_code == httpx.codes.NOT_MODIFIED:
                 if not current_path.exists() or not previous:
                     raise RuntimeError("GTFS source returned 304 but the local artifact is missing")
+                _record_gtfs_observation(directory, previous, observed)
                 return _artifact_from_existing(current_path, previous)
             response.raise_for_status()
             sha256 = hashlib.sha256()
@@ -93,11 +99,12 @@ async def sync_gtfs(
 
             summary = inspect_gtfs(partial_path)
             digest = sha256.hexdigest()
-            fetched_at = datetime.now(UTC).isoformat()
+            fetched_at = observed.isoformat()
             changed = digest != previous.get("sha256")
 
+            archived_previous = None
             if changed:
-                _archive_previous(current_path, directory, previous)
+                archived_previous = _archive_previous(current_path, directory, previous)
                 os.replace(partial_path, current_path)
             else:
                 partial_path.unlink(missing_ok=True)
@@ -112,6 +119,13 @@ async def sync_gtfs(
                 "summary": asdict(summary),
             }
             _write_metadata(metadata_path, metadata)
+            _record_gtfs_observation(
+                directory,
+                metadata,
+                observed,
+                previous_sha256=previous.get("sha256"),
+                archived_previous=archived_previous,
+            )
             return FeedArtifact(
                 path=current_path,
                 changed=changed,
@@ -275,16 +289,72 @@ def _archive_previous(
     metadata: dict[str, Any],
     *,
     prefix: str = "gtfs",
-) -> None:
+) -> Path | None:
     if not current_path.exists() or not metadata.get("sha256"):
-        return
+        return None
     archive_dir = directory / "archive"
     archive_dir.mkdir(exist_ok=True)
-    archived = archive_dir / f"{prefix}-{str(metadata['sha256'])[:16]}.zip"
+    archived = archive_dir / f"{prefix}-{metadata['sha256']}.zip"
     if archived.exists():
         current_path.unlink()
     else:
         os.replace(current_path, archived)
+    return archived
+
+
+def _record_gtfs_observation(
+    directory: Path,
+    metadata: dict[str, Any],
+    observed_at: datetime,
+    *,
+    previous_sha256: object = None,
+    archived_previous: Path | None = None,
+) -> None:
+    sha256 = str(metadata.get("sha256") or "")
+    if len(sha256) != 64:
+        raise RuntimeError("GTFS history requires a full SHA-256 digest")
+    manifest_path = directory / GTFS_HISTORY_MANIFEST_FILE
+    manifest = read_gtfs_history_manifest(directory)
+    versions = dict(manifest.get("versions") or {})
+    previous_digest = str(previous_sha256 or "")
+    if archived_previous is not None and previous_digest in versions:
+        versions[previous_digest] = {
+            **versions[previous_digest],
+            "artifact": archived_previous.relative_to(directory).as_posix(),
+        }
+    observed_iso = _aware_utc(observed_at).isoformat()
+    existing = versions.get(sha256) or {}
+    versions[sha256] = {
+        "sha256": sha256,
+        "sizeBytes": metadata.get("size_bytes"),
+        "firstSeenAt": existing.get("firstSeenAt") or observed_iso,
+        "lastSeenAt": observed_iso,
+        "artifact": CURRENT_ARCHIVE,
+        "sourceUrl": metadata.get("source_url"),
+        "summary": metadata.get("summary"),
+    }
+    service_date = _aware_utc(observed_at).astimezone(ISRAEL_TZ).date().isoformat()
+    observations = [
+        item
+        for item in manifest.get("observations") or []
+        if isinstance(item, dict) and item.get("serviceDate") != service_date
+    ]
+    observations.append(
+        {
+            "serviceDate": service_date,
+            "observedAt": observed_iso,
+            "sha256": sha256,
+        }
+    )
+    observations.sort(key=lambda item: item["serviceDate"])
+    _write_metadata(
+        manifest_path,
+        {
+            "schemaVersion": 1,
+            "versions": versions,
+            "observations": observations,
+        },
+    )
 
 
 def _load_metadata(path: Path) -> dict[str, Any]:
@@ -298,6 +368,19 @@ def read_gtfs_metadata(data_dir: str | Path) -> dict[str, Any]:
     if not (directory / CURRENT_ARCHIVE).exists():
         return {}
     return _load_metadata(directory / METADATA_FILE)
+
+
+def read_gtfs_history_manifest(data_dir: str | Path) -> dict[str, Any]:
+    path = Path(data_dir) / GTFS_HISTORY_MANIFEST_FILE
+    if not path.exists():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(value, dict) or value.get("schemaVersion") != 1:
+        return {}
+    return value
 
 
 def read_trip_id_metadata(data_dir: str | Path) -> dict[str, Any]:
@@ -330,6 +413,12 @@ def _write_metadata(path: Path, metadata: dict[str, Any]) -> None:
         encoding="utf-8",
     )
     os.replace(temporary, path)
+
+
+def _aware_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 def main() -> None:

@@ -346,6 +346,15 @@ def test_counts_exact_scheduled_stop_calls_with_exceptions_and_overnight_service
         datetime.fromisoformat("2026-08-10T01:20:00+03:00"),
         (("bus", "near", 0),),
     ) == {("bus", "near", 0): 1}
+    assert index.all_scheduled_stop_call_counts(
+        datetime.fromisoformat("2026-08-10T00:00:00+03:00"),
+        datetime.fromisoformat("2026-08-11T00:00:00+03:00"),
+    ) == {
+        ("bus", "near", 0): 2,
+        ("bus", "far", 0): 1,
+        ("rail", "station", 0): 1,
+        ("tram", "near", 0): 1,
+    }
     assert index.scheduled_stop_call_counts(
         datetime.fromisoformat("2026-08-17T08:00:00+03:00"),
         datetime.fromisoformat("2026-08-17T08:30:00+03:00"),
@@ -394,6 +403,11 @@ def test_counts_exact_scheduled_stop_calls_with_exceptions_and_overnight_service
             datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
             datetime.fromisoformat("2026-08-10T08:30:00+03:00"),
             (("bus", "near", 0),),
+        )
+    with pytest.raises(ScheduleIndexError, match="24 hours"):
+        index.all_scheduled_stop_call_counts(
+            datetime.fromisoformat("2026-08-10T00:00:00+03:00"),
+            datetime.fromisoformat("2026-08-11T00:01:00+03:00"),
         )
 
 

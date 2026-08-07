@@ -42,6 +42,12 @@ from .google_places import (
     PlaceSearchError,
     PlaceSearchRateLimitError,
 )
+from .gtfs_history import (
+    GTFS_HISTORY_INDEX_FILE,
+    GtfsHistoryError,
+    GtfsHistoryStore,
+    completed_service_day_window,
+)
 from .issue_patterns import (
     aggregate_area_patterns,
     aggregate_issue_patterns,
@@ -1335,8 +1341,8 @@ def accountability_issues(
     limit: int = Query(default=30, ge=1, le=100),
 ) -> dict:
     store = report_store
-    end = datetime.now(UTC)
-    start = end - timedelta(days=days)
+    generated_at = datetime.now(UTC)
+    start, end = completed_service_day_window(days, now=generated_at)
     evidence = (
         store.issue_evidence(
             start,
@@ -1361,21 +1367,46 @@ def accountability_issues(
         else {}
     )
     scheduled_counts = None
-    if scopes and settings.schedule_index_enabled:
+    scheduled_source = None
+    history_covered_days = 0
+    history_total_days = days
+    history_coverage_percent = 0.0
+    history_version_count = 0
+    if scopes:
+        try:
+            history = GtfsHistoryStore(
+                settings.gtfs_data_dir / GTFS_HISTORY_INDEX_FILE
+            ).stop_call_counts(start, end, scopes)
+            history_covered_days = history.covered_days
+            history_total_days = history.total_days
+            history_coverage_percent = history.coverage_percent
+            history_version_count = history.version_count
+            if history.complete:
+                scheduled_counts = history.counts
+                scheduled_source = "versioned_gtfs_archive"
+        except GtfsHistoryError:
+            LOGGER.warning("issue_pattern_gtfs_history_unavailable")
+    if scheduled_counts is None and scopes and settings.schedule_index_enabled:
         try:
             scheduled_counts = ScheduleIndex(
                 settings.gtfs_data_dir / INDEX_FILE
             ).scheduled_stop_call_counts(start, end, scopes)
+            scheduled_source = "current_gtfs_reconstruction"
         except ScheduleIndexError:
             LOGGER.warning("issue_pattern_stop_call_denominator_unavailable")
     patterns = attach_participation_measurements(
         patterns,
         scheduled_counts,
         participating_counts,
+        scheduled_source=scheduled_source,
+        history_covered_days=history_covered_days,
+        history_total_days=history_total_days,
+        history_coverage_percent=history_coverage_percent,
+        history_version_count=history_version_count,
     )
     return {
-        "generatedAt": end,
-        "periodLabel": f"{days} הימים האחרונים",
+        "generatedAt": generated_at,
+        "periodLabel": f"{days} הימים המלאים האחרונים",
         "routeId": route_id,
         "directionId": direction_id,
         "available": store is not None,
@@ -1406,6 +1437,12 @@ def accountability_issues(
                 "directionLabel": item.direction_label,
                 "scheduledStopCalls": item.scheduled_stop_calls,
                 "scheduledStopCallsSource": item.scheduled_stop_calls_source,
+                "scheduleHistoryCoveredDays": item.schedule_history_covered_days,
+                "scheduleHistoryTotalDays": item.schedule_history_total_days,
+                "scheduleHistoryCoveragePercent": (
+                    item.schedule_history_coverage_percent
+                ),
+                "scheduleHistoryVersionCount": item.schedule_history_version_count,
                 "participatingStopCalls": item.participating_stop_calls,
                 "participationCoveragePercent": item.participation_coverage_percent,
                 "corroboratedIncidentPercentOfParticipatingCalls": (

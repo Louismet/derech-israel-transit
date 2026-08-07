@@ -133,10 +133,31 @@ def test_participation_measurement_gates_the_incident_percentage() -> None:
         (pattern,),
         {scope: 100},
         {scope: 30},
+        scheduled_source="versioned_gtfs_archive",
+        history_covered_days=28,
+        history_total_days=28,
+        history_coverage_percent=100,
+        history_version_count=2,
     )[0]
     assert eligible.participation_coverage_percent == 30
     assert eligible.corroborated_incident_percent_of_participating_calls == 10
     assert eligible.rate_measurement_status == "eligible"
+    assert eligible.scheduled_stop_calls_source == "versioned_gtfs_archive"
+    assert eligible.schedule_history_covered_days == 28
+    assert eligible.schedule_history_version_count == 2
+
+    reconstruction = attach_participation_measurements(
+        (pattern,),
+        {scope: 100},
+        {scope: 30},
+        scheduled_source="current_gtfs_reconstruction",
+        history_covered_days=27,
+        history_total_days=28,
+        history_coverage_percent=96.4,
+        history_version_count=2,
+    )[0]
+    assert reconstruction.corroborated_incident_percent_of_participating_calls is None
+    assert reconstruction.rate_measurement_status == "learning"
 
 
 def test_participation_measurement_fails_closed_for_missing_or_implausible_denominator() -> None:

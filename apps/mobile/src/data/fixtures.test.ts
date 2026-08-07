@@ -122,6 +122,11 @@ describe('fixture navigation planning', () => {
       participationCoveragePercent: 25,
       corroboratedIncidentPercentOfParticipatingCalls: 14.3,
       rateMeasurementStatus: 'eligible',
+      scheduledStopCallsSource: 'versioned_gtfs_archive',
+      scheduleHistoryCoveredDays: 28,
+      scheduleHistoryTotalDays: 28,
+      scheduleHistoryCoveragePercent: 100,
+      scheduleHistoryVersionCount: 2,
     });
     expect(inboundIssues.directionId).toBe(1);
     expect(inboundIssues.patterns).toHaveLength(1);
@@ -133,6 +138,11 @@ describe('fixture navigation planning', () => {
       participationCoveragePercent: 10.7,
       corroboratedIncidentPercentOfParticipatingCalls: null,
       rateMeasurementStatus: 'learning',
+      scheduledStopCallsSource: 'current_gtfs_reconstruction',
+      scheduleHistoryCoveredDays: 20,
+      scheduleHistoryTotalDays: 28,
+      scheduleHistoryCoveragePercent: 71.4,
+      scheduleHistoryVersionCount: 2,
     });
   });
 

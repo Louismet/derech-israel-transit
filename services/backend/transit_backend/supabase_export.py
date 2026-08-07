@@ -8,6 +8,7 @@ import httpx
 
 from .accountability import OutcomeRevisionExport, OutcomeStore
 from .coordination_monitoring import CoordinationMonitoringStore
+from .gtfs_history import GtfsHistoryError, GtfsHistoryStore, completed_service_day_window
 from .issue_patterns import (
     aggregate_area_patterns,
     aggregate_issue_patterns,
@@ -98,6 +99,7 @@ def export_accountability(
     *,
     report_store: ReportStore | None = None,
     schedule_index: ScheduleIndex | None = None,
+    gtfs_history_store: GtfsHistoryStore | None = None,
     prediction_audit_store: PredictionAuditStore | None = None,
     prediction_activation_store: PredictionActivationStore | None = None,
     coordination_monitoring_store: CoordinationMonitoringStore | None = None,
@@ -145,8 +147,11 @@ def export_accountability(
 
     issue_rows: list[dict[str, Any]] = []
     if report_store is not None:
-        issue_start = instant - timedelta(days=issue_period_days)
-        issue_evidence = report_store.issue_evidence(issue_start, instant)
+        issue_start, issue_end = completed_service_day_window(
+            issue_period_days,
+            now=instant,
+        )
+        issue_evidence = report_store.issue_evidence(issue_start, issue_end)
         stop_patterns = aggregate_issue_patterns(issue_evidence)
         scopes = tuple(
             dict.fromkeys(
@@ -156,9 +161,12 @@ def export_accountability(
             )
         )
         participating_counts: dict[tuple[str, str, int], int] = {}
-        scheduled_counts: dict[tuple[str, str, int], int] | None = (
-            {} if schedule_index is not None else None
-        )
+        historical_counts: dict[tuple[str, str, int], int] = {}
+        history_complete = gtfs_history_store is not None
+        history_covered_days = 0
+        history_total_days = issue_period_days
+        history_coverage_percent = 0.0
+        history_version_count = 0
         for offset in range(0, len(scopes), 100):
             batch = scopes[offset : offset + 100]
             participating_counts.update(
@@ -168,11 +176,35 @@ def export_accountability(
                     batch,
                 )
             )
-            if schedule_index is not None and scheduled_counts is not None:
+            if gtfs_history_store is not None:
+                try:
+                    history = gtfs_history_store.stop_call_counts(
+                        issue_start,
+                        issue_end,
+                        batch,
+                    )
+                    historical_counts.update(history.counts)
+                    history_complete = history_complete and history.complete
+                    history_covered_days = history.covered_days
+                    history_total_days = history.total_days
+                    history_coverage_percent = history.coverage_percent
+                    history_version_count = history.version_count
+                except GtfsHistoryError:
+                    history_complete = False
+        scheduled_counts: dict[tuple[str, str, int], int] | None = None
+        scheduled_source = None
+        if history_complete:
+            scheduled_counts = historical_counts
+            scheduled_source = "versioned_gtfs_archive"
+        elif schedule_index is not None:
+            scheduled_counts = {}
+            scheduled_source = "current_gtfs_reconstruction"
+            for offset in range(0, len(scopes), 100):
+                batch = scopes[offset : offset + 100]
                 scheduled_counts.update(
                     schedule_index.scheduled_stop_call_counts(
                         issue_start,
-                        instant,
+                        issue_end,
                         batch,
                     )
                 )
@@ -180,12 +212,17 @@ def export_accountability(
             stop_patterns,
             scheduled_counts,
             participating_counts,
+            scheduled_source=scheduled_source,
+            history_covered_days=history_covered_days,
+            history_total_days=history_total_days,
+            history_coverage_percent=history_coverage_percent,
+            history_version_count=history_version_count,
         )
         issue_rows = [
-            _stop_pattern_payload(item, issue_start, instant)
+            _stop_pattern_payload(item, issue_start, issue_end, instant)
             for item in stop_patterns
         ] + [
-            _area_pattern_payload(item, issue_start, instant)
+            _area_pattern_payload(item, issue_start, issue_end, instant)
             for item in aggregate_area_patterns(issue_evidence)
         ]
         snapshot_date = instant.astimezone(ISRAEL_TZ).date()
@@ -319,11 +356,16 @@ def _daily_aggregate_payloads(
     ]
 
 
-def _stop_pattern_payload(item: Any, start: datetime, end: datetime) -> dict[str, Any]:
+def _stop_pattern_payload(
+    item: Any,
+    start: datetime,
+    period_end: datetime,
+    exported_at: datetime,
+) -> dict[str, Any]:
     return {
-        "snapshot_date": end.astimezone(ISRAEL_TZ).date().isoformat(),
+        "snapshot_date": exported_at.astimezone(ISRAEL_TZ).date().isoformat(),
         "period_start": start.isoformat(),
-        "period_end": end.isoformat(),
+        "period_end": period_end.isoformat(),
         "scope": "stop",
         "pattern_id": item.id,
         "report_type": item.report_type,
@@ -346,21 +388,30 @@ def _stop_pattern_payload(item: Any, start: datetime, end: datetime) -> dict[str
         "measurement_status": item.measurement_status,
         "scheduled_stop_calls": item.scheduled_stop_calls,
         "scheduled_stop_calls_source": item.scheduled_stop_calls_source,
+        "schedule_history_covered_days": item.schedule_history_covered_days,
+        "schedule_history_total_days": item.schedule_history_total_days,
+        "schedule_history_coverage_percent": item.schedule_history_coverage_percent,
+        "schedule_history_version_count": item.schedule_history_version_count,
         "participating_stop_calls": item.participating_stop_calls,
         "participation_coverage_percent": item.participation_coverage_percent,
         "corroborated_incident_percent_of_participating_calls": (
             item.corroborated_incident_percent_of_participating_calls
         ),
         "rate_measurement_status": item.rate_measurement_status,
-        "exported_at": end.isoformat(),
+        "exported_at": exported_at.isoformat(),
     }
 
 
-def _area_pattern_payload(item: Any, start: datetime, end: datetime) -> dict[str, Any]:
+def _area_pattern_payload(
+    item: Any,
+    start: datetime,
+    period_end: datetime,
+    exported_at: datetime,
+) -> dict[str, Any]:
     return {
-        "snapshot_date": end.astimezone(ISRAEL_TZ).date().isoformat(),
+        "snapshot_date": exported_at.astimezone(ISRAEL_TZ).date().isoformat(),
         "period_start": start.isoformat(),
-        "period_end": end.isoformat(),
+        "period_end": period_end.isoformat(),
         "scope": "area",
         "pattern_id": item.id,
         "report_type": item.report_type,
@@ -372,7 +423,7 @@ def _area_pattern_payload(item: Any, start: datetime, end: datetime) -> dict[str
         "affected_journeys": item.affected_journeys,
         "corroborated_incidents": item.corroborated_incidents,
         "measurement_status": item.measurement_status,
-        "exported_at": end.isoformat(),
+        "exported_at": exported_at.isoformat(),
     }
 
 

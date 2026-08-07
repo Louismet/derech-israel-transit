@@ -389,9 +389,16 @@ export function ReliabilityScreen() {
                     {pattern.peakHour === null ? '' : ` · שכיח יותר סביב ${pattern.peakHour}:00`}
                   </Text>
                   {pattern.scheduledStopCalls !== null && pattern.participationCoveragePercent !== null ? (
-                    <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right', lineHeight: 18 }}>
-                      השתתפות נוסעים: {pattern.participatingStopCalls} מתוך {pattern.scheduledStopCalls} קריאות תחנה מתוכננות ({pattern.participationCoveragePercent}%) · שחזור לפי גרסת GTFS הפעילה
-                    </Text>
+                    <View style={{ gap: 2 }}>
+                      <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right', lineHeight: 18 }}>
+                        השתתפות נוסעים: {pattern.participatingStopCalls} מתוך {pattern.scheduledStopCalls} קריאות תחנה מתוכננות ({pattern.participationCoveragePercent}%)
+                      </Text>
+                      <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right', lineHeight: 18 }}>
+                        {pattern.scheduledStopCallsSource === 'versioned_gtfs_archive'
+                          ? `מקור המכנה: ארכיון גרסאות GTFS · ${pattern.scheduleHistoryCoveredDays}/${pattern.scheduleHistoryTotalDays} ימים · ${pattern.scheduleHistoryVersionCount} גרסאות רשמיות`
+                          : `מקור המכנה: שחזור מגרסת GTFS הפעילה · הארכיון מכסה ${pattern.scheduleHistoryCoveredDays}/${pattern.scheduleHistoryTotalDays} ימים (${pattern.scheduleHistoryCoveragePercent ?? 0}%)`}
+                      </Text>
+                    </View>
                   ) : (
                     <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right', lineHeight: 18 }}>
                       מכנה קריאות התחנה הרשמי אינו זמין כרגע; לא מוצג אחוז.
@@ -404,7 +411,9 @@ export function ReliabilityScreen() {
                       </Text>
                     ) : pattern.rateMeasurementStatus === 'learning' ? (
                       <Text selectable style={{ color: colors.amber, fontSize: 12, fontWeight: '800', textAlign: 'right', lineHeight: 18 }}>
-                        אחוז האירוע עדיין בלמידה: נדרשות לפחות 30 קריאות עם השתתפות וכיסוי של 20%.
+                        {pattern.scheduledStopCallsSource === 'current_gtfs_reconstruction'
+                          ? 'אחוז האירוע עדיין בלמידה: נדרש כיסוי מלא של ארכיון גרסאות GTFS; שחזור מהגרסה הפעילה אינו מספיק לפרסום אחוז.'
+                          : 'אחוז האירוע עדיין בלמידה: נדרשות לפחות 30 קריאות עם השתתפות וכיסוי נוסעים של 20%.'}
                       </Text>
                     ) : null}
                 </View>

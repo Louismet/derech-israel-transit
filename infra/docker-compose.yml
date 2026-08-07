@@ -1,4 +1,17 @@
 services:
+  gtfs-sync-worker:
+    profiles: ["gtfs-sync"]
+    build:
+      context: ../services/backend
+    command: ["python", "-m", "transit_backend.feed_sync_worker"]
+    env_file:
+      - ../services/backend/.env
+    environment:
+      GTFS_SYNC_ENABLED: "true"
+    volumes:
+      - ../services/backend/data:/app/data
+    restart: unless-stopped
+
   api:
     build:
       context: ../services/backend
@@ -101,6 +114,7 @@ services:
       PREDICTION_AUDIT_PATH: /app/runtime/prediction-audit.sqlite3
       COORDINATION_MONITORING_PATH: /app/runtime/coordination-monitoring.sqlite3
     volumes:
+      - ../services/backend/data:/app/data:ro
       - siri-runtime:/app/runtime
     restart: unless-stopped
 

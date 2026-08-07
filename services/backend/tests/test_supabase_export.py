@@ -91,6 +91,21 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
             assert start < end
             return {scope: 100 for scope in scopes}
 
+    class History:
+        def stop_call_counts(self, start, end, scopes):
+            assert start < end
+
+            class Measurement:
+                def __init__(self):
+                    self.counts = {scope: 100 for scope in scopes}
+                    self.covered_days = 28
+                    self.total_days = 28
+                    self.coverage_percent = 100
+                    self.version_count = 2
+                    self.complete = True
+
+            return Measurement()
+
     class Activations:
         def export_activation_rows(self):
             return [{"id": "activation-1"}]
@@ -128,6 +143,7 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
         client,
         report_store=Reports(),
         schedule_index=Schedule(),
+        gtfs_history_store=History(),
         prediction_audit_store=prediction_audits,
         prediction_activation_store=Activations(),
         coordination_monitoring_store=CoordinationMonitoring(),
@@ -158,7 +174,11 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
     assert stop_pattern["direction_id"] == 1
     assert stop_pattern["direction_label"] == "מסוף מערב"
     assert stop_pattern["scheduled_stop_calls"] == 100
-    assert stop_pattern["scheduled_stop_calls_source"] == "current_gtfs_reconstruction"
+    assert stop_pattern["scheduled_stop_calls_source"] == "versioned_gtfs_archive"
+    assert stop_pattern["schedule_history_covered_days"] == 28
+    assert stop_pattern["schedule_history_total_days"] == 28
+    assert stop_pattern["schedule_history_coverage_percent"] == 100
+    assert stop_pattern["schedule_history_version_count"] == 2
     assert stop_pattern["participating_stop_calls"] == 30
     assert stop_pattern["participation_coverage_percent"] == 30
     assert stop_pattern["corroborated_incident_percent_of_participating_calls"] == 10

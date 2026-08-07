@@ -777,7 +777,7 @@ export function fixtureReliabilityFor(
 
 export const fixtureOperatorReliability: OperatorReliabilitySummary = {
   generatedAt: new Date().toISOString(),
-  periodLabel: '28 הימים האחרונים',
+  periodLabel: '28 הימים המלאים האחרונים',
   comparisonPeriodLabel: 'לעומת 28 הימים שקדמו להם',
   available: true,
   mode: null,
@@ -917,7 +917,11 @@ export const fixtureIssuePatterns: IssuePatternSummary = {
       directionId: 0,
       directionLabel: 'ירושלים — התחנה המרכזית',
       scheduledStopCalls: 140,
-      scheduledStopCallsSource: 'current_gtfs_reconstruction',
+      scheduledStopCallsSource: 'versioned_gtfs_archive',
+      scheduleHistoryCoveredDays: 28,
+      scheduleHistoryTotalDays: 28,
+      scheduleHistoryCoveragePercent: 100,
+      scheduleHistoryVersionCount: 2,
       participatingStopCalls: 35,
       participationCoveragePercent: 25,
       corroboratedIncidentPercentOfParticipatingCalls: 14.3,
@@ -945,6 +949,10 @@ export const fixtureIssuePatterns: IssuePatternSummary = {
       directionLabel: 'תל אביב — מסוף ארלוזורוב',
       scheduledStopCalls: 112,
       scheduledStopCallsSource: 'current_gtfs_reconstruction',
+      scheduleHistoryCoveredDays: 20,
+      scheduleHistoryTotalDays: 28,
+      scheduleHistoryCoveragePercent: 71.4,
+      scheduleHistoryVersionCount: 2,
       participatingStopCalls: 12,
       participationCoveragePercent: 10.7,
       corroboratedIncidentPercentOfParticipatingCalls: null,
@@ -956,7 +964,7 @@ export const fixtureIssuePatterns: IssuePatternSummary = {
 
 export const fixtureNationalIssuePatterns: IssuePatternSummary = {
   generatedAt: new Date().toISOString(),
-  periodLabel: '28 הימים האחרונים',
+  periodLabel: '28 הימים המלאים האחרונים',
   routeId: null,
   directionId: null,
   available: true,
@@ -1013,7 +1021,7 @@ export function fixtureIssuePatternsFor(
   }
   return {
     generatedAt: new Date().toISOString(),
-    periodLabel: '28 הימים האחרונים',
+    periodLabel: '28 הימים המלאים האחרונים',
     routeId,
     directionId: directionId ?? null,
     available: false,

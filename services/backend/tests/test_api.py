@@ -2005,9 +2005,28 @@ def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeyp
             assert start < end
             return {scope: 100 for scope in scopes}
 
+    class IssueHistoryStore:
+        def __init__(self, path):
+            assert path.name == "gtfs-history.sqlite3"
+
+        def stop_call_counts(self, start, end, scopes):
+            assert start < end
+
+            class Measurement:
+                def __init__(self):
+                    self.counts = {scope: 100 for scope in scopes}
+                    self.covered_days = 28
+                    self.total_days = 28
+                    self.coverage_percent = 100
+                    self.version_count = 2
+                    self.complete = True
+
+            return Measurement()
+
     monkeypatch.setattr(main_module, "report_store", IssueStore())
     monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
     monkeypatch.setattr(main_module, "ScheduleIndex", IssueScheduleIndex)
+    monkeypatch.setattr(main_module, "GtfsHistoryStore", IssueHistoryStore)
 
     response = client.get("/v1/accountability/issues?routeId=route-18&days=28")
     body = response.json()
@@ -2024,8 +2043,12 @@ def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeyp
     assert body["patterns"][0]["scheduledStopCalls"] == 100
     assert (
         body["patterns"][0]["scheduledStopCallsSource"]
-        == "current_gtfs_reconstruction"
+        == "versioned_gtfs_archive"
     )
+    assert body["patterns"][0]["scheduleHistoryCoveredDays"] == 28
+    assert body["patterns"][0]["scheduleHistoryTotalDays"] == 28
+    assert body["patterns"][0]["scheduleHistoryCoveragePercent"] == 100
+    assert body["patterns"][0]["scheduleHistoryVersionCount"] == 2
     assert body["patterns"][0]["participatingStopCalls"] == 30
     assert body["patterns"][0]["participationCoveragePercent"] == 30
     assert body["patterns"][0]["corroboratedIncidentPercentOfParticipatingCalls"] == 10

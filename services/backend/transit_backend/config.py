@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     )
     mot_trip_id_url: str = "https://gtfs.mot.gov.il/gtfsfiles/TripIdToDate.zip"
     gtfs_data_dir: Path = DEFAULT_DATA_DIR
+    gtfs_sync_enabled: bool = False
+    gtfs_sync_interval_seconds: int = Field(default=21_600, ge=3600, le=86_400)
+    gtfs_history_maximum_observations: int = Field(default=365, ge=90, le=730)
     osm_pbf_url: str = (
         "https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf"
     )

@@ -410,7 +410,11 @@ export interface IssuePattern {
   directionId: TransitDirectionId | null;
   directionLabel: string | null;
   scheduledStopCalls: number | null;
-  scheduledStopCallsSource: 'current_gtfs_reconstruction' | null;
+  scheduledStopCallsSource: 'current_gtfs_reconstruction' | 'versioned_gtfs_archive' | null;
+  scheduleHistoryCoveredDays: number;
+  scheduleHistoryTotalDays: number;
+  scheduleHistoryCoveragePercent: number | null;
+  scheduleHistoryVersionCount: number;
   participatingStopCalls: number;
   participationCoveragePercent: number | null;
   corroboratedIncidentPercentOfParticipatingCalls: number | null;

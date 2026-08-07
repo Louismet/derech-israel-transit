@@ -32,6 +32,10 @@ class IssuePattern:
     direction_label: str | None
     scheduled_stop_calls: int | None = None
     scheduled_stop_calls_source: str | None = None
+    schedule_history_covered_days: int = 0
+    schedule_history_total_days: int = 0
+    schedule_history_coverage_percent: float | None = None
+    schedule_history_version_count: int = 0
     participating_stop_calls: int = 0
     participation_coverage_percent: float | None = None
     corroborated_incident_percent_of_participating_calls: float | None = None
@@ -186,6 +190,11 @@ def attach_participation_measurements(
     *,
     minimum_participating_calls: int = 30,
     minimum_participation_coverage: float = 0.20,
+    scheduled_source: str | None = None,
+    history_covered_days: int = 0,
+    history_total_days: int = 0,
+    history_coverage_percent: float | None = None,
+    history_version_count: int = 0,
 ) -> tuple[IssuePattern, ...]:
     """Attach an honest participation denominator without implying a service failure rate."""
     measured = []
@@ -196,6 +205,9 @@ def attach_participation_measurements(
         scope = (pattern.route_id, pattern.stop_id, pattern.direction_id)
         participating = participating_counts.get(scope, 0)
         scheduled = scheduled_counts.get(scope) if scheduled_counts is not None else None
+        source = scheduled_source or (
+            "current_gtfs_reconstruction" if scheduled is not None else None
+        )
         plausible = (
             scheduled is not None
             and scheduled > 0
@@ -207,9 +219,11 @@ def attach_participation_measurements(
                 replace(
                     pattern,
                     scheduled_stop_calls=scheduled,
-                    scheduled_stop_calls_source=(
-                        "current_gtfs_reconstruction" if scheduled is not None else None
-                    ),
+                    scheduled_stop_calls_source=source,
+                    schedule_history_covered_days=history_covered_days,
+                    schedule_history_total_days=history_total_days,
+                    schedule_history_coverage_percent=history_coverage_percent,
+                    schedule_history_version_count=history_version_count,
                     participating_stop_calls=participating,
                 )
             )
@@ -218,12 +232,19 @@ def attach_participation_measurements(
         eligible = (
             participating >= minimum_participating_calls
             and participating / scheduled >= minimum_participation_coverage
+            and source == "versioned_gtfs_archive"
+            and history_total_days > 0
+            and history_covered_days == history_total_days
         )
         measured.append(
             replace(
                 pattern,
                 scheduled_stop_calls=scheduled,
-                scheduled_stop_calls_source="current_gtfs_reconstruction",
+                scheduled_stop_calls_source=source,
+                schedule_history_covered_days=history_covered_days,
+                schedule_history_total_days=history_total_days,
+                schedule_history_coverage_percent=history_coverage_percent,
+                schedule_history_version_count=history_version_count,
                 participating_stop_calls=participating,
                 participation_coverage_percent=coverage,
                 corroborated_incident_percent_of_participating_calls=(

@@ -2,16 +2,19 @@ import asyncio
 import io
 import json
 import zipfile
+from datetime import datetime
 
 import httpx
 import pytest
 
 from transit_backend.feed_sync import (
     CURRENT_ARCHIVE,
+    GTFS_HISTORY_MANIFEST_FILE,
     METADATA_FILE,
     TRIP_ID_ARCHIVE,
     TRIP_ID_METADATA_FILE,
     inspect_trip_id_map,
+    read_gtfs_history_manifest,
     sync_gtfs,
     sync_trip_id_map,
 )
@@ -58,8 +61,18 @@ def test_syncs_valid_feed_and_reuses_it_on_304(tmp_path):
 
     async def run_syncs():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            first = await sync_gtfs("https://example.test/gtfs.zip", tmp_path, client=client)
-            second = await sync_gtfs("https://example.test/gtfs.zip", tmp_path, client=client)
+            first = await sync_gtfs(
+                "https://example.test/gtfs.zip",
+                tmp_path,
+                client=client,
+                observed_at=datetime.fromisoformat("2026-08-07T08:00:00+03:00"),
+            )
+            second = await sync_gtfs(
+                "https://example.test/gtfs.zip",
+                tmp_path,
+                client=client,
+                observed_at=datetime.fromisoformat("2026-08-07T18:00:00+03:00"),
+            )
             return first, second
 
     first, second = asyncio.run(run_syncs())
@@ -70,6 +83,16 @@ def test_syncs_valid_feed_and_reuses_it_on_304(tmp_path):
     assert second.changed is False
     assert requests[1].headers["if-none-match"] == '"feed-v1"'
     assert json.loads((tmp_path / METADATA_FILE).read_text())["sha256"] == first.sha256
+    history = read_gtfs_history_manifest(tmp_path)
+    assert (tmp_path / GTFS_HISTORY_MANIFEST_FILE).exists()
+    assert history["observations"] == [
+        {
+            "serviceDate": "2026-08-07",
+            "observedAt": "2026-08-07T15:00:00+00:00",
+            "sha256": first.sha256,
+        }
+    ]
+    assert history["versions"][first.sha256]["artifact"] == CURRENT_ARCHIVE
 
 
 def test_invalid_download_never_replaces_current_feed(tmp_path):
@@ -100,14 +123,34 @@ def test_changed_feed_archives_previous_version(tmp_path):
 
     async def run_syncs():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            first = await sync_gtfs("https://example.test/gtfs.zip", tmp_path, client=client)
-            second = await sync_gtfs("https://example.test/gtfs.zip", tmp_path, client=client)
+            first = await sync_gtfs(
+                "https://example.test/gtfs.zip",
+                tmp_path,
+                client=client,
+                observed_at=datetime.fromisoformat("2026-08-07T08:00:00+03:00"),
+            )
+            second = await sync_gtfs(
+                "https://example.test/gtfs.zip",
+                tmp_path,
+                client=client,
+                observed_at=datetime.fromisoformat("2026-08-08T08:00:00+03:00"),
+            )
             return first, second
 
     first, second = asyncio.run(run_syncs())
 
     assert second.changed is True
-    assert (tmp_path / "archive" / f"gtfs-{first.sha256[:16]}.zip").exists()
+    archived = tmp_path / "archive" / f"gtfs-{first.sha256}.zip"
+    assert archived.exists()
+    history = read_gtfs_history_manifest(tmp_path)
+    assert history["versions"][first.sha256]["artifact"] == archived.relative_to(
+        tmp_path
+    ).as_posix()
+    assert history["versions"][second.sha256]["artifact"] == CURRENT_ARCHIVE
+    assert [item["serviceDate"] for item in history["observations"]] == [
+        "2026-08-07",
+        "2026-08-08",
+    ]
 
 
 def test_unchanged_200_response_does_not_replace_artifact(tmp_path):

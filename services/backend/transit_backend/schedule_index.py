@@ -1024,6 +1024,69 @@ class ScheduleIndex:
                 service_date += timedelta(days=1)
         return counts
 
+    def all_scheduled_stop_call_counts(
+        self,
+        start: datetime,
+        end: datetime,
+    ) -> dict[tuple[str, str, int], int]:
+        """Count every boardable stop call in a bounded local-day materialization window."""
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        local_start = _israel_time(start)
+        local_end = _israel_time(end)
+        if local_end <= local_start:
+            raise ScheduleIndexError("Stop-call window end must be after start")
+        if local_end - local_start > timedelta(hours=24):
+            raise ScheduleIndexError("Stop-call materialization windows may not exceed 24 hours")
+        counts: dict[tuple[str, str, int], int] = {}
+        with self._connect() as connection:
+            service_date = local_start.date() - timedelta(days=1)
+            while service_date <= local_end.date():
+                midnight = datetime.combine(service_date, time.min, tzinfo=ISRAEL_TZ)
+                start_seconds = max(0, math.floor((local_start - midnight).total_seconds()))
+                end_seconds = math.ceil((local_end - midnight).total_seconds())
+                if end_seconds > 0 and start_seconds <= 172_800:
+                    day_column = WEEKDAY_COLUMNS[service_date.weekday()]
+                    date_number = int(service_date.strftime("%Y%m%d"))
+                    rows = connection.execute(
+                        f"""
+                        SELECT t.route_id, st.stop_id, t.direction_id, COUNT(*)
+                        FROM stop_times st
+                        JOIN trips t ON t.trip_id = st.trip_id
+                        LEFT JOIN services c ON c.service_id = t.service_id
+                        WHERE st.departure_seconds >= ? AND st.departure_seconds < ?
+                          AND COALESCE(st.pickup_type, 0) = 0
+                          AND t.direction_id IN (0, 1)
+                          AND (
+                            (c.start_date <= ? AND c.end_date >= ? AND c.{day_column} = 1
+                             AND NOT EXISTS (
+                               SELECT 1 FROM service_exceptions x
+                               WHERE x.service_id = t.service_id AND x.service_date = ?
+                                 AND x.exception_type = 2
+                             ))
+                            OR EXISTS (
+                              SELECT 1 FROM service_exceptions x
+                              WHERE x.service_id = t.service_id AND x.service_date = ?
+                                AND x.exception_type = 1
+                            )
+                          )
+                        GROUP BY t.route_id, st.stop_id, t.direction_id
+                        """,
+                        (
+                            start_seconds,
+                            end_seconds,
+                            date_number,
+                            date_number,
+                            date_number,
+                            date_number,
+                        ),
+                    ).fetchall()
+                    for row in rows:
+                        scope = (row[0], row[1], row[2])
+                        counts[scope] = counts.get(scope, 0) + row[3]
+                service_date += timedelta(days=1)
+        return counts
+
     def _occurrences_for_service_date(
         self,
         connection: sqlite3.Connection,
@@ -1501,7 +1564,16 @@ def main() -> None:  # pragma: no cover - exercised through the installed comman
         data_dir,
         args.trip_id_source,
     )
-    print(json.dumps(asdict(result), ensure_ascii=False, default=str))
+    from .gtfs_history import materialize_gtfs_history
+
+    history = materialize_gtfs_history(data_dir)
+    print(
+        json.dumps(
+            {**asdict(result), "history": asdict(history)},
+            ensure_ascii=False,
+            default=str,
+        )
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover
