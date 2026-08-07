@@ -43,6 +43,9 @@ jobs:
       - name: Lint backend
         run: python -m ruff check transit_backend tests
 
+      - name: Validate release preflight CLI
+        run: python -m transit_backend.release_readiness --help
+
       - name: Test backend with coverage gate
         run: >-
           python -m pytest tests

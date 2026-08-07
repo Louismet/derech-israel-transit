@@ -1,0 +1,570 @@
+import argparse
+import json
+import os
+import re
+import sys
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlparse
+
+from cryptography.fernet import Fernet
+
+from .config import Settings
+from .feed_sync import CURRENT_ARCHIVE
+from .gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
+from .schedule_index import INDEX_FILE, INDEX_METADATA_FILE
+
+CheckStatus = Literal["pass", "fail", "manual"]
+
+MOBILE_VARIABLES = frozenset(
+    {
+        "APP_ATTEST_ENVIRONMENT",
+        "EAS_BUILD_PROJECT_ID",
+        "EXPO_PUBLIC_API_URL",
+        "EXPO_PUBLIC_APP_ATTEST_ENABLED",
+        "EXPO_PUBLIC_EAS_PROJECT_ID",
+        "EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER",
+        "GOOGLE_MAPS_ANDROID_API_KEY",
+        "GOOGLE_MAPS_IOS_API_KEY",
+    }
+)
+BACKEND_PATH_FIELDS = (
+    "gtfs_data_dir",
+    "osm_data_dir",
+    "siri_audit_path",
+    "report_store_path",
+    "device_integrity_store_path",
+    "google_application_credentials",
+    "apple_app_attest_root_certificate_path",
+    "apple_app_attest_receipt_root_certificate_path",
+    "apple_app_attest_private_key_path",
+    "coordination_monitoring_path",
+    "outcome_store_path",
+    "prediction_audit_path",
+    "alert_store_path",
+    "google_place_search_cache_path",
+)
+EVIDENCE_GATES = {
+    "siri_authorized_live": (
+        "חיבור SIRI המורשה נבדק מול נתוני אמת",
+        "צרפו מזהה לריצת smoke test מהשרת בעל ה-IP הקבוע.",
+        7,
+    ),
+    "supabase_migrations_applied": (
+        "המיגרציות והייצוא ל-Supabase אומתו",
+        "צרפו מזהה לפריסה ולריצת ייצוא שקראה בחזרה את הרשומות.",
+        30,
+    ),
+    "otp_national_graph": (
+        "גרף OTP הארצי נבנה ונבדק",
+        "צרפו מזהה לבנייה ולמסלולי בדיקה באוטובוס, רכבת ורכבת קלה.",
+        30,
+    ),
+    "google_key_restrictions": (
+        "שלושת מפתחות Google מוגבלים כראוי",
+        "אמתו הגבלת IP לשרת, package ו-SHA-1 ל-Android ו-bundle ID ל-iOS.",
+        90,
+    ),
+    "android_device_qa": (
+        "בדיקת Android ממסלול Play הושלמה",
+        "בדקו מפה, ניווט, התראות, Play Integrity, RTL וטקסט מוגדל.",
+        30,
+    ),
+    "ios_device_qa": (
+        "בדיקת iPhone דרך TestFlight הושלמה",
+        "בדקו מפה, ניווט, התראות, App Attest, RTL וטקסט מוגדל.",
+        30,
+    ),
+    "privacy_legal_review": (
+        "סקירת פרטיות ומשפט הושלמה",
+        "צרפו מזהה לאישור מדיניות המיקום, הדיווחים, השמירה והמחיקה.",
+        365,
+    ),
+}
+
+
+@dataclass(frozen=True)
+class ReadinessCheck:
+    code: str
+    status: CheckStatus
+    title: str
+    action: str
+
+
+@dataclass(frozen=True)
+class ReleaseReadiness:
+    profile: str
+    generated_at: datetime
+    checks: tuple[ReadinessCheck, ...]
+
+    @property
+    def configuration_ready(self) -> bool:
+        return not any(check.status == "fail" for check in self.checks)
+
+    @property
+    def deployment_ready(self) -> bool:
+        return all(check.status == "pass" for check in self.checks)
+
+    def to_payload(self) -> dict[str, object]:
+        return {
+            "schemaVersion": 1,
+            "profile": self.profile,
+            "generatedAt": self.generated_at.isoformat(),
+            "configurationReady": self.configuration_ready,
+            "deploymentReady": self.deployment_ready,
+            "summary": {
+                status: sum(check.status == status for check in self.checks)
+                for status in ("pass", "fail", "manual")
+            },
+            "checks": [asdict(check) for check in self.checks],
+        }
+
+
+def evaluate_beta_readiness(
+    settings: Settings,
+    *,
+    mobile_environment: Mapping[str, str] | None = None,
+    evidence_path: str | Path | None = None,
+    now: datetime | None = None,
+) -> ReleaseReadiness:
+    instant = _aware_utc(now or datetime.now(UTC))
+    mobile = mobile_environment or {}
+    checks: list[ReadinessCheck] = []
+
+    _check(
+        checks,
+        code="production_environment",
+        passed=settings.environment.strip().lower() == "production",
+        title="השרת מוגדר לסביבת production",
+        action="הגדירו ENVIRONMENT=production בפריסת הבטא.",
+    )
+    safe_origins = bool(settings.allowed_origins) and all(
+        _is_safe_origin(origin) for origin in settings.allowed_origins
+    )
+    _check(
+        checks,
+        code="secure_allowed_origins",
+        passed=safe_origins,
+        title="מקורות הדפדפן מוגבלים ל-HTTPS",
+        action="הסירו localhost, wildcard ו-HTTP מ-API_ALLOWED_ORIGINS.",
+    )
+
+    data_artifacts = (
+        settings.gtfs_data_dir / CURRENT_ARCHIVE,
+        settings.gtfs_data_dir / OTP_ARCHIVE,
+        settings.gtfs_data_dir / REPORT_FILE,
+        settings.gtfs_data_dir / INDEX_FILE,
+        settings.gtfs_data_dir / INDEX_METADATA_FILE,
+    )
+    _check(
+        checks,
+        code="national_data_artifacts",
+        passed=all(_nonempty_file(path) for path in data_artifacts),
+        title="קובצי GTFS והאינדקס הארצי מוכנים",
+        action="הריצו sync, normalize ו-build-schedule-index על נתוני המשרד העדכניים.",
+    )
+    _check(
+        checks,
+        code="routing_enabled",
+        passed=settings.otp_enabled and settings.schedule_index_enabled,
+        title="OTP ואינדקס לוחות הזמנים פעילים",
+        action="הפעילו OTP_ENABLED ו-SCHEDULE_INDEX_ENABLED רק לאחר בניית הנתונים.",
+    )
+    _check(
+        checks,
+        code="siri_configured",
+        passed=settings.siri_enabled
+        and settings.siri_configured
+        and _valid_fernet_key(settings.siri_raw_encryption_key),
+        title="SIRI מוגדר עם שמירת raw מוצפנת",
+        action="הגדירו endpoint, הרשאה ומפתח Fernet נפרד ל-SIRI.",
+    )
+    _check(
+        checks,
+        code="passenger_reporting",
+        passed=settings.reports_configured and _nonempty_file(settings.report_store_path),
+        title="דיווחי נוסעים והמאגר הפעיל מוכנים",
+        action="הפעילו דיווחים, הגדירו מפתח HMAC ואתחלו את מאגר הדיווחים.",
+    )
+    _check(
+        checks,
+        code="cross_platform_integrity",
+        passed=settings.device_integrity_mode == "shadow"
+        and settings.google_play_integrity_configured
+        and settings.apple_app_attest_configured
+        and settings.apple_app_attest_environment == "production",
+        title="Play Integrity ו-App Attest פעילים במצב shadow",
+        action="חברו את שתי הפלטפורמות והשאירו DEVICE_INTEGRITY_MODE=shadow בבטא.",
+    )
+    _check(
+        checks,
+        code="apple_risk_monitoring",
+        passed=settings.apple_app_attest_risk_configured,
+        title="ניטור סיכון App Attest מוגדר",
+        action="הגדירו Team ID, Key ID וקובץ DeviceCheck פרטי בצד השרת בלבד.",
+    )
+    _check(
+        checks,
+        code="coordination_monitoring",
+        passed=settings.coordination_monitoring_configured,
+        title="ניטור דיווחים מתואמים פעיל",
+        action="הפעילו את העובד לאחר אתחול מאגר הדיווחים ושמרו את המפתח בשרת.",
+    )
+    _check(
+        checks,
+        code="accountability_pipeline",
+        passed=settings.accountability_enabled
+        and _nonempty_file(settings.outcome_store_path)
+        and settings.supabase_export_configured,
+        title="צינור האחריות והייצוא הפרטי פעילים",
+        action="אתחלו outcomes והגדירו Supabase URL ומפתח service-role בצד השרת.",
+    )
+    _check(
+        checks,
+        code="journey_alerts",
+        passed=settings.alerts_configured
+        and _valid_fernet_key(settings.push_token_encryption_key),
+        title="התראות מסע מוגדרות עם הצפנת token",
+        action="הגדירו מפתח HMAC נפרד ומפתח Fernet נפרד להתראות.",
+    )
+    _check(
+        checks,
+        code="google_places_server",
+        passed=settings.google_place_search_configured,
+        title="חיפוש Google Places בשרת מוגדר",
+        action="הפעילו חיפוש עם מפתח שרת מוגבל ל-IP ול-Places API בלבד.",
+    )
+    _check(
+        checks,
+        code="secret_separation",
+        passed=_secrets_are_distinct(settings),
+        title="מפתחות ההצפנה וה-HMAC אינם ממוחזרים",
+        action="צרו ערך אקראי נפרד לכל שימוש; אין לשתף מפתח בין מאגרים.",
+    )
+    _check(
+        checks,
+        code="prediction_activation_off",
+        passed=not settings.prediction_activation_enabled,
+        title="אזהרות חיזוי נשארות כבויות בבטא הראשונית",
+        action="השאירו PREDICTION_ACTIVATION_ENABLED=false עד שיעברו שערי עתיד אמיתיים.",
+    )
+
+    _mobile_checks(checks, mobile)
+    evidence, evidence_error = _load_evidence(evidence_path)
+    if evidence_error:
+        checks.append(
+            ReadinessCheck(
+                code="evidence_manifest",
+                status="fail",
+                title="קובץ קבלות האימות אינו תקין",
+                action="השתמשו ב-schemaVersion 1 ואל תכניסו סודות ל-evidenceRef.",
+            )
+        )
+    for code, (title, action, maximum_age_days) in EVIDENCE_GATES.items():
+        checks.append(
+            ReadinessCheck(
+                code=code,
+                status=_evidence_status(
+                    evidence.get(code),
+                    now=instant,
+                    maximum_age=timedelta(days=maximum_age_days),
+                ),
+                title=title,
+                action=action,
+            )
+        )
+
+    return ReleaseReadiness(
+        profile="hebrew-beta",
+        generated_at=instant,
+        checks=tuple(checks),
+    )
+
+
+def load_mobile_environment(path: str | Path) -> dict[str, str]:
+    source = Path(path)
+    if not source.is_file():
+        raise ValueError("Mobile environment file does not exist")
+    values: dict[str, str] = {}
+    for line in source.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[7:].lstrip()
+        key, separator, value = stripped.partition("=")
+        key = key.strip()
+        if separator and key in MOBILE_VARIABLES:
+            values[key] = _unquote(value.strip())
+    return values
+
+
+def load_backend_settings(path: str | Path) -> Settings:
+    source = Path(path).resolve()
+    settings = Settings(_env_file=source)
+    for field in BACKEND_PATH_FIELDS:
+        value = getattr(settings, field)
+        if isinstance(value, Path) and not value.is_absolute():
+            setattr(settings, field, (source.parent / value).resolve())
+    return settings
+
+
+def render_text(result: ReleaseReadiness) -> str:
+    symbols = {"pass": "✓", "fail": "✗", "manual": "?"}
+    lines = ["בדיקת מוכנות לבטא העברית", ""]
+    for check in result.checks:
+        lines.append(f"[{symbols[check.status]}] {check.title}")
+        if check.status != "pass":
+            lines.append(f"    {check.action}")
+    payload = result.to_payload()
+    summary = payload["summary"]
+    assert isinstance(summary, dict)
+    lines.extend(
+        [
+            "",
+            f"תקין: {summary['pass']} | חסר: {summary['fail']} | אימות חיצוני: {summary['manual']}",
+            (
+                "הבטא מוכנה לפריסה."
+                if result.deployment_ready
+                else "הבטא עדיין אינה מוכנה לפריסה."
+            ),
+        ]
+    )
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_utf8_console()
+    parser = argparse.ArgumentParser(
+        description="בדיקת מוכנות בטא שאינה מדפיסה ערכי סודות",
+    )
+    parser.add_argument("--backend-env-file", type=Path)
+    parser.add_argument("--mobile-env-file", type=Path)
+    parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--json", action="store_true", dest="as_json")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="נכשל גם כאשר נשארו בדיקות חיצוניות ללא קבלה תקפה",
+    )
+    args = parser.parse_args(argv)
+
+    settings = load_backend_settings(args.backend_env_file) if args.backend_env_file else Settings()
+    mobile = {key: value for key, value in os.environ.items() if key in MOBILE_VARIABLES}
+    if args.mobile_env_file:
+        mobile.update(load_mobile_environment(args.mobile_env_file))
+    result = evaluate_beta_readiness(
+        settings,
+        mobile_environment=mobile,
+        evidence_path=args.evidence,
+    )
+    if args.as_json:
+        print(json.dumps(result.to_payload(), ensure_ascii=False, indent=2))
+    else:
+        print(render_text(result))
+    if not result.configuration_ready or (args.strict and not result.deployment_ready):
+        return 1
+    return 0
+
+
+def _mobile_checks(checks: list[ReadinessCheck], environment: Mapping[str, str]) -> None:
+    api_url = environment.get("EXPO_PUBLIC_API_URL", "").strip()
+    _check(
+        checks,
+        code="mobile_https_api",
+        passed=_is_https_url(api_url),
+        title="האפליקציה מצביעה ל-API מאובטח",
+        action="הגדירו EXPO_PUBLIC_API_URL לכתובת HTTPS של שרת הייצור.",
+    )
+    _check(
+        checks,
+        code="native_google_maps",
+        passed=all(
+            len(environment.get(name, "").strip()) >= 20
+            for name in ("GOOGLE_MAPS_ANDROID_API_KEY", "GOOGLE_MAPS_IOS_API_KEY")
+        ),
+        title="מפתחות Google Maps לשתי הפלטפורמות קיימים",
+        action="הגדירו מפתח Android ומפתח iOS נפרדים בסביבת EAS.",
+    )
+    project_number = environment.get("EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER", "").strip()
+    _check(
+        checks,
+        code="play_project_number",
+        passed=bool(re.fullmatch(r"\d{6,20}", project_number)),
+        title="מספר פרויקט Play Integrity תקין",
+        action="הגדירו את מספר הפרויקט הציבורי, לא service-account או מפתח סודי.",
+    )
+    project_id = (
+        environment.get("EXPO_PUBLIC_EAS_PROJECT_ID", "").strip()
+        or environment.get("EAS_BUILD_PROJECT_ID", "").strip()
+    )
+    _check(
+        checks,
+        code="eas_project",
+        passed=bool(
+            re.fullmatch(
+                r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-"
+                r"[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}",
+                project_id,
+            )
+        ),
+        title="האפליקציה מקושרת לפרויקט EAS",
+        action="הריצו eas init והגדירו את מזהה הפרויקט הציבורי לפיתוח מקומי.",
+    )
+    _check(
+        checks,
+        code="mobile_app_attest_production",
+        passed=environment.get("EXPO_PUBLIC_APP_ATTEST_ENABLED") == "true"
+        and environment.get("APP_ATTEST_ENVIRONMENT") == "production",
+        title="App Attest באפליקציית production פעיל",
+        action="הפעילו App Attest והשתמשו ב-production עבור TestFlight/App Store.",
+    )
+
+
+def _check(
+    checks: list[ReadinessCheck],
+    *,
+    code: str,
+    passed: bool,
+    title: str,
+    action: str,
+) -> None:
+    checks.append(
+        ReadinessCheck(
+            code=code,
+            status="pass" if passed else "fail",
+            title=title,
+            action=action,
+        )
+    )
+
+
+def _load_evidence(path: str | Path | None) -> tuple[dict[str, object], bool]:
+    if path is None:
+        return {}, False
+    source = Path(path)
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {}, True
+    if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
+        return {}, True
+    checks = payload.get("checks")
+    if not isinstance(checks, dict):
+        return {}, True
+    return {str(key): value for key, value in checks.items()}, False
+
+
+def _evidence_status(
+    value: object,
+    *,
+    now: datetime,
+    maximum_age: timedelta,
+) -> CheckStatus:
+    if not isinstance(value, dict) or value.get("status") != "passed":
+        return "manual"
+    verified_at = _parse_timestamp(value.get("verifiedAt"))
+    expires_at = _parse_timestamp(value.get("expiresAt"))
+    reference = value.get("evidenceRef")
+    if verified_at is None or not _safe_evidence_reference(reference):
+        return "manual"
+    if verified_at > now + timedelta(minutes=5) or now - verified_at > maximum_age:
+        return "manual"
+    if expires_at is not None and (expires_at < verified_at or now > expires_at):
+        return "manual"
+    return "pass"
+
+
+def _parse_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def _safe_evidence_reference(value: object) -> bool:
+    if not isinstance(value, str) or not 3 <= len(value) <= 240:
+        return False
+    lowered = value.lower()
+    if any(token in lowered for token in ("secret=", "token=", "key=", "bearer ")):
+        return False
+    parsed = urlparse(value)
+    return not parsed.query and not parsed.fragment and "@" not in value
+
+
+def _secrets_are_distinct(settings: Settings) -> bool:
+    values = [
+        settings.report_actor_hash_key,
+        settings.alert_actor_hash_key,
+        settings.siri_raw_encryption_key,
+        settings.push_token_encryption_key,
+        settings.supabase_service_role_key,
+        settings.google_maps_server_api_key,
+    ]
+    present = [value.strip() for value in values if value and value.strip()]
+    return len(present) == len(set(present))
+
+
+def _valid_fernet_key(value: str | None) -> bool:
+    if not value:
+        return False
+    try:
+        Fernet(value.encode())
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _is_safe_origin(value: str) -> bool:
+    parsed = urlparse(value)
+    return (
+        parsed.scheme == "https"
+        and bool(parsed.netloc)
+        and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
+        and "*" not in value
+        and not parsed.username
+        and not parsed.password
+    )
+
+
+def _is_https_url(value: str) -> bool:
+    parsed = urlparse(value)
+    return parsed.scheme == "https" and bool(parsed.netloc) and not parsed.username
+
+
+def _nonempty_file(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _unquote(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        return value[1:-1]
+    return value
+
+
+def _aware_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        raise ValueError("Timestamp must include a timezone")
+    return value.astimezone(UTC)
+
+
+def _configure_utf8_console() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

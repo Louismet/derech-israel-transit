@@ -23,6 +23,7 @@ tmp/
 services/backend/data/
 services/backend/secrets/
 services/backend/models/*.cbm
+docs/release-evidence.local.json
 infra/otp/graph.obj
 infra/otp/data/*.zip
 infra/otp/data/*.pbf

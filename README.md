@@ -81,6 +81,22 @@ Create and link the Expo project from `apps/mobile`, then configure the matching
 
 EAS supplies its linked project ID during a cloud build. For local native development, copy that public UUID into `EXPO_PUBLIC_EAS_PROJECT_ID`. App Attest is enabled automatically in the development environment for development/preview builds and in production for TestFlight/App Store builds. Build from `apps/mobile` with `npx eas-cli@latest build --profile development`, `--profile preview`, or `--profile production`; do not submit until the corresponding real-device integrity, maps, notifications, and Hebrew RTL checks pass.
 
+### Beta release preflight
+
+Run the fail-closed readiness check before creating a beta build:
+
+```powershell
+services/backend/.venv/Scripts/python.exe -m transit_backend.release_readiness `
+  --backend-env-file services/backend/.env `
+  --mobile-env-file apps/mobile/.env.production `
+  --evidence docs/release-evidence.local.json `
+  --strict
+```
+
+The command reports only named checks and Hebrew remediation text; it never includes environment values, keys, tokens, or file contents in text or JSON output. It verifies production-only origins, national GTFS/index artifacts, OTP/SIRI, both device-integrity platforms in `shadow`, reporting, App Attest risk monitoring, coordinated-abuse monitoring, accountability/Supabase, push encryption, Google Places, separation of private keys, and the mobile EAS/Maps/API configuration.
+
+Configuration alone is not enough. Strict mode also requires fresh external receipts for the authorized SIRI feed, applied Supabase migrations, the national OTP graph, Google key restrictions, a Play-distributed Android device test, a TestFlight iPhone test, and privacy/legal review. Copy [the evidence example](docs/release-evidence.example.json) to the ignored `docs/release-evidence.local.json` and replace it with real non-secret run or ticket references. Missing, expired, future-dated, malformed, or query-bearing references do not pass. Do not put credentials or raw passenger data in an evidence file.
+
 ## Ministry SIRI live data
 
 The live gateway implements the Ministry's SIRI-SM 2.7 SOAP/XML contract for buses and Israel Railways. It batches nearby stops, caches each stop briefly, enforces the Ministry's one-request-per-second limit, records source health separately, and only upgrades a scheduled journey to `live` when a fresh observation can be conservatively matched. A stale, missing, disabled, or failed feed becomes `data_unavailable`; it never becomes a cancellation.
