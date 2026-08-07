@@ -46,6 +46,13 @@ class Settings(BaseSettings):
     accountability_worker_interval_seconds: int = Field(default=900, ge=60, le=3600)
     accountability_revisit_hours: int = Field(default=6, ge=2, le=24)
     prediction_audit_path: Path = DEFAULT_DATA_DIR / "prediction-audit.sqlite3"
+    prediction_forecast_enabled: bool = False
+    prediction_forecast_interval_seconds: int = Field(default=10_800, ge=900, le=21_600)
+    prediction_forecast_horizon_hours: int = Field(default=24, ge=1, le=24)
+    prediction_history_days: int = Field(default=180, ge=56, le=730)
+    prediction_forecast_maximum_occurrences: int = Field(
+        default=250_000, ge=1_000, le=500_000
+    )
     prediction_activation_enabled: bool = False
     prediction_maximum_forecast_age_hours: int = Field(default=6, ge=1, le=24)
     prediction_activation_review_interval_seconds: int = Field(
@@ -113,6 +120,15 @@ class Settings(BaseSettings):
             self.prediction_activation_enabled
             and self.accountability_enabled
             and self.prediction_audit_path.exists()
+            and self.outcome_store_path.exists()
+        )
+
+    @property
+    def prediction_forecast_configured(self) -> bool:
+        return bool(
+            self.prediction_forecast_enabled
+            and self.accountability_enabled
+            and self.schedule_index_enabled
             and self.outcome_store_path.exists()
         )
 

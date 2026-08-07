@@ -1,11 +1,11 @@
 import argparse
 import json
-from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 from .accountability import OutcomeStore
 from .config import get_settings
-from .prediction_shadow import PredictionAuditStore, generate_shadow_predictions
+from .prediction_forecast import save_prediction_forecast
+from .prediction_shadow import PredictionAuditStore
 from .schedule_index import INDEX_FILE, ScheduleIndex
 
 
@@ -34,19 +34,19 @@ def main() -> None:  # pragma: no cover - exercised as an installed operations c
     occurrences = tuple(
         ScheduleIndex(index_path).journey_occurrences(args.target_start, args.target_end)
     )
-    predictions = generate_shadow_predictions(history, occurrences, cutoff=cutoff)
-    saved = PredictionAuditStore(settings.prediction_audit_path).save_predictions(predictions)
-    counts = Counter(item.risk.status for item in predictions)
+    run = save_prediction_forecast(
+        history,
+        occurrences,
+        PredictionAuditStore(settings.prediction_audit_path),
+        cutoff=cutoff,
+    )
     print(
         json.dumps(
             {
-                "targetCount": len(predictions),
-                "savedCount": saved,
-                "statusCounts": counts,
-                "maximumHistoricalRisk": max(
-                    (item.risk.probability_not_operated for item in predictions),
-                    default=None,
-                ),
+                "targetCount": run.target_count,
+                "savedCount": run.saved_count,
+                "statusCounts": run.status_counts,
+                "maximumHistoricalRisk": run.maximum_historical_risk,
                 "publicationStatus": "shadow_only",
             },
             ensure_ascii=False,

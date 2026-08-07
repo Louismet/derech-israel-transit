@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import time
 from dataclasses import dataclass
@@ -7,11 +8,15 @@ import httpx
 
 from .alert_store import AlertStore, DueJourneyAlert
 from .config import get_settings
+from .live_overlay import apply_siri_overlay
 from .prediction_activation import (
     ActivationPolicy,
     OperationRiskAdvisory,
     PredictionActivationStore,
 )
+from .schedule_index import INDEX_FILE, POINT_PREFIX, ScheduleIndex
+from .siri import SiriClient, SiriGateway
+from .siri_store import SiriAuditStore
 
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
 LOGGER = logging.getLogger("derech.push-alerts")
@@ -70,13 +75,14 @@ def deliver_due_alerts(
     now: datetime | None = None,
     prediction_store: PredictionActivationStore | None = None,
     current_statuses: dict[str, str] | None = None,
+    alerts: tuple[DueJourneyAlert, ...] | None = None,
 ) -> tuple[PushDelivery, ...]:
     instant = now or datetime.now(UTC)
-    alerts = store.due(now=instant)
+    due_alerts = alerts if alerts is not None else store.due(now=instant)
     advisories: dict[str, OperationRiskAdvisory] = {}
     if prediction_store is not None:
         statuses = current_statuses or {}
-        for alert in alerts:
+        for alert in due_alerts:
             try:
                 advisory = prediction_store.advisory_for_journey_point(
                     alert.journey_point_id,
@@ -92,7 +98,7 @@ def deliver_due_alerts(
                 advisory = None
             if advisory is not None:
                 advisories[alert.id] = advisory
-    deliveries = client.send(alerts, advisories=advisories)
+    deliveries = client.send(due_alerts, advisories=advisories)
     for delivery in deliveries:
         if delivery.accepted:
             store.mark_sent(delivery.alert_id, sent_at=instant)
@@ -103,6 +109,57 @@ def deliver_due_alerts(
                 failure_code=delivery.code or "PushRejected",
             )
     return deliveries
+
+
+async def resolve_current_statuses(
+    alerts: tuple[DueJourneyAlert, ...],
+    schedule_index: ScheduleIndex,
+    siri_gateway: SiriGateway,
+    *,
+    now: datetime,
+) -> dict[str, str]:
+    points_by_id: dict[str, dict[str, object]] = {}
+    for alert in alerts:
+        context = schedule_index.journey_point_context(alert.journey_point_id)
+        if context is None:
+            continue
+        point_id = f"{POINT_PREFIX}{context.stop_id}"
+        point = points_by_id.setdefault(
+            point_id,
+            {
+                "id": point_id,
+                "arrivals": [],
+            },
+        )
+        point["arrivals"].append(
+            {
+                "journeyPointId": alert.journey_point_id,
+                "tripRef": context.trip_id,
+                "line": context.route_label or alert.route_label,
+                "scheduledAt": context.scheduled_at.isoformat(),
+                "expectedAt": context.scheduled_at.isoformat(),
+                "status": "scheduled_only",
+                "feedHealth": "healthy",
+                "sourceLabel": "לוח זמנים רשמי",
+            }
+        )
+    if not points_by_id:
+        return {}
+    monitoring_refs = schedule_index.monitoring_refs(points_by_id)
+    if not monitoring_refs:
+        return {}
+    live = await siri_gateway.get(monitoring_refs.values())
+    overlaid = apply_siri_overlay(
+        list(points_by_id.values()),
+        monitoring_refs,
+        live,
+        now=now,
+    )
+    return {
+        arrival["journeyPointId"]: arrival["status"]
+        for point in overlaid
+        for arrival in point["arrivals"]
+    }
 
 
 def main() -> None:  # pragma: no cover - long-running operations entry point
@@ -127,12 +184,53 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
         if settings.prediction_activation_configured
         else None
     )
+    index_path = settings.gtfs_data_dir / INDEX_FILE
+    schedule_index = ScheduleIndex(index_path) if index_path.exists() else None
+    siri_gateway = (
+        SiriGateway(
+            SiriClient(
+                settings.mot_siri_url or "",
+                settings.mot_siri_access_key or "",
+                timeout_seconds=settings.siri_timeout_seconds,
+            ),
+            sink=SiriAuditStore(
+                settings.siri_audit_path,
+                raw_encryption_key=settings.siri_raw_encryption_key,
+                raw_retention_days=settings.raw_retention_days,
+            ),
+            cache_seconds=settings.siri_cache_seconds,
+            maximum_source_age_seconds=settings.siri_max_source_age_seconds,
+        )
+        if prediction_store is not None
+        and schedule_index is not None
+        and settings.siri_enabled
+        and settings.siri_configured
+        else None
+    )
     while True:
         try:
+            instant = datetime.now(UTC)
+            alerts = store.due(now=instant)
+            statuses: dict[str, str] = {}
+            if alerts and schedule_index is not None and siri_gateway is not None:
+                try:
+                    statuses = asyncio.run(
+                        resolve_current_statuses(
+                            alerts,
+                            schedule_index,
+                            siri_gateway,
+                            now=instant,
+                        )
+                    )
+                except Exception:
+                    LOGGER.exception("push_alert_live_status_check_failed")
             deliveries = deliver_due_alerts(
                 store,
                 client,
+                now=instant,
                 prediction_store=prediction_store,
+                current_statuses=statuses,
+                alerts=alerts,
             )
             if deliveries:
                 LOGGER.info("push_alert_batch count=%s", len(deliveries))

@@ -64,3 +64,19 @@ def test_prediction_activation_requires_explicit_enablement_and_both_stores(tmp_
     assert configured.prediction_activation_configured is True
     configured.accountability_enabled = False
     assert configured.prediction_activation_configured is False
+
+
+def test_recurring_forecast_requires_explicit_enablement_history_and_schedule(tmp_path) -> None:
+    outcomes = tmp_path / "outcomes.sqlite3"
+    outcomes.touch()
+    configured = Settings(
+        _env_file=None,
+        prediction_forecast_enabled=True,
+        accountability_enabled=True,
+        schedule_index_enabled=True,
+        outcome_store_path=outcomes,
+    )
+
+    assert configured.prediction_forecast_configured is True
+    configured.schedule_index_enabled = False
+    assert configured.prediction_forecast_configured is False

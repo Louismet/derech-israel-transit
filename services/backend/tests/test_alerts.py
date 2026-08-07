@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
@@ -9,8 +10,13 @@ from cryptography.fernet import Fernet
 from transit_backend.alert_store import AlertLimitError, AlertStore, AlertStoreError
 from transit_backend.models import JourneyAlertSubmission
 from transit_backend.prediction_activation import OperationRiskAdvisory
-from transit_backend.push_worker import ExpoPushClient, deliver_due_alerts
+from transit_backend.push_worker import (
+    ExpoPushClient,
+    deliver_due_alerts,
+    resolve_current_statuses,
+)
 from transit_backend.schedule_index import JourneyPointContext
+from transit_backend.siri import SiriLiveResult, SiriStopVisit
 
 NOW = datetime(2026, 8, 7, 8, tzinfo=UTC)
 TOKEN = "ExpoPushToken[example-device-token-123456]"
@@ -249,6 +255,108 @@ def test_push_worker_adds_a_separate_risk_warning_and_suppresses_it_for_live_sta
     live_payload = requests[1][0]
     assert "riskStatus" not in live_payload["data"]
     assert live_payload["title"] == "דרך · קו 18 מתקרב"
+
+
+def test_push_worker_resolves_a_fresh_siri_vehicle_before_prediction_warning(tmp_path) -> None:
+    store = _store(tmp_path / "live-check.sqlite3")
+    store.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    alert = store.due(now=NOW + timedelta(minutes=25))[0]
+    checked_at = NOW + timedelta(minutes=25)
+
+    class Schedule:
+        def journey_point_context(self, journey_point_id):
+            assert journey_point_id == alert.journey_point_id
+            return _context()
+
+        def monitoring_refs(self, point_ids):
+            assert tuple(point_ids) == ("gtfs-stop-stop-1",)
+            return {"gtfs-stop-stop-1": "100"}
+
+    class Siri:
+        async def get(self, monitoring_refs):
+            assert tuple(monitoring_refs) == ("100",)
+            visit = SiriStopVisit(
+                monitoring_ref="100",
+                line_ref="18",
+                direction_ref=None,
+                journey_ref="trip-18",
+                vehicle_ref="vehicle-18",
+                operator_ref="operator-1",
+                destination_name="מרכז העיר",
+                recorded_at=checked_at - timedelta(seconds=10),
+                aimed_arrival=NOW + timedelta(minutes=30),
+                expected_arrival=NOW + timedelta(minutes=31),
+                aimed_departure=None,
+                expected_departure=None,
+                vehicle_at_stop=False,
+                latitude=32.08,
+                longitude=34.78,
+                bearing=0,
+            )
+            return SiriLiveResult(
+                health="healthy",
+                visits=(visit,),
+                response_timestamp=checked_at,
+                payload_hash="snapshot",
+                cached=False,
+            )
+
+    statuses = asyncio.run(
+        resolve_current_statuses((alert,), Schedule(), Siri(), now=checked_at)
+    )
+
+    assert statuses == {alert.journey_point_id: "live"}
+
+
+def test_push_live_check_and_prediction_failure_fall_back_to_the_normal_reminder(
+    tmp_path,
+) -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"data": [{"status": "ok", "id": "ticket"}]})
+
+    store = _store(tmp_path / "fallback.sqlite3")
+    store.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    alert = store.due(now=NOW + timedelta(minutes=25))[0]
+
+    class NoContext:
+        def journey_point_context(self, journey_point_id):
+            return None
+
+    class NoRefs:
+        def journey_point_context(self, journey_point_id):
+            return _context()
+
+        def monitoring_refs(self, point_ids):
+            return {}
+
+    class UnusedSiri:
+        async def get(self, monitoring_refs):
+            raise AssertionError("SIRI must not be called without a validated stop reference")
+
+    assert asyncio.run(
+        resolve_current_statuses((alert,), NoContext(), UnusedSiri(), now=NOW)
+    ) == {}
+    assert asyncio.run(
+        resolve_current_statuses((alert,), NoRefs(), UnusedSiri(), now=NOW)
+    ) == {}
+
+    class BrokenPredictions:
+        def advisory_for_journey_point(self, *args, **kwargs):
+            raise RuntimeError("model unavailable")
+
+    deliver_due_alerts(
+        store,
+        ExpoPushClient(transport=httpx.MockTransport(handler)),
+        now=NOW + timedelta(minutes=25),
+        prediction_store=BrokenPredictions(),
+        alerts=(alert,),
+    )
+
+    assert "riskStatus" not in requests[0][0]["data"]
+    assert requests[0][0]["title"] == "דרך · קו 18 מתקרב"
 
 
 def test_push_token_model_validation() -> None:
