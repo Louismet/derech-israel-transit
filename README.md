@@ -11,6 +11,7 @@ The repository currently contains:
 - `services/backend` — FastAPI gateway, fixture provider, reporting rules, GTFS ingestion, and prediction foundation.
 - `supabase` — Postgres/PostGIS schema and row-level security.
 - `infra` — local production-shaped orchestration and OpenTripPlanner configuration.
+- `docs/מחקר-מוצר.md` — מחקר משתמשים עברי, מודל Waze, מדיניות נתונים ותכנון החיזוי.
 - `BUILD_SPEC.md` — product, evidence, privacy, and phased-delivery source of truth.
 
 ## Local start

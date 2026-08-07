@@ -114,6 +114,8 @@ Each phase is isolated by shared versioned contracts and feature flags. A later 
 
 Latest verified increments: Phase 2 now includes a location-free national GTFS stop search by public stop code, name and description/city, with exact-first ranking, a 20-result bound, cancellable mobile requests and direct stop-page navigation. Phase 4 exposes exact-journey Hebrew arrival/non-arrival actions from departure rows; their mobile availability mirrors the server time windows, accepts only the two allowlisted quick types, remains disabled offline, and defers the ephemeral proximity check until reviewed submission. The server rejects report and confirmation event times outside a two-minute receipt-time skew, and passenger-evidence mutations invalidate open stop pages.
 
+The Hebrew [product research](docs/%D7%9E%D7%97%D7%A7%D7%A8-%D7%9E%D7%95%D7%A6%D7%A8.md) records the qualitative Moovit/Reddit evidence, the Waze-to-transit trust adaptation, the privacy-separated data model, the direct answer to single-week prediction claims, and a traceability matrix from passenger problem to feature, acceptance metric and delivery phase. It is a decision record rather than a representative population survey.
+
 Work is accepted only against the release gate for its own phase. Prototype screens never count as proof that their production data pipeline is complete.
 
 ## External requirements
