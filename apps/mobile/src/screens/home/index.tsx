@@ -9,6 +9,7 @@ import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
 import { TransitMap } from '@/components/transit-map/index';
+import { TravelTimePicker } from '@/components/travel-time-picker';
 import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
 import { useNearby, usePlaceSearch } from '@/hooks/use-transit-data';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
@@ -18,6 +19,12 @@ import { useSavedPlaces } from '@/hooks/use-saved-places';
 import { useStorage } from '@/hooks/use-storage';
 import { usePassengerLocation } from '@/location/passenger-location';
 import { routePreferenceOptions } from '@/navigation/route-preferences';
+import {
+  buildTravelTimeRequest,
+  initialTravelTime,
+  travelTimeModeOptions,
+  type TravelTimeMode,
+} from '@/navigation/travel-time';
 import { cancelSavedJourneyReminders } from '@/notifications/saved-journey-reminders';
 import { formatWeekdays, nextIsraeliOccurrence } from '@/saved/journey-schedule';
 import { colors } from '@/theme/colors';
@@ -38,6 +45,9 @@ export function HomeScreen() {
   const [searchField, setSearchField] = useState<'origin' | 'destination'>('destination');
   const [submittedSearch, setSubmittedSearch] = useState<string>();
   const [routePreference, setRoutePreference] = useState<ItineraryPreference>('recommended');
+  const [travelTimeMode, setTravelTimeMode] = useState<TravelTimeMode>('now');
+  const [travelTime, setTravelTime] = useState(initialTravelTime);
+  const [travelTimeError, setTravelTimeError] = useState<string>();
   const [accessibilityPreference] = useStorage('settings.accessibility', false);
   const nearby = useNearby(passengerLocation.coordinate);
   const placeSearch = usePlaceSearch(submittedSearch);
@@ -109,6 +119,7 @@ export function HomeScreen() {
         originLabel: journey.origin.label,
         destinationLabel: journey.destination.label,
         departureAt: departure.toISOString(),
+        arriveBy: String(journey.arriveBy ?? false),
         accessible: String(journey.accessible),
         preference: journey.preference ?? 'recommended',
       },
@@ -122,6 +133,12 @@ export function HomeScreen() {
 
   function openResults() {
     if (!originCoordinate || !destinationCoordinate) return;
+    const travelRequest = buildTravelTimeRequest(travelTimeMode, travelTime);
+    if (travelRequest.error) {
+      setTravelTimeError(travelRequest.error);
+      return;
+    }
+    setTravelTimeError(undefined);
     router.push({
       pathname: '/results',
       params: {
@@ -131,6 +148,8 @@ export function HomeScreen() {
         destinationLon: String(destinationCoordinate.longitude),
         originLabel: origin,
         destinationLabel: destination,
+        departureAt: travelRequest.departureAt,
+        arriveBy: String(travelRequest.arriveBy ?? false),
         preference: routePreference,
         accessible: String(accessibilityPreference || routePreference === 'accessible'),
       },
@@ -289,7 +308,52 @@ export function HomeScreen() {
             ))}
           </View>
         ) : null}
-        <PrimaryButton disabled={!originCoordinate || !destinationCoordinate} onPress={openResults}>מצאו מסלול אמין</PrimaryButton>
+        <View style={{ gap: 8 }}>
+          <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right' }}>מתי רוצים לנסוע?</Text>
+          <View accessibilityRole="radiogroup" style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' }}>
+            {travelTimeModeOptions.map((item) => {
+              const selected = travelTimeMode === item.value;
+              return (
+                <Pressable
+                  key={item.value}
+                  accessibilityRole="radio"
+                  aria-checked={selected}
+                  accessibilityState={{ checked: selected }}
+                  onPress={() => {
+                    setTravelTimeMode(item.value);
+                    setTravelTimeError(undefined);
+                  }}
+                  style={{
+                    backgroundColor: selected ? colors.primary : colors.primarySoft,
+                    borderRadius: 999,
+                    paddingHorizontal: 11,
+                    paddingVertical: 8,
+                    borderWidth: 1,
+                    borderColor: selected ? colors.primary : colors.separator,
+                  }}
+                >
+                  <Text style={{ color: selected ? colors.white : colors.primary, fontSize: 12, fontWeight: '800' }}>
+                    {item.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {travelTimeMode !== 'now' ? (
+            <TravelTimePicker
+              value={travelTime}
+              onChange={(value) => {
+                setTravelTime(value);
+                setTravelTimeError(undefined);
+              }}
+            />
+          ) : null}
+          {travelTimeError ? (
+            <Text accessibilityRole="alert" selectable style={{ color: colors.red, fontWeight: '800', textAlign: 'right' }}>
+              {travelTimeError}
+            </Text>
+          ) : null}
+        </View>
         <View accessibilityRole="radiogroup" style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' }}>
           {routePreferenceOptions.map((item) => {
             const selected = routePreference === item.value;
@@ -321,6 +385,7 @@ export function HomeScreen() {
             נעדיף מסלולים עם נתוני נגישות טובים יותר. המידע הרשמי עשוי להיות חלקי, ולכן נציג את הציון ולא הבטחה.
           </Text>
         ) : null}
+        <PrimaryButton disabled={!originCoordinate || !destinationCoordinate} onPress={openResults}>מצאו מסלול אמין</PrimaryButton>
       </SectionCard>
 
       <TransitMap
@@ -345,8 +410,8 @@ export function HomeScreen() {
                     {journey.origin.label} ← {journey.destination.label}
                   </Text>
                   <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
-                    {formatWeekdays(journey.weekdays)} · {journey.departureTime}
-                    {departure ? ` · הפעם הבאה ${formatClock(departure.toISOString())}` : ''}
+                    {formatWeekdays(journey.weekdays)} · {journey.arriveBy ? 'הגעה עד' : 'יציאה'} {journey.departureTime}
+                    {departure ? ` · ${journey.arriveBy ? 'שעת היעד הבאה' : 'היציאה הבאה'} ${formatClock(departure.toISOString())}` : ''}
                   </Text>
                 </Pressable>
                 <Pressable accessibilityRole="button" accessibilityLabel={`מחיקת הנסיעה ${journey.title}`} onPress={() => void removeSavedJourney(journey)} style={{ alignSelf: 'flex-end', paddingVertical: 4 }}>

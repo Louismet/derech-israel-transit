@@ -28,6 +28,7 @@ export function ActiveTripScreen() {
     destinationLat?: string;
     destinationLon?: string;
     departureAt?: string;
+    arriveBy?: string;
     accessible?: string;
     preference?: string;
   }>();
@@ -46,7 +47,8 @@ export function ActiveTripScreen() {
   const query = usePlan({
     origin,
     destination: destinationCoordinate,
-    departureAt: validIsoDate(params.departureAt),
+    departureAt: rerouteRequested ? undefined : validIsoDate(params.departureAt),
+    arriveBy: rerouteRequested ? false : params.arriveBy === 'true',
     accessible: params.accessible === 'true',
     preference: validRoutePreference(params.preference),
   });

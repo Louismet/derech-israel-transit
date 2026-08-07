@@ -65,7 +65,7 @@ export const api = {
   },
 
   async plan(body: NavigationPlanRequest, signal?: AbortSignal): Promise<NavigationPlanResponse> {
-    if (!API_URL) return fixturePlanFor(body.departureAt, body.preference, body.accessible);
+    if (!API_URL) return fixturePlanFor(body.departureAt, body.preference, body.accessible, body.arriveBy);
     return request<NavigationPlanResponse>('/v1/navigation/plan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

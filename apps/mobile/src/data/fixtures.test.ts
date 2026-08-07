@@ -18,6 +18,15 @@ describe('fixture navigation planning', () => {
     expect(fixturePlanFor('not-a-date').itineraries).toHaveLength(4);
   });
 
+  it('keeps every arrival at or before the requested arrival-by time', () => {
+    const requested = '2026-08-09T06:00:00.000Z';
+    const shifted = fixturePlanFor(requested, 'recommended', false, true);
+
+    expect(Math.max(...shifted.itineraries.map((item) => new Date(item.arrivalAt).getTime())))
+      .toBe(new Date(requested).getTime());
+    expect(shifted.itineraries.every((item) => item.arrivalAt <= requested)).toBe(true);
+  });
+
   it('puts the selected route quality first without deleting alternatives', () => {
     const leastWalking = fixturePlanFor(undefined, 'least_walking');
     const accessible = fixturePlanFor(undefined, 'accessible');

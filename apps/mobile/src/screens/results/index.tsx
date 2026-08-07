@@ -35,6 +35,7 @@ export function ResultsScreen() {
     originLabel?: string;
     destinationLabel?: string;
     departureAt?: string;
+    arriveBy?: string;
     accessible?: string;
     preference?: string;
   }>();
@@ -48,6 +49,7 @@ export function ResultsScreen() {
     { latitude: 32.0542, longitude: 34.7519 },
   );
   const requestedDepartureAt = validIsoDate(params.departureAt);
+  const arriveBy = params.arriveBy === 'true';
   const [routePreference, setRoutePreference] = useState<ItineraryPreference>(
     validRoutePreference(params.preference),
   );
@@ -68,6 +70,7 @@ export function ResultsScreen() {
     origin,
     destination,
     departureAt: requestedDepartureAt,
+    arriveBy,
     accessible,
     maxWalkingMeters: 1200,
     preference: routePreference,
@@ -94,6 +97,7 @@ export function ResultsScreen() {
       origin: { label: params.originLabel ?? 'המיקום שלי', coordinate: origin },
       destination: { label: params.destinationLabel ?? 'היעד', coordinate: destination },
       departureTime,
+      arriveBy,
       weekdays,
       accessible,
       preference: routePreference,
@@ -108,6 +112,12 @@ export function ResultsScreen() {
         return;
       }
       const previous = savedJourneys.journeys.find((journey) => journey.id === saved.id);
+      if (arriveBy) {
+        await cancelSavedJourneyReminders(previous?.reminderNotificationIds);
+        savedJourneys.save(input);
+        setSaveMessage('הנסיעה נשמרה; זמן היציאה יחושב מחדש בכל פתיחה ולכן לא נקבעה תזכורת קבועה');
+        return;
+      }
       if (!remindersEnabled) {
         await cancelSavedJourneyReminders(previous?.reminderNotificationIds);
         savedJourneys.save(input);
@@ -134,7 +144,9 @@ export function ResultsScreen() {
           {params.originLabel ?? 'המיקום שלי'} ← {params.destinationLabel ?? 'יפו העתיקה'}
         </Text>
         <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
-          {requestedDepartureAt ? `יציאה ${formatClock(requestedDepartureAt)}` : 'עכשיו'} · אוטובוס, רכבת, רכבת קלה והליכה
+          {requestedDepartureAt
+            ? `${arriveBy ? 'הגעה עד' : 'יציאה'} ${formatClock(requestedDepartureAt)}`
+            : 'עכשיו'} · אוטובוס, רכבת, רכבת קלה והליכה
         </Text>
       </View>
       <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
@@ -187,6 +199,7 @@ export function ResultsScreen() {
               destinationLat: String(destination.latitude),
               destinationLon: String(destination.longitude),
               departureAt: requestedDepartureAt,
+              arriveBy: String(arriveBy),
               accessible: String(accessible),
               preference: routePreference,
             },
@@ -207,9 +220,11 @@ export function ResultsScreen() {
           style={{ minHeight: 48, borderWidth: 1, borderColor: colors.separator, borderRadius: 14, paddingHorizontal: 13, color: colors.label, textAlign: 'right', writingDirection: 'rtl' }}
         />
         <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }}>
-          <Text selectable style={{ flex: 1, color: colors.label, fontWeight: '800', textAlign: 'right' }}>שעת יציאה רגילה</Text>
+          <Text selectable style={{ flex: 1, color: colors.label, fontWeight: '800', textAlign: 'right' }}>
+            {arriveBy ? 'שעת הגעה רצויה' : 'שעת יציאה רגילה'}
+          </Text>
           <TextInput
-            accessibilityLabel="שעת יציאה רגילה"
+            accessibilityLabel={arriveBy ? 'שעת הגעה רצויה' : 'שעת יציאה רגילה'}
             value={departureTime}
             onChangeText={(value) => {
               setDepartureTime(value);
@@ -244,12 +259,21 @@ export function ResultsScreen() {
         </Text>
         <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingVertical: 3 }}>
           <View style={{ flex: 1, gap: 3 }}>
-            <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right' }}>תזכורת 15 דקות לפני</Text>
+            <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right' }}>
+              {arriveBy ? 'התזכורת תחושב בעתיד לפי המסלול' : 'תזכורת 15 דקות לפני'}
+            </Text>
             <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, lineHeight: 16, textAlign: 'right' }}>
-              תזכורת מקומית בלבד; לא נשלח את לוח הנסיעות לשרת.
+              {arriveBy
+                ? 'שעת היציאה יכולה להשתנות, ולכן לא נקבע תזכורת שבועית מטעה.'
+                : 'תזכורת מקומית בלבד; לא נשלח את לוח הנסיעות לשרת.'}
             </Text>
           </View>
-          <Switch value={remindersEnabled} onValueChange={setRemindersEnabled} trackColor={{ true: colors.primary }} />
+          <Switch
+            disabled={arriveBy}
+            value={arriveBy ? false : remindersEnabled}
+            onValueChange={setRemindersEnabled}
+            trackColor={{ true: colors.primary }}
+          />
         </View>
         <PrimaryButton secondary disabled={savingJourney} onPress={() => void saveRecurringJourney()}>
           {savingJourney ? 'שומרים…' : 'שמירת הנסיעה הקבועה'}

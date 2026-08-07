@@ -1,7 +1,7 @@
-const ISRAEL_TIME_ZONE = 'Asia/Jerusalem';
+export const ISRAEL_TIME_ZONE = 'Asia/Jerusalem';
 const weekdayLabels = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 
-interface IsraelDateParts {
+export interface IsraelDateParts {
   year: number;
   month: number;
   day: number;
@@ -72,7 +72,7 @@ export function weeklyReminderSlots(weekdays: number[], departureTime: string, l
   });
 }
 
-function israelWallTimeToInstant(year: number, month: number, day: number, hour: number, minute: number) {
+export function israelWallTimeToInstant(year: number, month: number, day: number, hour: number, minute: number) {
   const wallTime = Date.UTC(year, month - 1, day, hour, minute);
   let candidate = wallTime;
   for (let pass = 0; pass < 3; pass += 1) {
@@ -89,7 +89,7 @@ function israelWallTimeToInstant(year: number, month: number, day: number, hour:
   return new Date(candidate);
 }
 
-function israelParts(date: Date): IsraelDateParts {
+export function israelParts(date: Date): IsraelDateParts {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: ISRAEL_TIME_ZONE,
     year: 'numeric',

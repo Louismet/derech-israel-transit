@@ -43,6 +43,8 @@ Each OTP request asks for up to eight Pareto alternatives, removes duplicate and
 
 Wheelchair preference enables OTP accessibility routing and the graph precomputes both default and wheelchair transfer paths. When OTP has enough source data, the app may show its relative accessibility score with an explicit warning that incomplete GTFS/OSM accessibility data is not a guarantee. The first Hebrew release is intentionally light-theme only so every foreground/background combination can be reviewed before a separate dark palette is offered.
 
+Trip time is an explicit Hebrew choice: `עכשיו`, `יציאה בשעה`, or `הגעה עד`. Scheduled searches use an Israel-time-zone date/time picker, reject past or invalid daylight-saving wall times, and allow planning up to 30 days ahead. The chosen meaning is preserved through route results and the active trip; an in-progress reroute deliberately returns to a fresh `now` request. OTP receives `latestArrival` for arrival-by searches, and fixture alternatives obey the same constraint so the review build does not teach a false interaction.
+
 The implementation follows OTP's [`planConnection`](https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/queries/planConnection) pagination contract and its [accessibility configuration guidance](https://docs.opentripplanner.org/en/latest/Accessibility/).
 
 ## Hebrew place search and Google maps
@@ -122,7 +124,7 @@ After a model audit, generate saved but non-public forecasts for a maximum 24-ho
 
 ## Saved places, lines, recurring journeys and alerts
 
-Favourite stops, places, lines and recurring journeys are stored only on the passenger's device and work without an account. A recurring journey stores its endpoints, Israeli weekdays, departure time and accessibility preference, then calculates a fresh route for the next matching occurrence. Optional weekly reminders are scheduled locally 15 minutes before departure; the operating system receives only the local notification content, while the backend receives no recurring schedule.
+Favourite stops, places, lines and recurring journeys are stored only on the passenger's device and work without an account. A recurring journey stores its endpoints, Israeli weekdays, time meaning, target time and accessibility preference, then calculates a fresh route for the next matching occurrence. Departure-based journeys can schedule an optional local reminder 15 minutes before departure. Arrival-by journeys are also saved and recalculated correctly, but do not create a misleading fixed weekly reminder because their departure time depends on the current route. The operating system receives only local notification content, while the backend receives no recurring schedule.
 
 An active itinerary can schedule local leave, transfer and planned-arrival reminders without background location. Rerouting, replacing the active itinerary, deleting a saved journey or finishing a trip cancels the obsolete notification identifiers. A notification tap opens Derech through its registered deep link. These reminders reflect the plan that was calculated; the app explicitly tells passengers to reopen it for current live evidence.
 

@@ -304,6 +304,7 @@ export interface SavedJourney {
   origin: SavedJourneyEndpoint;
   destination: SavedJourneyEndpoint;
   departureTime: string;
+  arriveBy?: boolean;
   weekdays: number[];
   accessible: boolean;
   preference?: ItineraryPreference;

@@ -15,6 +15,13 @@ export async function scheduleSavedJourneyReminders(
   journey: SavedJourney,
   previousNotificationIds: string[] = [],
 ): Promise<SavedJourneyReminderResult> {
+  if (journey.arriveBy) {
+    return {
+      accepted: false,
+      message: 'הנסיעה נשמרה; זמן היציאה יחושב מחדש בכל פתיחה ולכן לא נקבעה תזכורת קבועה',
+      notificationIds: [],
+    };
+  }
   if (Platform.OS === 'web') {
     return {
       accepted: false,

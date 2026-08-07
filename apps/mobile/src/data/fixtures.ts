@@ -237,6 +237,7 @@ export function fixturePlanFor(
   departureAt?: string,
   preference?: ItineraryPreference,
   accessible = false,
+  arriveBy = false,
 ): NavigationPlanResponse {
   const available = accessible || preference === 'accessible'
     ? fixturePlan.itineraries
@@ -246,11 +247,13 @@ export function fixturePlanFor(
     : available;
   if (!departureAt) return { ...fixturePlan, itineraries };
   const target = new Date(departureAt);
-  const firstDeparture = new Date(fixturePlan.itineraries[0]?.departureAt ?? '');
-  if (Number.isNaN(target.getTime()) || Number.isNaN(firstDeparture.getTime())) {
+  const availableBoundary = arriveBy
+    ? Math.max(...available.map((itinerary) => new Date(itinerary.arrivalAt).getTime()))
+    : Math.min(...available.map((itinerary) => new Date(itinerary.departureAt).getTime()));
+  if (Number.isNaN(target.getTime()) || !Number.isFinite(availableBoundary)) {
     return { ...fixturePlan, itineraries };
   }
-  const shift = target.getTime() - firstDeparture.getTime();
+  const shift = target.getTime() - availableBoundary;
   const shifted = (value: string) => new Date(new Date(value).getTime() + shift).toISOString();
   return {
     ...fixturePlan,

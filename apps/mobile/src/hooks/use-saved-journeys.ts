@@ -11,6 +11,7 @@ export interface SaveJourneyInput {
   origin: { label: string; coordinate: Coordinate };
   destination: { label: string; coordinate: Coordinate };
   departureTime: string;
+  arriveBy?: boolean;
   weekdays: number[];
   accessible: boolean;
   preference?: ItineraryPreference;
@@ -25,7 +26,13 @@ export function useSavedJourneys() {
     const weekdays = normalizeWeekdays(input.weekdays);
     const title = input.title.trim().slice(0, 60);
     if (!title || !isValidDepartureTime(input.departureTime) || !weekdays.length) return undefined;
-    const id = journeyIdentity(input.origin.coordinate, input.destination.coordinate, input.departureTime, weekdays);
+    const id = journeyIdentity(
+      input.origin.coordinate,
+      input.destination.coordinate,
+      input.departureTime,
+      weekdays,
+      input.arriveBy ?? false,
+    );
     const existing = journeys.find((journey) => journey.id === id);
     const now = new Date().toISOString();
     const journey: SavedJourney = {
@@ -34,6 +41,7 @@ export function useSavedJourneys() {
       origin: input.origin,
       destination: input.destination,
       departureTime: input.departureTime,
+      arriveBy: input.arriveBy ?? false,
       weekdays,
       accessible: input.accessible,
       preference: input.preference ?? 'recommended',
@@ -57,7 +65,14 @@ export function useSavedJourneys() {
   return { journeys, save, remove, clear };
 }
 
-function journeyIdentity(origin: Coordinate, destination: Coordinate, time: string, weekdays: number[]) {
+function journeyIdentity(
+  origin: Coordinate,
+  destination: Coordinate,
+  time: string,
+  weekdays: number[],
+  arriveBy: boolean,
+) {
   const endpoint = (coordinate: Coordinate) => `${coordinate.latitude.toFixed(5)},${coordinate.longitude.toFixed(5)}`;
-  return `${endpoint(origin)}:${endpoint(destination)}:${time}:${weekdays.join('-')}`;
+  const legacyDepartureIdentity = `${endpoint(origin)}:${endpoint(destination)}:${time}:${weekdays.join('-')}`;
+  return arriveBy ? `${legacyDepartureIdentity}:arrive` : legacyDepartureIdentity;
 }
