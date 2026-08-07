@@ -24,6 +24,7 @@ import { fetch } from 'expo/fetch';
 
 import {
   fixtureIssuePatternsFor,
+  fixtureNationalIssuePatterns,
   fixtureNearby,
   fixturePlanFor,
   fixturePlaces,
@@ -168,6 +169,12 @@ export const api = {
   async issuePatterns(routeId: string, signal?: AbortSignal): Promise<IssuePatternSummary> {
     if (!API_URL) return fixtureIssuePatternsFor(routeId);
     const params = new URLSearchParams({ routeId });
+    return request<IssuePatternSummary>(`/v1/accountability/issues?${params}`, { signal });
+  },
+
+  async nationalIssuePatterns(signal?: AbortSignal): Promise<IssuePatternSummary> {
+    if (!API_URL) return fixtureNationalIssuePatterns;
+    const params = new URLSearchParams({ days: '28', limit: '50' });
     return request<IssuePatternSummary>(`/v1/accountability/issues?${params}`, { signal });
   },
 

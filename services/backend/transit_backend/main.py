@@ -453,6 +453,9 @@ def accountability_issues(
                 "affectedJourneys": item.affected_journeys,
                 "corroboratedIncidents": item.corroborated_incidents,
                 "measurementStatus": item.measurement_status,
+                "stopNames": item.stop_names,
+                "routeLabels": item.route_labels,
+                "operatorNames": item.operator_names,
             }
             for item in aggregate_area_patterns(evidence)[:limit]
         ],

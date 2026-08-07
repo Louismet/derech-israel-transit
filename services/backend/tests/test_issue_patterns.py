@@ -57,3 +57,27 @@ def test_area_pattern_groups_public_stops_without_overstating_early_data() -> No
     assert pattern.corroborated_incidents == 2
     assert pattern.measurement_status == "learning"
     assert pattern.id.startswith("area:")
+    assert pattern.stop_names == ("תחנת מרכז",)
+    assert pattern.route_labels == ("18",)
+    assert pattern.operator_names == ("מפעיל",)
+
+
+def test_area_pattern_exposes_only_bounded_public_transit_labels() -> None:
+    records = tuple(
+        replace(
+            _evidence(index),
+            stop_id=f"stop-{index}",
+            stop_name=f"תחנה {index}",
+            route_id=f"route-{index}",
+            route_label=str(index),
+            operator_id=f"operator-{index}",
+            operator_name=f"מפעיל {index}",
+        )
+        for index in range(5)
+    )
+
+    pattern = aggregate_area_patterns(records)[0]
+
+    assert pattern.stop_names == ("תחנה 0", "תחנה 1", "תחנה 2")
+    assert pattern.route_labels == ("0", "1", "2")
+    assert pattern.operator_names == ("מפעיל 0", "מפעיל 1", "מפעיל 2")

@@ -7,6 +7,7 @@ import type { TransitMapProps } from '@/components/transit-map.types';
 import { colors } from '@/theme/colors';
 
 const israelCenter: Coordinate = { latitude: 31.7683, longitude: 35.2137 };
+const noMarkers: NonNullable<TransitMapProps['markers']> = [];
 
 export function TransitMap({
   origin,
@@ -17,11 +18,19 @@ export function TransitMap({
   height = 185,
   overlayTitle,
   overlayDetail,
+  markers = noMarkers,
+  accessibilityLabel = 'מפת המסלול של Google',
 }: TransitMapProps) {
   const map = useRef<MapView>(null);
   const visibleCoordinates = useMemo(
-    () => uniqueCoordinates([...geometry, ...(origin ? [origin] : []), ...(destination ? [destination] : []), ...(passenger ? [passenger] : [])]),
-    [destination, geometry, origin, passenger],
+    () => uniqueCoordinates([
+      ...geometry,
+      ...(origin ? [origin] : []),
+      ...(destination ? [destination] : []),
+      ...(passenger ? [passenger] : []),
+      ...markers.map((marker) => marker.coordinate),
+    ]),
+    [destination, geometry, markers, origin, passenger],
   );
 
   useEffect(() => {
@@ -36,7 +45,7 @@ export function TransitMap({
 
   return (
     <View
-      accessibilityLabel="מפת המסלול של Google"
+      accessibilityLabel={accessibilityLabel}
       style={{ height, borderRadius: 24, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: '#DDE5DC' }}
     >
       <MapView
@@ -58,6 +67,15 @@ export function TransitMap({
         {origin ? <Marker coordinate={origin} title="נקודת מוצא" pinColor={colors.primary} /> : null}
         {destination ? <Marker coordinate={destination} title="יעד" pinColor={colors.red} /> : null}
         {passenger ? <Marker coordinate={passenger} title="המיקום שלי" pinColor={colors.blue} /> : null}
+        {markers.map((marker) => (
+          <Marker
+            key={marker.id}
+            coordinate={marker.coordinate}
+            title={marker.title}
+            description={marker.description}
+            pinColor={marker.color ?? colors.amber}
+          />
+        ))}
       </MapView>
       {overlayTitle ? (
         <View

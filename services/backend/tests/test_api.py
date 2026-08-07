@@ -672,6 +672,9 @@ def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeyp
     assert body["patterns"][0]["corroboratedIncidents"] == 3
     assert body["patterns"][0]["measurementStatus"] == "eligible"
     assert body["areas"][0]["measurementStatus"] == "learning"
+    assert body["areas"][0]["stopNames"] == ["תחנת מרכז"]
+    assert body["areas"][0]["routeLabels"] == ["18"]
+    assert body["areas"][0]["operatorNames"] == ["מפעיל"]
 
 
 def test_accountability_issues_is_optional_when_reporting_is_not_configured(

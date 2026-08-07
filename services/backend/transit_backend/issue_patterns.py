@@ -1,5 +1,6 @@
 import hashlib
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
@@ -41,6 +42,9 @@ class AreaIssuePattern:
     affected_journeys: int
     corroborated_incidents: int
     measurement_status: str
+    stop_names: tuple[str, ...]
+    route_labels: tuple[str, ...]
+    operator_names: tuple[str, ...]
 
 
 def aggregate_issue_patterns(
@@ -130,6 +134,9 @@ def aggregate_area_patterns(
                     if len(corroborated) >= minimum_corroborated_incidents
                     else "learning"
                 ),
+                stop_names=_public_labels(item.stop_name for item in items),
+                route_labels=_public_labels(item.route_label for item in items),
+                operator_names=_public_labels(item.operator_name for item in items),
             )
         )
     return tuple(
@@ -160,3 +167,7 @@ def _incident_corroborated(incident: tuple[ReportIssueEvidence, ...]) -> bool:
 def _stable_id(scope: str, *parts: str) -> str:
     digest = hashlib.sha256("\x1f".join((scope, *parts)).encode()).hexdigest()[:16]
     return f"{scope}:{digest}"
+
+
+def _public_labels(values: Iterable[str], *, limit: int = 3) -> tuple[str, ...]:
+    return tuple(sorted({value.strip() for value in values if value.strip()})[:limit])

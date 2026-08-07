@@ -13,6 +13,7 @@ import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { useFavoriteLines } from '@/hooks/use-favorite-lines';
 import {
   useIssuePatterns,
+  useNationalIssuePatterns,
   useNearby,
   useReliability,
   useSourceCapabilities,
@@ -25,6 +26,7 @@ import {
   nearbyRouteOptions,
   type SourceStatusTone,
 } from './view-model';
+import { AreaAccountability } from './area-accountability';
 
 export function ReliabilityScreen() {
   const params = useLocalSearchParams<{ routeId?: string }>();
@@ -42,6 +44,7 @@ export function ReliabilityScreen() {
   const routeId = locallySelectedRouteId ?? params.routeId ?? routeOptions[0]?.routeId;
   const query = useReliability(routeId);
   const issues = useIssuePatterns(routeId);
+  const nationalIssues = useNationalIssuePatterns();
   const capabilities = useSourceCapabilities();
   const favoriteLines = useFavoriteLines();
   const data = query.data;
@@ -56,6 +59,7 @@ export function ReliabilityScreen() {
           nearby.dataUpdatedAt,
           query.dataUpdatedAt,
           issues.dataUpdatedAt,
+          nationalIssues.dataUpdatedAt,
           capabilities.dataUpdatedAt,
         ) || undefined}
       />
@@ -267,6 +271,13 @@ export function ReliabilityScreen() {
           ) : null}
         </>
       ) : null}
+      <AreaAccountability
+        summary={nationalIssues.data}
+        loading={nationalIssues.isLoading}
+        failed={Boolean(nationalIssues.error)}
+        fixtureMode={api.fixtureMode}
+        retry={() => void nationalIssues.refetch()}
+      />
     </ScrollView>
   );
 }

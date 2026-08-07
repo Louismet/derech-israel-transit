@@ -446,6 +446,47 @@ export const fixtureIssuePatterns: IssuePatternSummary = {
   areas: [],
 };
 
+export const fixtureNationalIssuePatterns: IssuePatternSummary = {
+  generatedAt: new Date().toISOString(),
+  periodLabel: '28 הימים האחרונים',
+  routeId: null,
+  available: true,
+  measurementNote: 'דפוס אזורי מאומת דורש לפחות חמישה אירועים נפרדים עם אישורים עצמאיים',
+  patterns: fixtureIssuePatterns.patterns,
+  areas: [
+    {
+      id: 'area:fixture-savidor-full',
+      reportType: 'completely_full',
+      latitude: 32.08,
+      longitude: 34.80,
+      stopCount: 3,
+      routeCount: 2,
+      reportCount: 18,
+      affectedJourneys: 9,
+      corroboratedIncidents: 6,
+      measurementStatus: 'eligible',
+      stopNames: ['מסוף ארלוזורוב', 'תל אביב סבידור מרכז'],
+      routeLabels: ['66', '480'],
+      operatorNames: ['אגד', 'דן'],
+    },
+    {
+      id: 'area:fixture-jerusalem-accessibility',
+      reportType: 'accessibility_problem',
+      latitude: 31.79,
+      longitude: 35.20,
+      stopCount: 2,
+      routeCount: 3,
+      reportCount: 7,
+      affectedJourneys: 4,
+      corroboratedIncidents: 3,
+      measurementStatus: 'learning',
+      stopNames: ['התחנה המרכזית ירושלים', 'תחנת הרכבת הקלה המרכזית'],
+      routeLabels: ['1', '74', '75'],
+      operatorNames: ['אגד', 'כפיר'],
+    },
+  ],
+};
+
 export function fixtureIssuePatternsFor(routeId: string): IssuePatternSummary {
   if (routeId === fixtureIssuePatterns.routeId) return fixtureIssuePatterns;
   return {

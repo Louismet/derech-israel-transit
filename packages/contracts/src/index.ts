@@ -224,6 +224,9 @@ export interface AreaIssuePattern {
   affectedJourneys: number;
   corroboratedIncidents: number;
   measurementStatus: 'learning' | 'eligible';
+  stopNames: string[];
+  routeLabels: string[];
+  operatorNames: string[];
 }
 
 export interface IssuePatternSummary {

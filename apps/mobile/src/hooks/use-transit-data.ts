@@ -80,6 +80,15 @@ export function useIssuePatterns(routeId?: string) {
   });
 }
 
+export function useNationalIssuePatterns() {
+  return useQuery({
+    queryKey: ['issue-patterns', 'national'],
+    queryFn: ({ signal }) => api.nationalIssuePatterns(signal),
+    staleTime: 5 * 60_000,
+    meta: { persist: true },
+  });
+}
+
 export function useSubmitReport() {
   return useMutation({ mutationFn: (report: ReportSubmission) => api.submitReport(report) });
 }

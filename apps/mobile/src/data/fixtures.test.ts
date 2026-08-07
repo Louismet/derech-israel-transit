@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   fixtureIssuePatternsFor,
+  fixtureNationalIssuePatterns,
   fixturePlan,
   fixturePlanFor,
   fixtureReliabilityFor,
@@ -52,5 +53,18 @@ describe('fixture navigation planning', () => {
     });
     expect(fixtureIssuePatternsFor('route-66').patterns).toEqual([]);
     expect(fixtureIssuePatternsFor('route-480').patterns.length).toBeGreaterThan(0);
+  });
+
+  it('keeps national area patterns separate and privacy-aggregated', () => {
+    expect(fixtureNationalIssuePatterns.routeId).toBeNull();
+    expect(fixtureNationalIssuePatterns.areas).toHaveLength(2);
+    expect(fixtureNationalIssuePatterns.areas[0]).toMatchObject({
+      measurementStatus: 'eligible',
+      stopCount: 3,
+      routeCount: 2,
+    });
+    expect(fixtureNationalIssuePatterns.areas[0].stopNames.length).toBeLessThanOrEqual(3);
+    expect(fixtureNationalIssuePatterns.areas[0].routeLabels.length).toBeLessThanOrEqual(3);
+    expect(fixtureNationalIssuePatterns.areas[0].operatorNames.length).toBeLessThanOrEqual(3);
   });
 });

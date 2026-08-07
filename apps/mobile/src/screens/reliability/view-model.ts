@@ -1,4 +1,5 @@
 import type {
+  AreaIssuePattern,
   NearbyPoint,
   SourceCapability,
   TransitMode,
@@ -19,6 +20,13 @@ export interface SourceCapabilityPresentation {
   explanation: string;
 }
 
+export interface AreaIssuePresentation {
+  locationLabel: string;
+  scopeLabel: string;
+  networkLabel: string;
+  statusLabel: string;
+}
+
 interface SourceCapabilityContext {
   fixtureMode?: boolean;
   liveStatusUnavailable?: boolean;
@@ -35,6 +43,24 @@ export function nearbyRouteOptions(points: NearbyPoint[] | undefined): NearbyRou
     });
   }
   return [...routes.values()];
+}
+
+export function describeAreaIssue(area: AreaIssuePattern): AreaIssuePresentation {
+  const stopNames = area.stopNames ?? [];
+  const routeLabels = area.routeLabels ?? [];
+  const operatorNames = area.operatorNames ?? [];
+
+  return {
+    locationLabel: stopNames.length
+      ? stopNames.join(' · ')
+      : `${area.stopCount} תחנות באזור`,
+    scopeLabel: `${area.corroboratedIncidents} ${area.corroboratedIncidents === 1 ? 'אירוע מאושר' : 'אירועים מאושרים'} · ${area.stopCount} ${area.stopCount === 1 ? 'תחנה' : 'תחנות'} · ${area.routeCount} ${area.routeCount === 1 ? 'קו' : 'קווים'}`,
+    networkLabel: [
+      routeLabels.length ? `קווים: ${routeLabels.join(', ')}` : undefined,
+      operatorNames.length ? `מפעילים: ${operatorNames.join(', ')}` : undefined,
+    ].filter(Boolean).join(' · '),
+    statusLabel: area.measurementStatus === 'eligible' ? 'דפוס אזורי מאומת' : 'עדיין בלמידה',
+  };
 }
 
 export function describeSourceCapability(

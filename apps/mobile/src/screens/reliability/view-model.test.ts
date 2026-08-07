@@ -1,7 +1,11 @@
-import type { NearbyPoint, SourceCapability } from '@derech/contracts';
+import type { AreaIssuePattern, NearbyPoint, SourceCapability } from '@derech/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { describeSourceCapability, nearbyRouteOptions } from './view-model';
+import {
+  describeAreaIssue,
+  describeSourceCapability,
+  nearbyRouteOptions,
+} from './view-model';
 
 describe('reliability view model', () => {
   it('deduplicates nearby routes and preserves the server relevance order', () => {
@@ -65,6 +69,28 @@ describe('reliability view model', () => {
     expect(presentation.statusLabel).toBe('אין מידע חי');
     expect(presentation.explanation).toContain('אין להסיק מכך שהשירות בוטל');
   });
+
+  it('describes an area only through bounded public transit aggregates', () => {
+    const presentation = describeAreaIssue(areaIssue());
+    expect(presentation.locationLabel).toBe('מסוף א · תחנה ב');
+    expect(presentation.scopeLabel).toBe('6 אירועים מאושרים · 3 תחנות · 2 קווים');
+    expect(presentation.networkLabel).toBe('קווים: 18, 66 · מפעילים: אגד, דן');
+    expect(presentation.statusLabel).toBe('דפוס אזורי מאומת');
+  });
+
+  it('falls back safely when a rolling deployment returns the previous area contract', () => {
+    const legacyArea = {
+      ...areaIssue(),
+      stopNames: undefined,
+      routeLabels: undefined,
+      operatorNames: undefined,
+    } as unknown as AreaIssuePattern;
+
+    expect(describeAreaIssue(legacyArea)).toMatchObject({
+      locationLabel: '3 תחנות באזור',
+      networkLabel: '',
+    });
+  });
 });
 
 function arrival(routeId: string | undefined, line: string): NearbyPoint['arrivals'][number] {
@@ -97,5 +123,23 @@ function capability(overrides: Partial<SourceCapability> = {}): SourceCapability
     platforms: false,
     accessibility: true,
     ...overrides,
+  };
+}
+
+function areaIssue(): AreaIssuePattern {
+  return {
+    id: 'area:test',
+    reportType: 'completely_full',
+    latitude: 32.08,
+    longitude: 34.80,
+    stopCount: 3,
+    routeCount: 2,
+    reportCount: 12,
+    affectedJourneys: 8,
+    corroboratedIncidents: 6,
+    measurementStatus: 'eligible',
+    stopNames: ['מסוף א', 'תחנה ב'],
+    routeLabels: ['18', '66'],
+    operatorNames: ['אגד', 'דן'],
   };
 }

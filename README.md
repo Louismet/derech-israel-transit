@@ -194,6 +194,8 @@ Keep the cross-platform beta in `shadow` until Play-distributed Android and deve
 
 Repeated crowding, pass-without-stopping, prediction, platform, route-change, and accessibility reports are aggregated separately from journey-operation outcomes. Multiple reports about one vehicle at one stop count as one incident. A public stop pattern remains `learning` until at least three separate incidents each have two independent agreeing confirmations; area patterns require five. These counts do not claim a service rate until scheduled stop-call denominators and participation coverage are available.
 
+The Hebrew reliability screen can plot those area patterns on a national accountability map. Every marker represents an aggregate grid cell rather than a passenger location, exposes at most three public stop names, route labels, and operator names, and remains visibly `learning` until the five-incident gate is met.
+
 ## Accountability jobs
 
 Rebuild the schedule index after GTFS updates, then resolve closed evidence windows in batches:
