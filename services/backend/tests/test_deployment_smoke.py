@@ -44,6 +44,12 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
     assert receipt.evidence_ref.startswith("smoke/siri/20260807T090000Z-")
     assert BASE_URL not in json.dumps(receipt.as_evidence())
     assert len([request for request in requests if request.url.path == "/v1/nearby"]) == 4
+    exact_requests = [
+        request for request in requests
+        if request.url.path.startswith("/v1/journey-points/")
+    ]
+    assert len(exact_requests) == 1
+    assert exact_requests[0].url.path.endswith("jp:bus:1")
     assert all(
         request.headers["user-agent"].startswith("DerechReleaseSmoke/")
         for request in requests
@@ -138,6 +144,44 @@ def test_smoke_rejects_stale_live_observation() -> None:
             transport=httpx.MockTransport(handler),
         )
     assert captured.value.code == "live_modes_missing"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    (
+        {"point": {}, "arrival": {}},
+        {
+            "point": {
+                "id": "gtfs-stop-1",
+                "name": "תחנה",
+                "kind": "stop",
+                "coordinate": {"latitude": 32.08, "longitude": 34.78},
+                "distanceMeters": 10,
+            },
+            "arrival": {
+                "journeyPointId": "jp:bus:1",
+                "mode": "bus",
+                "line": "18",
+                "destination": "מרכז",
+                "scheduledAt": NOW.isoformat(),
+            },
+        },
+    ),
+)
+def test_smoke_rejects_broken_or_privacy_expansive_exact_target(payload) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/v1/journey-points/"):
+            return httpx.Response(200, json=payload)
+        return _response_for(request)
+
+    with pytest.raises(DeploymentSmokeError) as captured:
+        run_production_siri_smoke(
+            BASE_URL,
+            now=NOW,
+            transport=httpx.MockTransport(handler),
+        )
+
+    assert captured.value.code == "journey_point_failed"
 
 
 @pytest.mark.parametrize(
@@ -311,6 +355,26 @@ def _response_for(request: httpx.Request) -> httpx.Response:
                     ],
                 }
             ],
+        )
+    if path.startswith("/v1/journey-points/"):
+        reference = path.removeprefix("/v1/journey-points/")
+        return httpx.Response(
+            200,
+            json={
+                "point": {
+                    "id": "gtfs-stop-public",
+                    "name": "תחנה ציבורית",
+                    "coordinate": {"latitude": 32.08, "longitude": 34.78},
+                    "kind": "stop",
+                },
+                "arrival": {
+                    "journeyPointId": reference,
+                    "mode": "bus",
+                    "line": "18",
+                    "destination": "מרכז העיר",
+                    "scheduledAt": (NOW + timedelta(minutes=5)).isoformat(),
+                },
+            },
         )
     if path == "/v1/meta/feeds/siri":
         return httpx.Response(

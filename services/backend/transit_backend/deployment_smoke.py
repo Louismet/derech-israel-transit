@@ -7,14 +7,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
 from .release_readiness import configure_utf8_console
 
 TransitProbeMode = Literal["bus", "rail"]
-SMOKE_VERSION = "production-siri-v1"
+SMOKE_VERSION = "production-siri-v2"
 
 
 @dataclass(frozen=True)
@@ -108,13 +108,18 @@ def run_production_siri_smoke(
             for probe in probes
         ]
         siri = _get_json(client, "/v1/meta/feeds/siri")
-
-    siri_checked_at, maximum_age_seconds = _validate_siri(siri, now=instant)
-    counts, live_refs = _validate_live_modes(
-        nearby_payloads,
-        now=instant,
-        maximum_age_seconds=maximum_age_seconds,
-    )
+        siri_checked_at, maximum_age_seconds = _validate_siri(siri, now=instant)
+        counts, live_refs = _validate_live_modes(
+            nearby_payloads,
+            now=instant,
+            maximum_age_seconds=maximum_age_seconds,
+        )
+        exact_reference = min(live_refs)
+        exact_payload = _get_json(
+            client,
+            f"/v1/journey-points/{quote(exact_reference, safe='')}",
+        )
+        _validate_exact_journey_point(exact_payload, exact_reference)
     digest_payload = json.dumps(
         {
             "version": SMOKE_VERSION,
@@ -417,6 +422,58 @@ def _validate_live_modes(
             "לא נמצאה תצפית SIRI טרייה גם לאוטובוס וגם לרכבת ישראל בנקודות הבדיקה.",
         )
     return counts, refs
+
+
+def _validate_exact_journey_point(payload: object, expected_reference: str) -> None:
+    if not isinstance(payload, dict):
+        raise _contract_error()
+    point = payload.get("point")
+    arrival = payload.get("arrival")
+    coordinate = point.get("coordinate") if isinstance(point, dict) else None
+    valid = (
+        isinstance(point, dict)
+        and isinstance(arrival, dict)
+        and isinstance(point.get("id"), str)
+        and bool(point.get("id"))
+        and isinstance(point.get("name"), str)
+        and bool(point.get("name"))
+        and point.get("kind") in {"stop", "station"}
+        and isinstance(coordinate, dict)
+        and _is_number(coordinate.get("latitude"))
+        and _is_number(coordinate.get("longitude"))
+        and 29 <= coordinate["latitude"] <= 34
+        and 34 <= coordinate["longitude"] <= 36
+        and arrival.get("journeyPointId") == expected_reference
+        and arrival.get("mode") in {"bus", "rail", "light_rail"}
+        and isinstance(arrival.get("line"), str)
+        and bool(arrival.get("line"))
+        and isinstance(arrival.get("destination"), str)
+        and bool(arrival.get("destination"))
+        and _parse_timestamp(arrival.get("scheduledAt")) is not None
+    )
+    serialized_keys = set(_nested_keys(payload))
+    forbidden = {
+        "actor",
+        "distanceMeters",
+        "horizontalAccuracyMeters",
+        "passenger",
+        "proximityBucket",
+    }
+    if not valid or serialized_keys & forbidden:
+        raise DeploymentSmokeError(
+            "journey_point_failed",
+            "השרת לא החזיר יעד דיווח רשמי, מדויק ונטול נתוני נוסע.",
+        )
+
+
+def _nested_keys(value: object):
+    if isinstance(value, dict):
+        for key, nested in value.items():
+            yield str(key)
+            yield from _nested_keys(nested)
+    elif isinstance(value, list):
+        for nested in value:
+            yield from _nested_keys(nested)
 
 
 def _parse_probe(value: str) -> SmokeProbe:
