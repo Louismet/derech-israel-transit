@@ -97,6 +97,16 @@ The command reports only named checks and Hebrew remediation text; it never incl
 
 Configuration alone is not enough. Strict mode also requires fresh external receipts for the authorized SIRI feed, applied Supabase migrations, the national OTP graph, Google key restrictions, a Play-distributed Android device test, a TestFlight iPhone test, and privacy/legal review. Copy [the evidence example](docs/release-evidence.example.json) to the ignored `docs/release-evidence.local.json` and replace it with real non-secret run or ticket references. Missing, expired, future-dated, malformed, or query-bearing references do not pass. Do not put credentials or raw passenger data in an evidence file.
 
+After the production API is deployed, generate the SIRI receipt from live evidence instead of writing it by hand:
+
+```powershell
+services/backend/.venv/Scripts/python.exe -m transit_backend.deployment_smoke `
+  --base-url https://api.example.org `
+  --output docs/release-evidence.local.json
+```
+
+The smoke runner accepts HTTPS URLs without embedded credentials, verifies a fresh production health response with fixture mode off, checks a recent national GTFS containing bus, rail and light-rail route types, confirms the declared source capabilities for buses, Israel Railways, Jerusalem light rail and Tel Aviv light rail, and probes static public transport hubs. It writes `siri_authorized_live` only after finding fresh `live` SIRI observations for both a bus and an Israel Railways journey. Light rail is required to have schedules but may remain honestly `unsupported` for live data. If a check fails, the existing evidence file is not modified. Use additional `--probe "name,latitude,longitude,radius"` values when service patterns require different public hubs; never use a passenger's location.
+
 ## Ministry SIRI live data
 
 The live gateway implements the Ministry's SIRI-SM 2.7 SOAP/XML contract for buses and Israel Railways. It batches nearby stops, caches each stop briefly, enforces the Ministry's one-request-per-second limit, records source health separately, and only upgrades a scheduled journey to `live` when a fresh observation can be conservatively matched. A stale, missing, disabled, or failed feed becomes `data_unavailable`; it never becomes a cancellation.

@@ -270,5 +270,17 @@ def capabilities() -> list[dict]:
             "accessibility": True,
             "note": "מקור זמן אמת אינו זמין בממשק המפתחים של משרד התחבורה",
         },
+        {
+            "sourceId": "tel-aviv-lrt",
+            "label": "הרכבת הקלה תל אביב — הקו האדום",
+            "mode": "light_rail",
+            "feedHealth": "unsupported",
+            "schedules": True,
+            "positions": False,
+            "tripUpdates": False,
+            "cancellations": False,
+            "platforms": False,
+            "accessibility": True,
+            "note": "מקור זמן אמת אינו זמין בממשק המפתחים של משרד התחבורה",
+        },
     ]
-

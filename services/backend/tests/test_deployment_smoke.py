@@ -1,0 +1,362 @@
+import json
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+
+import transit_backend.deployment_smoke as smoke_module
+from transit_backend.config import Settings
+from transit_backend.deployment_smoke import (
+    DEFAULT_PROBES,
+    DeploymentSmokeError,
+    DeploymentSmokeReceipt,
+    SmokeProbe,
+    main,
+    run_production_siri_smoke,
+    write_siri_evidence,
+)
+from transit_backend.release_readiness import evaluate_beta_readiness
+
+NOW = datetime(2026, 8, 7, 9, tzinfo=UTC)
+BASE_URL = "https://api.derech.example"
+GTFS_SHA = "a" * 64
+
+
+def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
+    tmp_path,
+) -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return _response_for(request)
+
+    receipt = run_production_siri_smoke(
+        BASE_URL,
+        now=NOW,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert receipt.gtfs_sha256 == GTFS_SHA
+    assert receipt.live_mode_counts == {"bus": 1, "rail": 1}
+    assert receipt.probe_count == len(DEFAULT_PROBES)
+    assert receipt.expires_at == NOW + timedelta(days=7)
+    assert receipt.evidence_ref.startswith("smoke/siri/20260807T090000Z-")
+    assert BASE_URL not in json.dumps(receipt.as_evidence())
+    assert len([request for request in requests if request.url.path == "/v1/nearby"]) == 4
+    assert all(
+        request.headers["user-agent"].startswith("DerechReleaseSmoke/")
+        for request in requests
+    )
+
+    evidence_path = tmp_path / "release-evidence.local.json"
+    evidence_path.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "checks": {
+                    "privacy_legal_review": {
+                        "status": "passed",
+                        "verifiedAt": NOW.isoformat(),
+                        "evidenceRef": "legal/review-1",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    write_siri_evidence(evidence_path, receipt)
+    persisted = json.loads(evidence_path.read_text(encoding="utf-8"))
+    assert "privacy_legal_review" in persisted["checks"]
+    assert persisted["checks"]["siri_authorized_live"] == receipt.as_evidence()
+
+    readiness = evaluate_beta_readiness(
+        Settings(_env_file=None),
+        evidence_path=evidence_path,
+        now=NOW,
+    )
+    siri_gate = next(check for check in readiness.checks if check.code == "siri_authorized_live")
+    assert siri_gate.status == "pass"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "override", "expected_code"),
+    (
+        ("/v1/health", {"fixtureMode": True}, "production_health_failed"),
+        ("/v1/health", {"generatedAt": "2026-08-07T08:00:00+00:00"}, "production_health_failed"),
+        ("/v1/meta/feeds/gtfs", {"sha256": "short"}, "gtfs_not_current"),
+        ("/v1/meta/feeds/gtfs", {"routes": True}, "gtfs_not_current"),
+        ("/v1/meta/feeds/gtfs", {"routeTypes": {"2": 1, "3": 1}}, "gtfs_not_current"),
+        ("/v1/meta/capabilities", [], "capabilities_failed"),
+        ("/v1/meta/feeds/siri", {"health": "outage"}, "siri_health_failed"),
+        ("/v1/meta/feeds/siri", {"rawRetentionDays": True}, "siri_health_failed"),
+        ("/v1/meta/feeds/siri", {"maxSourceAgeSeconds": True}, "siri_health_failed"),
+        ("/v1/meta/feeds/siri", {"checkedAt": "2026-08-07T08:00:00+00:00"}, "siri_health_failed"),
+        ("/v1/nearby", [], "live_modes_missing"),
+    ),
+)
+def test_smoke_refuses_fixture_stale_incomplete_or_unhealthy_evidence(
+    endpoint,
+    override,
+    expected_code,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        response = _response_for(request)
+        if request.url.path != endpoint:
+            return response
+        if isinstance(override, list):
+            return httpx.Response(200, json=override)
+        payload = response.json()
+        payload.update(override)
+        return httpx.Response(200, json=payload)
+
+    with pytest.raises(DeploymentSmokeError) as captured:
+        run_production_siri_smoke(
+            BASE_URL,
+            now=NOW,
+            transport=httpx.MockTransport(handler),
+        )
+    assert captured.value.code == expected_code
+    assert BASE_URL not in str(captured.value)
+
+
+def test_smoke_rejects_stale_live_observation() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        response = _response_for(request)
+        if request.url.path != "/v1/nearby":
+            return response
+        payload = response.json()
+        for point in payload:
+            for arrival in point["arrivals"]:
+                arrival["observedAt"] = (NOW - timedelta(minutes=10)).isoformat()
+        return httpx.Response(200, json=payload)
+
+    with pytest.raises(DeploymentSmokeError) as captured:
+        run_production_siri_smoke(
+            BASE_URL,
+            now=NOW,
+            transport=httpx.MockTransport(handler),
+        )
+    assert captured.value.code == "live_modes_missing"
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    (
+        "http://api.example",
+        "https://user:password@api.example",
+        "https://api.example?token=secret",
+        "https://api.example#fragment",
+        "not-a-url",
+    ),
+)
+def test_smoke_requires_a_credential_free_https_base_url(base_url) -> None:
+    with pytest.raises(ValueError, match="HTTPS"):
+        run_production_siri_smoke(base_url, now=NOW)
+
+
+@pytest.mark.parametrize(("probes", "timeout"), (((), 30), (DEFAULT_PROBES * 6, 30), (DEFAULT_PROBES, 0)))
+def test_smoke_validates_bounded_probe_and_timeout_inputs(probes, timeout) -> None:
+    with pytest.raises(ValueError):
+        run_production_siri_smoke(BASE_URL, probes=probes, timeout_seconds=timeout, now=NOW)
+
+
+def test_http_and_json_failures_are_redacted() -> None:
+    scenarios = (
+        (lambda request: httpx.Response(503, text="secret-token"), "unexpected_http_status"),
+        (lambda request: httpx.Response(200, text="secret-token"), "invalid_json"),
+        (
+            lambda request: (_ for _ in ()).throw(httpx.ConnectError("secret-token")),
+            "transport_failed",
+        ),
+    )
+    for handler, code in scenarios:
+        with pytest.raises(DeploymentSmokeError) as captured:
+            run_production_siri_smoke(
+                BASE_URL,
+                now=NOW,
+                transport=httpx.MockTransport(handler),
+            )
+        assert captured.value.code == code
+        assert "secret-token" not in str(captured.value)
+
+
+def test_writer_refuses_to_replace_an_invalid_evidence_file(tmp_path) -> None:
+    path = tmp_path / "evidence.json"
+    original = "not-json-secret"
+    path.write_text(original, encoding="utf-8")
+
+    with pytest.raises(DeploymentSmokeError) as captured:
+        write_siri_evidence(path, _receipt())
+    assert captured.value.code == "evidence_invalid"
+    assert path.read_text(encoding="utf-8") == original
+
+    path.write_text(json.dumps({"schemaVersion": 2, "checks": {}}), encoding="utf-8")
+    with pytest.raises(DeploymentSmokeError, match="אינו תקין"):
+        write_siri_evidence(path, _receipt())
+
+
+def test_cli_writes_success_and_returns_safe_failure(tmp_path, monkeypatch, capsys) -> None:
+    real_smoke = smoke_module.run_production_siri_smoke
+    monkeypatch.setattr(
+        smoke_module,
+        "run_production_siri_smoke",
+        lambda *args, **kwargs: _receipt(),
+    )
+    output = tmp_path / "evidence.json"
+    assert main(["--base-url", BASE_URL, "--output", str(output), "--json"]) == 0
+    success = json.loads(capsys.readouterr().out)
+    assert success["status"] == "passed"
+    assert output.is_file()
+
+    monkeypatch.setattr(smoke_module, "run_production_siri_smoke", real_smoke)
+    assert main(
+        [
+            "--base-url",
+            "http://unsafe.example?token=secret",
+            "--output",
+            str(output),
+            "--json",
+        ]
+    ) == 1
+    failure = json.loads(capsys.readouterr().out)
+    assert failure["status"] == "failed"
+    assert "secret" not in json.dumps(failure)
+
+
+@pytest.mark.parametrize(
+    "value",
+    (
+        "תל אביב,32.08,34.79",
+        "חיפה,32.79,35.03,1500",
+    ),
+)
+def test_cli_accepts_static_israeli_probe_format(value) -> None:
+    probe = smoke_module._parse_probe(value)
+    assert isinstance(probe, SmokeProbe)
+    assert 100 <= probe.radius_meters <= 5000
+
+
+@pytest.mark.parametrize(
+    "value",
+    (
+        "missing",
+        "name,not-a-number,35",
+        "name,40,35",
+        "name,32,35,99999",
+    ),
+)
+def test_cli_rejects_invalid_or_non_israeli_probes(value) -> None:
+    with pytest.raises(Exception, match="תקינ|ישראל|נדרש"):
+        smoke_module._parse_probe(value)
+
+
+def test_smoke_requires_timezone_aware_clock() -> None:
+    with pytest.raises(ValueError, match="אזור זמן"):
+        run_production_siri_smoke(BASE_URL, now=NOW.replace(tzinfo=None))
+
+
+def _response_for(request: httpx.Request) -> httpx.Response:
+    path = request.url.path
+    if path == "/v1/health":
+        return httpx.Response(
+            200,
+            json={
+                "status": "ok",
+                "environment": "production",
+                "fixtureMode": False,
+                "gtfsConfigured": True,
+                "siriConfigured": True,
+                "siriEnabled": True,
+                "siriRawAuditEncrypted": True,
+                "otpConfigured": True,
+                "scheduleIndexConfigured": True,
+                "generatedAt": NOW.isoformat(),
+            },
+        )
+    if path == "/v1/meta/feeds/gtfs":
+        return httpx.Response(
+            200,
+            json={
+                "available": True,
+                "fetchedAt": (NOW - timedelta(hours=2)).isoformat(),
+                "sha256": GTFS_SHA,
+                "agencies": 30,
+                "routes": 7000,
+                "stops": 35000,
+                "trips": 300000,
+                "stopTimes": 11000000,
+                "routeTypes": {"0": 20, "2": 900, "3": 6000},
+            },
+        )
+    if path == "/v1/meta/capabilities":
+        return httpx.Response(
+            200,
+            json=[
+                _capability("mot-bus", "healthy", live=True),
+                _capability("israel-rail", "healthy", live=True),
+                _capability("jerusalem-lrt", "unsupported", live=False),
+                _capability("tel-aviv-lrt", "unsupported", live=False),
+            ],
+        )
+    if path == "/v1/nearby":
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "point-public",
+                    "arrivals": [
+                        _live_arrival("bus", "jp:bus:1"),
+                        _live_arrival("rail", "jp:rail:1"),
+                    ],
+                }
+            ],
+        )
+    if path == "/v1/meta/feeds/siri":
+        return httpx.Response(
+            200,
+            json={
+                "enabled": True,
+                "configured": True,
+                "health": "healthy",
+                "checkedAt": NOW.isoformat(),
+                "errorCode": None,
+                "rawAuditEncrypted": True,
+                "rawRetentionDays": 30,
+                "minimumRequestIntervalSeconds": 1,
+                "maxSourceAgeSeconds": 90,
+            },
+        )
+    raise AssertionError(f"Unexpected path {path}")
+
+
+def _capability(source_id: str, health: str, *, live: bool) -> dict[str, object]:
+    return {
+        "sourceId": source_id,
+        "feedHealth": health,
+        "schedules": True,
+        "positions": live,
+        "tripUpdates": live,
+    }
+
+
+def _live_arrival(mode: str, reference: str) -> dict[str, object]:
+    return {
+        "journeyPointId": reference,
+        "mode": mode,
+        "status": "live",
+        "feedHealth": "healthy",
+        "observedAt": (NOW - timedelta(seconds=20)).isoformat(),
+    }
+
+
+def _receipt() -> DeploymentSmokeReceipt:
+    return DeploymentSmokeReceipt(
+        verified_at=NOW,
+        expires_at=NOW + timedelta(days=7),
+        evidence_ref="smoke/siri/test-receipt",
+        gtfs_sha256=GTFS_SHA,
+        siri_checked_at=NOW,
+        probe_count=4,
+        live_mode_counts={"bus": 1, "rail": 1},
+    )

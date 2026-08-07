@@ -337,7 +337,7 @@ def render_text(result: ReleaseReadiness) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _configure_utf8_console()
+    configure_utf8_console()
     parser = argparse.ArgumentParser(
         description="בדיקת מוכנות בטא שאינה מדפיסה ערכי סודות",
     )
@@ -559,7 +559,7 @@ def _aware_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _configure_utf8_console() -> None:
+def configure_utf8_console() -> None:
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if callable(reconfigure):

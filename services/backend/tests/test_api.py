@@ -394,6 +394,10 @@ def test_arrivals_and_capabilities_are_exposed() -> None:
     assert capabilities.status_code == 200
     jerusalem = next(item for item in capabilities.json() if item["sourceId"] == "jerusalem-lrt")
     assert jerusalem["feedHealth"] == "unsupported"
+    tel_aviv = next(item for item in capabilities.json() if item["sourceId"] == "tel-aviv-lrt")
+    assert tel_aviv["feedHealth"] == "unsupported"
+    assert tel_aviv["schedules"] is True
+    assert tel_aviv["tripUpdates"] is False
     bus = next(item for item in capabilities.json() if item["sourceId"] == "mot-bus")
     assert bus["feedHealth"] == "unconfigured"
     assert "טרם הוגדר" in bus["note"]
