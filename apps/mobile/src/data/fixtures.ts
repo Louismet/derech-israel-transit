@@ -255,6 +255,12 @@ export const fixturePlan: NavigationPlanResponse = {
           id: 'leg-red-1', journeyPointId: 'jp-red-11', mode: 'light_rail', line: 'R1', color: '#D32F2F', from: 'יהודית',
           to: 'אליפלט', direction: 'בת ים', departureAt: at(11), arrivalAt: at(23),
           durationMinutes: 12, status: 'scheduled_only', instruction: 'עלו על הקו האדום לכיוון בת ים',
+          stops: [
+            { id: 'red-yehudit', name: 'יהודית', platform: '2' },
+            { id: 'red-carlebach', name: 'קרליבך' },
+            { id: 'red-allenby', name: 'אלנבי' },
+            { id: 'red-elifelet', name: 'אליפלט' },
+          ],
           geometry: [
             { latitude: 32.0768, longitude: 34.7921 },
             { latitude: 32.0618, longitude: 34.7680 },
@@ -264,6 +270,13 @@ export const fixturePlan: NavigationPlanResponse = {
           id: 'leg-bus-1', mode: 'bus', line: '44', color: '#2878C8', from: 'אליפלט',
           to: 'יפו העתיקה', direction: 'מסוף כרמלית', departureAt: at(29), arrivalAt: at(34),
           durationMinutes: 5, status: 'live', instruction: 'עלו על קו 44 ורדו אחרי 4 תחנות',
+          stops: [
+            { id: 'bus-elifelet', name: 'תחנת אליפלט' },
+            { id: 'bus-shalma', name: 'דרך שלמה / אליפלט' },
+            { id: 'bus-flea-market', name: 'שוק הפשפשים' },
+            { id: 'bus-clock-tower', name: 'כיכר השעון' },
+            { id: 'bus-old-jaffa', name: 'יפו העתיקה' },
+          ],
           geometry: [
             { latitude: 32.0618, longitude: 34.7680 },
             { latitude: 32.0542, longitude: 34.7519 },

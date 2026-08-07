@@ -3,10 +3,12 @@ import { Text, View } from 'react-native';
 
 import { EvidenceBadge } from '@/components/evidence-badge';
 import { ModeMark } from '@/components/mode-mark';
+import { transitStopCountLabel, transitStopSequence } from '@/navigation/transit-stop-sequence';
 import { colors, modeColors } from '@/theme/colors';
 import { formatClock } from '@/utils/format';
 
 export function RouteLeg({ leg, isLast = false }: { leg: NavigationLeg; isLast?: boolean }) {
+  const stopSequence = transitStopSequence(leg);
   return (
     <View style={{ flexDirection: 'row-reverse', gap: 13 }}>
       <View style={{ alignItems: 'center' }}>
@@ -23,9 +25,13 @@ export function RouteLeg({ leg, isLast = false }: { leg: NavigationLeg; isLast?:
         <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
           {leg.from} ← {leg.to}{leg.platform ? ` · רציף ${leg.platform}` : ''}
         </Text>
+        {stopSequence ? (
+          <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
+            {transitStopCountLabel(stopSequence.stopCount)}
+          </Text>
+        ) : null}
         <EvidenceBadge status={leg.status} compact />
       </View>
     </View>
   );
 }
-

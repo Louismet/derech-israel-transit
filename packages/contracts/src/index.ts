@@ -166,12 +166,19 @@ export interface NavigationLeg {
   instruction: string;
   geometry?: Coordinate[];
   steps?: NavigationStep[];
+  stops?: NavigationStop[];
 }
 
 export interface NavigationStep {
   instruction: string;
   distanceMeters: number;
   coordinate?: Coordinate;
+}
+
+export interface NavigationStop {
+  id?: string;
+  name: string;
+  platform?: string;
 }
 
 export interface TransferMargin {

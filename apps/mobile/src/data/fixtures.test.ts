@@ -21,6 +21,8 @@ describe('fixture navigation planning', () => {
     expect(shifted.itineraries[0].legs[0].steps).toHaveLength(3);
     expect(shifted.itineraries[0].legs[0].steps?.map((step) => step.distanceMeters))
       .toEqual([140, 210, 80]);
+    expect(shifted.itineraries[0].legs[1].stops?.map((stop) => stop.name))
+      .toEqual(['יהודית', 'קרליבך', 'אלנבי', 'אליפלט']);
     expect(shifted.itineraries[0].durationMinutes).toBe(fixturePlan.itineraries[0].durationMinutes);
   });
 

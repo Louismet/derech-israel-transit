@@ -63,6 +63,11 @@ query DerechPlan {
           route { gtfsId shortName longName color mode }
           legGeometry { points }
           steps { distance streetName relativeDirection absoluteDirection lat lon }
+          stopCalls {
+            stopLocation {
+              ... on Stop { gtfsId name platformCode }
+            }
+          }
         }
       }
     }
@@ -474,7 +479,43 @@ def _map_leg(
     steps = [_map_step(step) for step in leg.get("steps") or []]
     if steps:
         mapped["steps"] = steps
+    stops = _map_stop_calls(leg.get("stopCalls"))
+    if mode != "walk" and len(stops) >= 2:
+        mapped["stops"] = stops
     return mapped
+
+
+def _map_stop_calls(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    mapped: list[dict[str, str]] = []
+    for raw_call in value[:200]:
+        if not isinstance(raw_call, dict):
+            continue
+        location = raw_call.get("stopLocation")
+        if not isinstance(location, dict):
+            continue
+        name = location.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        stop: dict[str, str] = {"name": name.strip()[:160]}
+        if stop_id := _unscoped_gtfs_id(location.get("gtfsId")):
+            stop["id"] = stop_id[:128]
+        platform = location.get("platformCode")
+        if isinstance(platform, str) and platform.strip():
+            stop["platform"] = platform.strip()[:32]
+        if mapped and _same_stop(mapped[-1], stop):
+            continue
+        mapped.append(stop)
+        if len(mapped) >= 100:
+            break
+    return mapped
+
+
+def _same_stop(first: dict[str, str], second: dict[str, str]) -> bool:
+    if first.get("id") and second.get("id"):
+        return first["id"] == second["id"]
+    return first["name"] == second["name"] and first.get("platform") == second.get("platform")
 
 
 def _resolve_journey_point(

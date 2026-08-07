@@ -11,6 +11,7 @@ import { RouteLeg } from '@/components/route-leg';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
 import { TransitMap } from '@/components/transit-map/index';
+import { TransitStopGuide } from '@/components/transit-stop-guide';
 import { TransferMarginNotice } from '@/components/transfer-margin-notice';
 import { WalkingStepGuide } from '@/components/walking-step-guide';
 import { useActiveJourney } from '@/hooks/use-active-journey';
@@ -255,6 +256,7 @@ export function ActiveTripScreen() {
 
       <SectionCard eyebrow={`שלב ${step + 1} מתוך ${itinerary.legs.length}`} title="ההנחיה הבאה">
         <RouteLeg leg={currentLeg} isLast />
+        <TransitStopGuide key={currentLeg.id} leg={currentLeg} />
         <WalkingStepGuide leg={currentLeg} stepIndex={progress.currentWalkingStep} />
         {walkingProgress && companion.nearWalkingTurn ? (
           <View

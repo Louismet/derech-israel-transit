@@ -14,6 +14,7 @@ from transit_backend.otp import (
     _instruction,
     _map_mode,
     _map_plan,
+    _map_stop_calls,
     decode_polyline,
 )
 
@@ -125,6 +126,29 @@ def _payload() -> dict:
                                     },
                                     "legGeometry": None,
                                     "steps": [],
+                                    "stopCalls": [
+                                        {
+                                            "stopLocation": {
+                                                "gtfsId": "israel-mot:station",
+                                                "name": "תל אביב סבידור מרכז",
+                                                "platformCode": "2",
+                                            }
+                                        },
+                                        {
+                                            "stopLocation": {
+                                                "gtfsId": "israel-mot:airport",
+                                                "name": "נתב״ג",
+                                                "platformCode": "1",
+                                            }
+                                        },
+                                        {
+                                            "stopLocation": {
+                                                "gtfsId": "israel-mot:navon",
+                                                "name": "ירושלים יצחק נבון",
+                                                "platformCode": "3",
+                                            }
+                                        },
+                                    ],
                                 },
                             ],
                         }
@@ -162,16 +186,55 @@ def test_maps_multimodal_otp_plan_with_evidence_and_steps():
     assert 'transfer: { slack: "PT3M" }' in captured["query"]
     assert "mode: TRAM" in captured["query"]
     assert "trip { gtfsId }" in captured["query"]
+    assert "stopCalls" in captured["query"]
     assert itinerary["durationMinutes"] == 65
     assert itinerary["walkingMinutes"] == 5
     assert itinerary["transfers"] == 0
     assert itinerary["legs"][0]["steps"][0]["instruction"] == "פנו ימינה אל דרך נמיר"
+    assert "stops" not in itinerary["legs"][0]
     assert itinerary["legs"][1]["platform"] == "2"
+    assert itinerary["legs"][1]["stops"] == [
+        {"id": "station", "name": "תל אביב סבידור מרכז", "platform": "2"},
+        {"id": "airport", "name": "נתב״ג", "platform": "1"},
+        {"id": "navon", "name": "ירושלים יצחק נבון", "platform": "3"},
+    ]
     assert itinerary["legs"][1]["journeyPointId"] == "jp:2026-08-07:rail-trip:1"
     assert resolved[0][0:3] == ("rail-trip", "station", date(2026, 8, 7))
     assert resolved[0][3].isoformat() == "2026-08-07T08:10:00+03:00"
     assert itinerary["legs"][1]["status"] == "live"
     assert plan["sourceHealth"] == "healthy"
+
+
+def test_stop_calls_are_bounded_deduplicated_and_ignore_non_stop_locations():
+    raw = [
+        None,
+        {"stopLocation": {}},
+        {
+            "stopLocation": {
+                "gtfsId": "feed:one",
+                "name": " תחנה ראשונה ",
+                "platformCode": " 2 ",
+            }
+        },
+        {
+            "stopLocation": {
+                "gtfsId": "feed:one",
+                "name": "שם כפול",
+                "platformCode": "3",
+            }
+        },
+        {"stopLocation": {"name": "תחנה אחרונה"}},
+    ]
+
+    assert _map_stop_calls(raw) == [
+        {"id": "one", "name": "תחנה ראשונה", "platform": "2"},
+        {"name": "תחנה אחרונה"},
+    ]
+    many = [
+        {"stopLocation": {"gtfsId": f"feed:{index}", "name": f"תחנה {index}"}}
+        for index in range(250)
+    ]
+    assert len(_map_stop_calls(many)) == 100
 
 
 def test_multiple_itineraries_are_distinct_honest_and_sorted_by_preference():
