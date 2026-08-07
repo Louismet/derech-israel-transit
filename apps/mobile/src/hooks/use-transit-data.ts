@@ -158,10 +158,13 @@ export function useContributorReputation() {
   });
 }
 
-export function useIssuePatterns(routeId?: string) {
+export function useIssuePatterns(
+  routeId?: string,
+  directionId?: TransitDirectionId,
+) {
   return useQuery({
-    queryKey: ['issue-patterns', routeId],
-    queryFn: ({ signal }) => api.issuePatterns(routeId!, signal),
+    queryKey: ['issue-patterns', routeId, directionId ?? 'all'],
+    queryFn: ({ signal }) => api.issuePatterns(routeId!, directionId, signal),
     enabled: Boolean(routeId),
     staleTime: 5 * 60_000,
     meta: { persist: true },

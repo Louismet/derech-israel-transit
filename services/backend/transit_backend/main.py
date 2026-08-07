@@ -1321,17 +1321,33 @@ def _empty_weekday_reliability() -> list[dict]:
 @app.get("/v1/accountability/issues")
 def accountability_issues(
     route_id: str | None = Query(default=None, alias="routeId", max_length=128),
+    direction_id: int | None = Query(
+        default=None,
+        alias="directionId",
+        ge=0,
+        le=1,
+    ),
     days: int = Query(default=28, ge=7, le=90),
     limit: int = Query(default=30, ge=1, le=100),
 ) -> dict:
     store = report_store
     end = datetime.now(UTC)
     start = end - timedelta(days=days)
-    evidence = store.issue_evidence(start, end, route_id=route_id) if store else ()
+    evidence = (
+        store.issue_evidence(
+            start,
+            end,
+            route_id=route_id,
+            direction_id=direction_id,
+        )
+        if store
+        else ()
+    )
     return {
         "generatedAt": end,
         "periodLabel": f"{days} הימים האחרונים",
         "routeId": route_id,
+        "directionId": direction_id,
         "available": store is not None,
         "measurementNote": (
             "דפוס מאומת דורש אירועים נפרדים עם לפחות שני אישורים עצמאיים לכל אירוע"
@@ -1355,6 +1371,8 @@ def accountability_issues(
                 "independentConfirmations": item.independent_confirmations,
                 "peakHour": item.peak_hour,
                 "measurementStatus": item.measurement_status,
+                "directionId": item.direction_id,
+                "directionLabel": item.direction_label,
             }
             for item in aggregate_issue_patterns(evidence)[:limit]
         ],

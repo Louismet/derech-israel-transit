@@ -892,6 +892,7 @@ export const fixtureIssuePatterns: IssuePatternSummary = {
   generatedAt: new Date().toISOString(),
   periodLabel: '28 הימים האחרונים',
   routeId: 'route-480',
+  directionId: null,
   available: true,
   measurementNote: 'דפוס מאומת דורש אירועים נפרדים עם לפחות שני אישורים עצמאיים לכל אירוע',
   patterns: [
@@ -913,6 +914,8 @@ export const fixtureIssuePatterns: IssuePatternSummary = {
       independentConfirmations: 14,
       peakHour: 17,
       measurementStatus: 'eligible',
+      directionId: 0,
+      directionLabel: 'ירושלים — התחנה המרכזית',
     },
     {
       id: 'stop:fixture-accessibility',
@@ -932,6 +935,8 @@ export const fixtureIssuePatterns: IssuePatternSummary = {
       independentConfirmations: 3,
       peakHour: 8,
       measurementStatus: 'learning',
+      directionId: 1,
+      directionLabel: 'תל אביב — מסוף ארלוזורוב',
     },
   ],
   areas: [],
@@ -941,6 +946,7 @@ export const fixtureNationalIssuePatterns: IssuePatternSummary = {
   generatedAt: new Date().toISOString(),
   periodLabel: '28 הימים האחרונים',
   routeId: null,
+  directionId: null,
   available: true,
   measurementNote: 'דפוס אזורי מאומת דורש לפחות חמישה אירועים נפרדים עם אישורים עצמאיים',
   patterns: fixtureIssuePatterns.patterns,
@@ -978,12 +984,26 @@ export const fixtureNationalIssuePatterns: IssuePatternSummary = {
   ],
 };
 
-export function fixtureIssuePatternsFor(routeId: string): IssuePatternSummary {
-  if (routeId === fixtureIssuePatterns.routeId) return fixtureIssuePatterns;
+export function fixtureIssuePatternsFor(
+  routeId: string,
+  directionId?: TransitDirectionId,
+): IssuePatternSummary {
+  if (routeId === fixtureIssuePatterns.routeId) {
+    return {
+      ...fixtureIssuePatterns,
+      directionId: directionId ?? null,
+      patterns: directionId === undefined
+        ? fixtureIssuePatterns.patterns
+        : fixtureIssuePatterns.patterns.filter(
+          (pattern) => pattern.directionId === directionId,
+        ),
+    };
+  }
   return {
     generatedAt: new Date().toISOString(),
     periodLabel: '28 הימים האחרונים',
     routeId,
+    directionId: directionId ?? null,
     available: false,
     measurementNote: 'עדיין אין בדוגמה אירועים עצמאיים מספיקים לקו הזה',
     patterns: [],

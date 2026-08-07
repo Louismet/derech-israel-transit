@@ -1960,11 +1960,13 @@ def test_delay_distribution_buckets_are_exhaustive_and_non_overlapping() -> None
 
 def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeypatch) -> None:
     now = datetime.now(UTC)
+    requested_directions = []
 
     class IssueStore:
-        def issue_evidence(self, start, end, *, route_id):
+        def issue_evidence(self, start, end, *, route_id, direction_id):
             assert start < end
             assert route_id == "route-18"
+            requested_directions.append(direction_id)
             return tuple(
                 ReportIssueEvidence(
                     report_id=f"report-{index}",
@@ -1983,6 +1985,10 @@ def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeyp
                     longitude=34.78,
                     agreeing_confirmations=2,
                     disagreeing_confirmations=0,
+                    direction_id=direction_id if direction_id is not None else 0,
+                    direction_label=(
+                        "מסוף מערב" if direction_id == 1 else "מרכז העיר"
+                    ),
                 )
                 for index in range(3)
             )
@@ -1994,14 +2000,28 @@ def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeyp
 
     assert response.status_code == 200
     assert body["routeId"] == "route-18"
+    assert body["directionId"] is None
     assert body["available"] is True
     assert body["patterns"][0]["reportType"] == "passed_without_stopping"
     assert body["patterns"][0]["corroboratedIncidents"] == 3
     assert body["patterns"][0]["measurementStatus"] == "eligible"
+    assert body["patterns"][0]["directionId"] == 0
+    assert body["patterns"][0]["directionLabel"] == "מרכז העיר"
     assert body["areas"][0]["measurementStatus"] == "learning"
     assert body["areas"][0]["stopNames"] == ["תחנת מרכז"]
     assert body["areas"][0]["routeLabels"] == ["18"]
     assert body["areas"][0]["operatorNames"] == ["מפעיל"]
+    selected = client.get(
+        "/v1/accountability/issues?routeId=route-18&directionId=1&days=28"
+    )
+    assert selected.status_code == 200
+    assert selected.json()["directionId"] == 1
+    assert selected.json()["patterns"][0]["directionId"] == 1
+    assert selected.json()["patterns"][0]["directionLabel"] == "מסוף מערב"
+    assert requested_directions == [None, 1]
+    assert client.get(
+        "/v1/accountability/issues?routeId=route-18&directionId=2"
+    ).status_code == 422
 
 
 def test_accountability_issues_is_optional_when_reporting_is_not_configured(

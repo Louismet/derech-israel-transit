@@ -11,6 +11,7 @@ it('invalidates the exact journey and every nearby result after passenger eviden
   queryClient.setQueryData(['nearby', 32.08, 34.79], [{ id: 'stop-a' }]);
   queryClient.setQueryData(['stop-departures', 'stop-a'], { arrivals: [] });
   queryClient.setQueryData(['active-passenger-report-candidates', ['jp-a']], []);
+  queryClient.setQueryData(['issue-patterns', 'route-a', 1], { patterns: [] });
   queryClient.setQueryData(['reliability', 'route-a'], { operated: 90 });
 
   await invalidatePassengerEvidenceQueries(queryClient, 'jp-a');
@@ -20,6 +21,7 @@ it('invalidates the exact journey and every nearby result after passenger eviden
   expect(queryClient.getQueryState(['stop-departures', 'stop-a'])?.isInvalidated).toBe(true);
   expect(queryClient.getQueryState(['journey-points', ['jp-a', 'jp-b']])?.isInvalidated).toBe(true);
   expect(queryClient.getQueryState(['active-passenger-report-candidates', ['jp-a']])?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(['issue-patterns', 'route-a', 1])?.isInvalidated).toBe(true);
   expect(queryClient.getQueryState(['journey-point', 'jp-b'])?.isInvalidated).toBe(false);
   expect(queryClient.getQueryState(['reliability', 'route-a'])?.isInvalidated).toBe(false);
 });

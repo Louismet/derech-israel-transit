@@ -292,6 +292,8 @@ def _stop_pattern_payload(item: Any, start: datetime, end: datetime) -> dict[str
         "operator_id": item.operator_id,
         "operator_name": item.operator_name,
         "mode": item.mode,
+        "direction_id": item.direction_id,
+        "direction_label": item.direction_label,
         "stop_id": item.stop_id,
         "stop_name": item.stop_name,
         "latitude": item.latitude,

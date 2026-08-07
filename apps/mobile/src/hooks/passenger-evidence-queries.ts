@@ -10,5 +10,6 @@ export async function invalidatePassengerEvidenceQueries(
     queryClient.invalidateQueries({ queryKey: ['nearby'] }),
     queryClient.invalidateQueries({ queryKey: ['stop-departures'] }),
     queryClient.invalidateQueries({ queryKey: ['active-passenger-report-candidates'] }),
+    queryClient.invalidateQueries({ queryKey: ['issue-patterns'] }),
   ]);
 }

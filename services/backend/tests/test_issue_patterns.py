@@ -25,6 +25,8 @@ def _evidence(index: int, *, agreeing: int = 2) -> ReportIssueEvidence:
         longitude=34.781,
         agreeing_confirmations=agreeing,
         disagreeing_confirmations=0,
+        direction_id=0,
+        direction_label="מרכז העיר",
     )
 
 
@@ -81,3 +83,27 @@ def test_area_pattern_exposes_only_bounded_public_transit_labels() -> None:
     assert pattern.stop_names == ("תחנה 0", "תחנה 1", "תחנה 2")
     assert pattern.route_labels == ("0", "1", "2")
     assert pattern.operator_names == ("מפעיל 0", "מפעיל 1", "מפעיל 2")
+
+
+def test_stop_patterns_never_merge_opposite_directions() -> None:
+    outbound = tuple(_evidence(index) for index in range(3))
+    inbound = tuple(
+        replace(
+            _evidence(index + 3),
+            direction_id=1,
+            direction_label="מסוף מערב",
+        )
+        for index in range(3)
+    )
+
+    patterns = aggregate_issue_patterns(outbound + inbound)
+
+    assert len(patterns) == 2
+    assert {pattern.direction_id for pattern in patterns} == {0, 1}
+    assert {pattern.direction_label for pattern in patterns} == {
+        "מרכז העיר",
+        "מסוף מערב",
+    }
+    assert all(pattern.report_count == 3 for pattern in patterns)
+    assert all(pattern.corroborated_incidents == 3 for pattern in patterns)
+    assert len({pattern.id for pattern in patterns}) == 2

@@ -110,6 +110,20 @@ describe('fixture navigation planning', () => {
     expect(learning.byWeekday).toEqual([]);
     expect(fixtureIssuePatternsFor('route-66').patterns).toEqual([]);
     expect(fixtureIssuePatternsFor('route-480').patterns.length).toBeGreaterThan(0);
+    const outboundIssues = fixtureIssuePatternsFor('route-480', 0);
+    const inboundIssues = fixtureIssuePatternsFor('route-480', 1);
+    expect(outboundIssues.directionId).toBe(0);
+    expect(outboundIssues.patterns).toHaveLength(1);
+    expect(outboundIssues.patterns[0]).toMatchObject({
+      directionId: 0,
+      directionLabel: 'ירושלים — התחנה המרכזית',
+    });
+    expect(inboundIssues.directionId).toBe(1);
+    expect(inboundIssues.patterns).toHaveLength(1);
+    expect(inboundIssues.patterns[0]).toMatchObject({
+      directionId: 1,
+      directionLabel: 'תל אביב — מסוף ארלוזורוב',
+    });
   });
 
   it('searches the national route catalogue by line, operator, and destination terms', () => {

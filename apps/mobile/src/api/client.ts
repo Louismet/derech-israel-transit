@@ -304,9 +304,14 @@ export const api = {
     });
   },
 
-  async issuePatterns(routeId: string, signal?: AbortSignal): Promise<IssuePatternSummary> {
-    if (!API_URL) return fixtureIssuePatternsFor(routeId);
+  async issuePatterns(
+    routeId: string,
+    directionId?: TransitDirectionId,
+    signal?: AbortSignal,
+  ): Promise<IssuePatternSummary> {
+    if (!API_URL) return fixtureIssuePatternsFor(routeId, directionId);
     const params = new URLSearchParams({ routeId });
+    if (directionId !== undefined) params.set('directionId', String(directionId));
     return request<IssuePatternSummary>(`/v1/accountability/issues?${params}`, { signal });
   },
 

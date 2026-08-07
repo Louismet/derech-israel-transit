@@ -407,6 +407,8 @@ export interface IssuePattern {
   independentConfirmations: number;
   peakHour: number | null;
   measurementStatus: 'learning' | 'eligible';
+  directionId: TransitDirectionId | null;
+  directionLabel: string | null;
 }
 
 export interface AreaIssuePattern {
@@ -429,6 +431,7 @@ export interface IssuePatternSummary {
   generatedAt: string;
   periodLabel: string;
   routeId: string | null;
+  directionId: TransitDirectionId | null;
   available: boolean;
   measurementNote: string;
   patterns: IssuePattern[];

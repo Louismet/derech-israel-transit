@@ -55,6 +55,8 @@ def _issue(index: int) -> ReportIssueEvidence:
         longitude=34.78,
         agreeing_confirmations=2,
         disagreeing_confirmations=0,
+        direction_id=1,
+        direction_label="מסוף מערב",
     )
 
 
@@ -137,6 +139,17 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
     assert outcomes[0][1][0]["service_date"] == "2026-08-07"
     assert outcomes[0][1][0]["direction_id"] == 1
     assert first.issue_patterns == 2
+    issue_rows = next(
+        call[1]
+        for call in client.upserts
+        if call[0] == "accountability_issue_patterns"
+    )
+    stop_pattern = next(row for row in issue_rows if row["scope"] == "stop")
+    assert stop_pattern["direction_id"] == 1
+    assert stop_pattern["direction_label"] == "מסוף מערב"
+    assert "direction_id" not in next(
+        row for row in issue_rows if row["scope"] == "area"
+    )
     assert first.model_backtests == 1
     assert first.model_activations == 1
     assert first.prediction_decisions == 1

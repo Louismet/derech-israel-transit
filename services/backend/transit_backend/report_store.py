@@ -66,6 +66,8 @@ class ReportIssueEvidence:
     longitude: float
     agreeing_confirmations: int
     disagreeing_confirmations: int
+    direction_id: int | None = None
+    direction_label: str | None = None
 
     @property
     def independently_corroborated(self) -> bool:
@@ -157,6 +159,11 @@ class ReportStore:
     ) -> ReportReceipt:
         actor_hash = self.hash_actor_token(actor_token)
         report_id = str(uuid4())
+        direction_id = (
+            context.direction_id
+            if context is not None and context.direction_id in (0, 1)
+            else None
+        )
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             self._record_attempt(connection, actor_hash, received_at)
@@ -184,8 +191,8 @@ class ReportStore:
                   expected_at, horizontal_accuracy_meters, proximity_bucket,
                   eligibility_strength, expires_at, device_attested, stop_id, stop_name,
                   route_id, route_label, operator_id, operator_name, mode,
-                  stop_latitude, stop_longitude
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  stop_latitude, stop_longitude, direction_id, direction_label
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     report_id,
@@ -210,6 +217,8 @@ class ReportStore:
                     context.mode if context else None,
                     context.latitude if context else None,
                     context.longitude if context else None,
+                    direction_id,
+                    context.headsign if context and direction_id is not None else None,
                 ),
             )
         return ReportReceipt(
@@ -497,6 +506,7 @@ class ReportStore:
         end: datetime,
         *,
         route_id: str | None = None,
+        direction_id: int | None = None,
     ) -> tuple[ReportIssueEvidence, ...]:
         issue_types = (
             "passed_without_stopping",
@@ -512,13 +522,17 @@ class ReportStore:
         if route_id is not None:
             route_filter = "AND r.route_id = ?"
             parameters.append(route_id)
+        direction_filter = ""
+        if direction_id is not None:
+            direction_filter = "AND r.direction_id = ?"
+            parameters.append(direction_id)
         with self._connect() as connection:
             rows = connection.execute(
                 f"""
                 SELECT r.id, r.journey_point_id, r.journey_key, r.report_type,
                        r.occurred_at, r.stop_id, r.stop_name, r.route_id, r.route_label,
                        r.operator_id, r.operator_name, r.mode,
-                       r.stop_latitude, r.stop_longitude,
+                       r.stop_latitude, r.stop_longitude, r.direction_id, r.direction_label,
                        COALESCE(SUM(CASE WHEN c.agrees = 1 THEN 1 ELSE 0 END), 0),
                        COALESCE(SUM(CASE WHEN c.agrees = 0 THEN 1 ELSE 0 END), 0)
                 FROM reports r LEFT JOIN confirmations c ON c.report_id = r.id
@@ -528,6 +542,7 @@ class ReportStore:
                   AND r.eligibility_strength IN ('eligible', 'strong')
                   AND r.stop_id IS NOT NULL AND r.route_id IS NOT NULL
                   {route_filter}
+                  {direction_filter}
                 GROUP BY r.id ORDER BY r.occurred_at
                 """,
                 parameters,
@@ -548,8 +563,10 @@ class ReportStore:
                 mode=row[11] or "bus",
                 latitude=row[12],
                 longitude=row[13],
-                agreeing_confirmations=row[14],
-                disagreeing_confirmations=row[15],
+                direction_id=row[14],
+                direction_label=row[15],
+                agreeing_confirmations=row[16],
+                disagreeing_confirmations=row[17],
             )
             for row in rows
         )
@@ -861,6 +878,8 @@ class ReportStore:
                   mode TEXT,
                   stop_latitude REAL,
                   stop_longitude REAL,
+                  direction_id INTEGER CHECK(direction_id IN (0,1)),
+                  direction_label TEXT,
                   superseded_at TEXT,
                   UNIQUE(journey_point_id, actor_hash)
                 );
@@ -912,6 +931,8 @@ class ReportStore:
                 "mode": "TEXT",
                 "stop_latitude": "REAL",
                 "stop_longitude": "REAL",
+                "direction_id": "INTEGER",
+                "direction_label": "TEXT",
             }
             for name, column_type in context_columns.items():
                 if name not in columns:
@@ -929,6 +950,10 @@ class ReportStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS reports_issue_time_idx "
                 "ON reports(report_type, occurred_at, route_id, stop_id)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS reports_issue_direction_idx "
+                "ON reports(route_id, direction_id, report_type, occurred_at)"
             )
 
     def _connect(self):

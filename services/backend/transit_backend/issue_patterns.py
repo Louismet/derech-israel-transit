@@ -28,6 +28,8 @@ class IssuePattern:
     independent_confirmations: int
     peak_hour: int | None
     measurement_status: str
+    direction_id: int | None
+    direction_label: str | None
 
 
 @dataclass(frozen=True)
@@ -52,9 +54,14 @@ def aggregate_issue_patterns(
     *,
     minimum_corroborated_incidents: int = 3,
 ) -> tuple[IssuePattern, ...]:
-    grouped: dict[tuple[str, str, str], list[ReportIssueEvidence]] = defaultdict(list)
+    grouped: dict[
+        tuple[str, str, str, int | None],
+        list[ReportIssueEvidence],
+    ] = defaultdict(list)
     for record in records:
-        grouped[(record.route_id, record.stop_id, record.report_type)].append(record)
+        grouped[
+            (record.route_id, record.stop_id, record.report_type, record.direction_id)
+        ].append(record)
     patterns = []
     for key, items in grouped.items():
         representative = items[0]
@@ -66,7 +73,13 @@ def aggregate_issue_patterns(
         peak_hour = max(hour_counts, key=lambda hour: (hour_counts[hour], -hour)) if hour_counts else None
         patterns.append(
             IssuePattern(
-                id=_stable_id("stop", *key),
+                id=_stable_id(
+                    "stop",
+                    key[0],
+                    key[1],
+                    key[2],
+                    str(key[3]) if key[3] is not None else "unknown-direction",
+                ),
                 report_type=representative.report_type,
                 route_id=representative.route_id,
                 route_label=representative.route_label,
@@ -88,6 +101,15 @@ def aggregate_issue_patterns(
                     "eligible"
                     if len(corroborated) >= minimum_corroborated_incidents
                     else "learning"
+                ),
+                direction_id=representative.direction_id,
+                direction_label=next(
+                    (
+                        item.direction_label
+                        for item in items
+                        if item.direction_label
+                    ),
+                    None,
                 ),
             )
         )

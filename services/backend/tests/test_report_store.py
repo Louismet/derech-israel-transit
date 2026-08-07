@@ -651,6 +651,8 @@ def test_issue_evidence_keeps_public_stop_context_and_independent_counts(tmp_pat
         operator_id="operator-1",
         operator_name="מפעיל",
         mode="bus",
+        direction_id=1,
+        headsign="מסוף מערב",
     )
     receipt = store.submit(
         report,
@@ -674,11 +676,27 @@ def test_issue_evidence_keeps_public_stop_context_and_independent_counts(tmp_pat
 
     assert len(evidence) == 1
     assert evidence[0].stop_name == "תחנת מרכז"
+    assert evidence[0].direction_id == 1
+    assert evidence[0].direction_label == "מסוף מערב"
     assert evidence[0].agreeing_confirmations == 2
     assert evidence[0].independently_corroborated is True
     assert store.issue_evidence(
         NOW - timedelta(minutes=1), NOW + timedelta(minutes=1), route_id="missing"
     ) == ()
+    assert store.issue_evidence(
+        NOW - timedelta(minutes=1),
+        NOW + timedelta(minutes=1),
+        route_id="route-18",
+        direction_id=0,
+    ) == ()
+    assert len(
+        store.issue_evidence(
+            NOW - timedelta(minutes=1),
+            NOW + timedelta(minutes=1),
+            route_id="route-18",
+            direction_id=1,
+        )
+    ) == 1
 
 
 def test_previous_report_schema_is_migrated_for_public_stop_context(tmp_path) -> None:
@@ -710,4 +728,47 @@ def test_previous_report_schema_is_migrated_for_public_stop_context(tmp_path) ->
 
     with sqlite_connection(path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(reports)")}
-    assert {"stop_id", "route_id", "mode", "stop_latitude", "stop_longitude"} <= columns
+    assert {
+        "stop_id",
+        "route_id",
+        "mode",
+        "stop_latitude",
+        "stop_longitude",
+        "direction_id",
+        "direction_label",
+    } <= columns
+
+
+def test_report_store_discards_nonstandard_gtfs_direction_context(tmp_path) -> None:
+    path = tmp_path / "reports.sqlite3"
+    store = ReportStore(path, actor_hash_key="server-secret-" * 4)
+    report = _submission(type=ReportType.ROUTE_CHANGED)
+    context = JourneyPointContext(
+        journey_point_id=report.journeyPointId,
+        trip_id="trip-18",
+        service_date=NOW.date(),
+        stop_sequence=1,
+        stop_id="stop-1",
+        stop_code="100",
+        latitude=32.08,
+        longitude=34.78,
+        scheduled_at=NOW,
+        route_id="route-18",
+        route_label="18",
+        direction_id=7,
+        headsign="יעד לא תקני",
+    )
+
+    store.submit(
+        report,
+        _decision(report),
+        actor_token=ACTOR_A,
+        received_at=NOW,
+        context=context,
+    )
+
+    with sqlite_connection(path) as connection:
+        row = connection.execute(
+            "SELECT direction_id, direction_label FROM reports"
+        ).fetchone()
+    assert tuple(row) == (None, None)

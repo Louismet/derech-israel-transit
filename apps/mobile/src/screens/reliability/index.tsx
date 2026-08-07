@@ -75,7 +75,7 @@ export function ReliabilityScreen() {
   const query = selectedDirectionId === undefined
     ? allDirectionsQuery
     : directionQuery;
-  const issues = useIssuePatterns(routeId);
+  const issues = useIssuePatterns(routeId, selectedDirectionId);
   const nationalIssues = useNationalIssuePatterns();
   const operatorReliability = useOperatorReliability();
   const capabilities = useSourceCapabilities();
@@ -356,7 +356,7 @@ export function ReliabilityScreen() {
           {issues.data?.patterns.length ? (
             <SectionCard
               title="דפוסים שנוסעים תיעדו"
-              eyebrow={`${issues.data.periodLabel} · לפי תחנה ונסיעה`}
+              eyebrow={`${issues.data.periodLabel} · לפי תחנה, נסיעה וכיוון`}
             >
               {issues.data.patterns.slice(0, 5).map((pattern) => (
                 <View
@@ -371,6 +371,7 @@ export function ReliabilityScreen() {
                   <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 12 }}>
                     <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right', flex: 1 }}>
                       {reportCopy[pattern.reportType].label} · {pattern.stopName}
+                      {pattern.directionLabel ? ` · לכיוון ${pattern.directionLabel}` : ''}
                     </Text>
                     <Text
                       selectable
@@ -392,11 +393,17 @@ export function ReliabilityScreen() {
               <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
                 דיווח יחיד לעולם לא יוצר דפוס. אירועים חוזרים נספרים רק פעם אחת לכל רכב ותחנה.
               </Text>
-              {selectedDirectionId !== undefined ? (
-                <Text selectable style={{ color: colors.amber, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
-                  דפוסי דיווחי הנוסעים מוצגים כרגע לכל כיווני הקו. הסינון לפי כיוון חל על מדדי ההפעלה והאיחור שמעל.
+              {selectedDirectionId !== undefined && data.selectedDirectionLabel ? (
+                <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '800', lineHeight: 18, textAlign: 'right' }}>
+                  גם דפוסי הנוסעים מסוננים כעת לכיוון {data.selectedDirectionLabel}.
                 </Text>
               ) : null}
+            </SectionCard>
+          ) : selectedDirectionId !== undefined && issues.data ? (
+            <SectionCard title="אין עדיין דפוס נוסעים לכיוון הזה">
+              <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 20, textAlign: 'right' }}>
+                לא נמצאו מספיק אירועים נפרדים ומאומתים בכיוון שנבחר. דיווח יחיד אינו יוצר דפוס.
+              </Text>
             </SectionCard>
           ) : null}
         </>
