@@ -2,6 +2,8 @@
 
 Derech is a Hebrew-first national public-transport navigator for buses, Israel Railways, light rail, and walking. It combines official Ministry schedules and live feeds with passenger verification, historical reliability, and conservative predictions.
 
+Every push and pull request is checked on GitHub Actions against Python 3.11 through 3.14, the 95% backend coverage gate, mobile lint and TypeScript, all automated tests, and a production-style Expo web export. Workflow dependencies are commit-pinned and updated separately by Dependabot.
+
 The repository currently contains:
 
 - `apps/mobile` — Expo 57 mobile/web app.
