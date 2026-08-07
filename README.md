@@ -122,6 +122,20 @@ Each test week is predicted only from earlier weeks. The audit records Brier sco
 
 After a model audit, generate saved but non-public forecasts for a maximum 24-hour scheduled window with `python -m transit_backend.prediction_forecast_cli --history-start <timestamp> --cutoff <timestamp> --target-start <timestamp> --target-end <timestamp>`. Every row stores the source cutoff, model version, probability, uncertainty, evidence counts, and exact feature snapshot. Re-running the same model/cutoff/journey is idempotent. These shadow rows are exported to Supabase for evaluation but are not read by the passenger API.
 
+## Controlled prediction activation
+
+Prediction publication is disabled by default. `PREDICTION_ACTIVATION_ENABLED=true` becomes effective only when accountability is enabled and both the outcome and prediction-audit stores already exist. Activation is scoped to one route and one mode; buses, Israel Railways, and light rail never share an activation. The selected audit must be a `shadow_candidate`, pass every national gate, pass the route-level gates, match the mode, and use the same risk threshold as the activation policy.
+
+```powershell
+services/backend/.venv/Scripts/python.exe -m transit_backend.prediction_activation_cli status
+services/backend/.venv/Scripts/python.exe -m transit_backend.prediction_activation_cli activate --route route-18 --mode bus --audit-id <audit-id>
+docker compose -f infra/docker-compose.yml --profile prediction-activation up
+```
+
+An active model can add a separate Hebrew `higher_risk` advisory only when the forecast is fresh, the model is eligible, the probability minus its uncertainty still clears the threshold, and no stronger current evidence says the journey is live, passenger-confirmed, or likely not arriving. The official evidence badge remains unchanged. Offline snapshots remove the advisory. A saved-journey push uses equally explicit language that the warning is historical and is not a cancellation; a prediction failure never prevents the ordinary reminder from being delivered.
+
+Every forecast/channel decision and every published warning is retained in an auditable ledger. The monitoring worker compares matured decisions with later resolved outcomes. A normal review needs at least 100 matured decisions, five model signals, three published warnings, 90% resolved-label coverage, 95% precision, at most 0.5% false positives, calibration error at most 5%, and a Brier score better than the route base rate. Two published false positives trigger the emergency circuit breaker once three warnings have matured. A failed gate changes that route/mode activation to `rolled_back`; predictions immediately disappear while official and passenger evidence continue normally. Activation, decision and review ledgers are exported through the service-role-only Supabase pipeline and contain no passenger coordinates or identifiers.
+
 ## Saved places, lines, recurring journeys and alerts
 
 Favourite stops, places, lines and recurring journeys are stored only on the passenger's device and work without an account. A recurring journey stores its endpoints, Israeli weekdays, time meaning, target time and accessibility preference, then calculates a fresh route for the next matching occurrence. Departure-based journeys can schedule an optional local reminder 15 minutes before departure. Arrival-by journeys are also saved and recalculated correctly, but do not create a misleading fixed weekly reminder because their departure time depends on the current route. The operating system receives only local notification content, while the backend receives no recurring schedule.

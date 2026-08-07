@@ -66,6 +66,24 @@ services:
       ALERTS_ENABLED: "true"
       SCHEDULE_INDEX_ENABLED: "true"
       ALERT_STORE_PATH: /app/runtime/journey-alerts.sqlite3
+      OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
+      PREDICTION_AUDIT_PATH: /app/runtime/prediction-audit.sqlite3
+    volumes:
+      - siri-runtime:/app/runtime
+    restart: unless-stopped
+
+  prediction-activation-worker:
+    profiles: ["prediction-activation"]
+    build:
+      context: ../services/backend
+    command: ["python", "-m", "transit_backend.prediction_activation_worker"]
+    env_file:
+      - ../services/backend/.env
+    environment:
+      ACCOUNTABILITY_ENABLED: "true"
+      PREDICTION_ACTIVATION_ENABLED: "true"
+      OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
+      PREDICTION_AUDIT_PATH: /app/runtime/prediction-audit.sqlite3
     volumes:
       - siri-runtime:/app/runtime
     restart: unless-stopped

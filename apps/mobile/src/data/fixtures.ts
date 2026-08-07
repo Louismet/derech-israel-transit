@@ -57,6 +57,12 @@ export const fixtureNearby: NearbyPoint[] = [
         destination: 'פתח תקווה', scheduledAt: at(12), expectedAt: at(12), minutes: 12,
         status: 'scheduled_only', feedHealth: 'healthy', sourceLabel: 'לוח זמנים — אין אות חי',
         crowding: 'unknown',
+        riskAdvisory: {
+          status: 'higher_risk', riskLevel: 'elevated',
+          message: 'דפוס היסטורי מאומת מצביע על סיכון גבוה מהרגיל לנסיעה הזו. זו אינה הודעת ביטול; מומלץ לבדוק מידע חי לפני היציאה.',
+          sourceLabel: 'מודל היסטורי מבוקר', modelVersion: '1.0.0', sourceCutoffAt: at(-2),
+          exactEvidenceCount: 12, routeEvidenceCount: 286,
+        },
       },
     ],
   },

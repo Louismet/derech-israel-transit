@@ -9,6 +9,7 @@ import httpx
 from .accountability import OutcomeRevisionExport, OutcomeStore
 from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
 from .outcomes import aggregate_reliability
+from .prediction_activation import PredictionActivationStore
 from .prediction_shadow import PredictionAuditStore
 from .report_store import ReportStore
 
@@ -28,6 +29,9 @@ class SupabaseExportRun:
     issue_patterns: int
     model_backtests: int
     shadow_predictions: int
+    model_activations: int
+    prediction_decisions: int
+    activation_reviews: int
     remaining_revisions: bool
 
 
@@ -87,6 +91,7 @@ def export_accountability(
     *,
     report_store: ReportStore | None = None,
     prediction_audit_store: PredictionAuditStore | None = None,
+    prediction_activation_store: PredictionActivationStore | None = None,
     now: datetime | None = None,
     batch_size: int = 1000,
     maximum_rows: int = 20_000,
@@ -158,6 +163,28 @@ def export_accountability(
         prediction_rows,
         conflict="journey_key,model_version,source_cutoff_at",
     )
+    activation_rows = (
+        prediction_activation_store.export_activation_rows()
+        if prediction_activation_store
+        else []
+    )
+    decision_rows = (
+        prediction_activation_store.export_decision_rows()
+        if prediction_activation_store
+        else []
+    )
+    review_rows = (
+        prediction_activation_store.export_review_rows()
+        if prediction_activation_store
+        else []
+    )
+    client.upsert("operation_model_activations", activation_rows, conflict="id")
+    client.upsert(
+        "operation_prediction_decisions",
+        decision_rows,
+        conflict="activation_id,journey_key,channel,source_cutoff_at",
+    )
+    client.upsert("operation_activation_reviews", review_rows, conflict="id")
 
     remaining = bool(outcome_store.revisions_after(checkpoint, limit=1))
     if exported:
@@ -169,6 +196,9 @@ def export_accountability(
         issue_patterns=len(issue_rows),
         model_backtests=len(model_rows),
         shadow_predictions=len(prediction_rows),
+        model_activations=len(activation_rows),
+        prediction_decisions=len(decision_rows),
+        activation_reviews=len(review_rows),
         remaining_revisions=remaining,
     )
 

@@ -1,3 +1,4 @@
+import logging
 import statistics
 from datetime import UTC, datetime, timedelta
 
@@ -33,6 +34,7 @@ from .models import (
 )
 from .otp import OtpClient, OtpPlanError
 from .outcomes import aggregate_reliability
+from .prediction_activation import ActivationPolicy, PredictionActivationStore
 from .report_store import (
     DuplicateConfirmationError,
     DuplicateReportError,
@@ -52,6 +54,8 @@ from .schedule_index import (
 )
 from .siri import SiriClient, SiriGateway, SiriLiveResult
 from .siri_store import SiriAuditStore
+
+LOGGER = logging.getLogger("derech.api")
 
 settings = get_settings()
 siri_audit_store = (
@@ -109,6 +113,16 @@ place_search_gateway = (
     if settings.google_place_search_configured
     else None
 )
+prediction_activation_store = (
+    PredictionActivationStore(
+        settings.prediction_audit_path,
+        policy=ActivationPolicy(
+            maximum_forecast_age_hours=settings.prediction_maximum_forecast_age_hours
+        ),
+    )
+    if settings.prediction_activation_configured
+    else None
+)
 app = FastAPI(
     title="Derech API",
     version="0.1.0",
@@ -147,6 +161,13 @@ def health() -> HealthResponse:
         ),
         accountabilityEnabled=settings.accountability_enabled,
         accountabilityConfigured=bool(outcome_store and schedule_index_available),
+        predictionActivationEnabled=settings.prediction_activation_enabled,
+        predictionActivationConfigured=bool(prediction_activation_store),
+        activePredictionRoutes=(
+            len(prediction_activation_store.active_activations())
+            if prediction_activation_store
+            else 0
+        ),
         alertsEnabled=settings.alerts_enabled,
         alertsConfigured=bool(alert_store and schedule_index_available),
         placeSearchEnabled=settings.google_place_search_enabled,
@@ -217,7 +238,8 @@ async def nearby(
         try:
             index = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE)
             points = index.nearby(latitude, longitude, radius_meters)
-            return await _overlay_live_points(index, points)
+            live_points = await _overlay_live_points(index, points)
+            return _overlay_prediction_advisories(live_points)
         except ScheduleIndexError as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
     return nearby_points()
@@ -230,7 +252,8 @@ async def arrivals(point_id: str) -> list[dict]:
             index = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE)
             scheduled = index.arrivals(point_id)
             point = {"id": point_id, "arrivals": scheduled}
-            return (await _overlay_live_points(index, [point]))[0]["arrivals"]
+            live_points = await _overlay_live_points(index, [point])
+            return _overlay_prediction_advisories(live_points)[0]["arrivals"]
         except ScheduleIndexError as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
     for point in nearby_points():
@@ -521,6 +544,27 @@ async def _overlay_live_points(
     else:
         live = await siri_gateway.get(refs.values())
     return apply_siri_overlay(points, refs, live)
+
+
+def _overlay_prediction_advisories(points: list[dict]) -> list[dict]:
+    if prediction_activation_store is None:
+        return points
+    instant = datetime.now(UTC)
+    for point in points:
+        for arrival in point.get("arrivals", []):
+            try:
+                advisory = prediction_activation_store.advisory_for_journey_point(
+                    arrival["journeyPointId"],
+                    now=instant,
+                    channel="nearby",
+                    current_status=arrival.get("status", "scheduled_only"),
+                )
+            except Exception:
+                LOGGER.exception("prediction_advisory_failed")
+                advisory = None
+            if advisory is not None:
+                arrival["riskAdvisory"] = advisory.as_api()
+    return points
 
 
 def _siri_capability_health() -> str:

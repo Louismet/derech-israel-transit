@@ -79,6 +79,22 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
             assert start < end
             return tuple(_issue(index) for index in range(3))
 
+    class Activations:
+        def export_activation_rows(self):
+            return [{"id": "activation-1"}]
+
+        def export_decision_rows(self):
+            return [
+                {
+                    "activation_id": "activation-1",
+                    "journey_key": "jp:2026-08-07:trip-1",
+                    "channel": "nearby",
+                }
+            ]
+
+        def export_review_rows(self):
+            return [{"id": "review-1"}]
+
     client = Client()
     prediction_audits = PredictionAuditStore(tmp_path / "prediction.sqlite3")
     prediction_audits.save(time_split_backtest(()), created_at=NOW)
@@ -87,6 +103,7 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
         client,
         report_store=Reports(),
         prediction_audit_store=prediction_audits,
+        prediction_activation_store=Activations(),
         now=NOW,
         batch_size=1,
         maximum_rows=2,
@@ -106,8 +123,14 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
     assert outcomes[0][1][0]["direction_id"] == 1
     assert first.issue_patterns == 2
     assert first.model_backtests == 1
+    assert first.model_activations == 1
+    assert first.prediction_decisions == 1
+    assert first.activation_reviews == 1
     model_call = [call for call in client.upserts if call[0] == "operation_model_backtests"]
     assert model_call[0][1][0]["model_version"] == "1.0.0"
+    assert any(call[0] == "operation_model_activations" for call in client.upserts)
+    assert any(call[0] == "operation_prediction_decisions" for call in client.upserts)
+    assert any(call[0] == "operation_activation_reviews" for call in client.upserts)
     assert client.deletes[0][0] == "accountability_issue_patterns"
 
     second = export_accountability(

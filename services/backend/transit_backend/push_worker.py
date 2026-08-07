@@ -7,6 +7,11 @@ import httpx
 
 from .alert_store import AlertStore, DueJourneyAlert
 from .config import get_settings
+from .prediction_activation import (
+    ActivationPolicy,
+    OperationRiskAdvisory,
+    PredictionActivationStore,
+)
 
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
 LOGGER = logging.getLogger("derech.push-alerts")
@@ -31,24 +36,18 @@ class ExpoPushClient:
             headers["Authorization"] = f"Bearer {access_token}"
         self.client = httpx.Client(headers=headers, timeout=20, transport=transport)
 
-    def send(self, alerts: tuple[DueJourneyAlert, ...]) -> tuple[PushDelivery, ...]:
+    def send(
+        self,
+        alerts: tuple[DueJourneyAlert, ...],
+        *,
+        advisories: dict[str, OperationRiskAdvisory] | None = None,
+    ) -> tuple[PushDelivery, ...]:
         if not alerts:
             return ()
+        risk_by_alert = advisories or {}
         response = self.client.post(
             EXPO_PUSH_URL,
-            json=[
-                {
-                    "to": alert.push_token,
-                    "title": f"דרך · קו {alert.route_label} מתקרב",
-                    "body": f"הגיע הזמן להתכונן לעלייה בתחנת {alert.stop_name}.",
-                    "sound": "default",
-                    "data": {
-                        "journeyPointId": alert.journey_point_id,
-                        "url": "derech:///",
-                    },
-                }
-                for alert in alerts
-            ],
+            json=[_push_payload(alert, risk_by_alert.get(alert.id)) for alert in alerts],
         )
         response.raise_for_status()
         tickets = response.json().get("data")
@@ -69,10 +68,31 @@ def deliver_due_alerts(
     client: ExpoPushClient,
     *,
     now: datetime | None = None,
+    prediction_store: PredictionActivationStore | None = None,
+    current_statuses: dict[str, str] | None = None,
 ) -> tuple[PushDelivery, ...]:
     instant = now or datetime.now(UTC)
     alerts = store.due(now=instant)
-    deliveries = client.send(alerts)
+    advisories: dict[str, OperationRiskAdvisory] = {}
+    if prediction_store is not None:
+        statuses = current_statuses or {}
+        for alert in alerts:
+            try:
+                advisory = prediction_store.advisory_for_journey_point(
+                    alert.journey_point_id,
+                    now=instant,
+                    channel="push",
+                    current_status=statuses.get(
+                        alert.journey_point_id,
+                        "data_unavailable",
+                    ),
+                )
+            except Exception:
+                LOGGER.exception("prediction_advisory_failed")
+                advisory = None
+            if advisory is not None:
+                advisories[alert.id] = advisory
+    deliveries = client.send(alerts, advisories=advisories)
     for delivery in deliveries:
         if delivery.accepted:
             store.mark_sent(delivery.alert_id, sent_at=instant)
@@ -97,14 +117,55 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
         maximum_active_alerts=settings.alert_maximum_active_per_device,
     )
     client = ExpoPushClient(access_token=settings.expo_access_token)
+    prediction_store = (
+        PredictionActivationStore(
+            settings.prediction_audit_path,
+            policy=ActivationPolicy(
+                maximum_forecast_age_hours=settings.prediction_maximum_forecast_age_hours
+            ),
+        )
+        if settings.prediction_activation_configured
+        else None
+    )
     while True:
         try:
-            deliveries = deliver_due_alerts(store, client)
+            deliveries = deliver_due_alerts(
+                store,
+                client,
+                prediction_store=prediction_store,
+            )
             if deliveries:
                 LOGGER.info("push_alert_batch count=%s", len(deliveries))
         except Exception:
             LOGGER.exception("push_alert_batch_failed")
         time.sleep(settings.alert_worker_interval_seconds)
+
+
+def _push_payload(
+    alert: DueJourneyAlert,
+    advisory: OperationRiskAdvisory | None,
+) -> dict[str, object]:
+    data = {
+        "journeyPointId": alert.journey_point_id,
+        "url": "derech:///",
+    }
+    if advisory is None:
+        title = f"דרך · קו {alert.route_label} מתקרב"
+        body = f"הגיע הזמן להתכונן לעלייה בתחנת {alert.stop_name}."
+    else:
+        title = f"דרך · כדאי לבדוק את קו {alert.route_label}"
+        body = (
+            "זוהה סיכון היסטורי גבוה מהרגיל לנסיעה. "
+            "זו אינה הודעת ביטול; בדקו מידע חי לפני היציאה."
+        )
+        data["riskStatus"] = advisory.status
+    return {
+        "to": alert.push_token,
+        "title": title,
+        "body": body,
+        "sound": "default",
+        "data": data,
+    }
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -19,5 +19,6 @@ export function arrivalWithoutLiveEvidence(arrival: Arrival, online: boolean): A
     sourceLabel: 'עותק שמור · אין אימות חי',
     observedAt: undefined,
     confidence: undefined,
+    riskAdvisory: undefined,
   };
 }

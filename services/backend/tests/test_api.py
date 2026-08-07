@@ -13,6 +13,7 @@ from transit_backend.main import app
 from transit_backend.models import Coordinate, PlaceSearchItem, PlaceSearchResponse
 from transit_backend.otp import OtpClient, OtpPlanError
 from transit_backend.outcomes import JourneyEvidence, OfficialJourneyEvidence, resolve_journey
+from transit_backend.prediction_activation import OperationRiskAdvisory
 from transit_backend.report_store import ReportIssueEvidence, ReportStore
 from transit_backend.schedule_index import INDEX_FILE, JourneyPointContext
 from transit_backend.siri import SiriLiveResult, SiriStopVisit
@@ -32,6 +33,9 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["reportsConfigured"] is False
     assert response.json()["accountabilityEnabled"] is False
     assert response.json()["accountabilityConfigured"] is False
+    assert response.json()["predictionActivationEnabled"] is False
+    assert response.json()["predictionActivationConfigured"] is False
+    assert response.json()["activePredictionRoutes"] == 0
     assert response.json()["alertsEnabled"] is False
     assert response.json()["alertsConfigured"] is False
     assert response.json()["placeSearchEnabled"] is False
@@ -277,6 +281,63 @@ def test_arrivals_and_capabilities_are_exposed() -> None:
     bus = next(item for item in capabilities.json() if item["sourceId"] == "mot-bus")
     assert bus["feedHealth"] == "unconfigured"
     assert "טרם הוגדר" in bus["note"]
+
+
+def test_prediction_advisory_overlay_is_supplemental_and_never_relabels_live(
+    monkeypatch,
+) -> None:
+    seen_statuses = []
+
+    class Predictions:
+        def advisory_for_journey_point(
+            self,
+            journey_point_id,
+            *,
+            now,
+            channel,
+            current_status,
+        ):
+            del now
+            assert journey_point_id.startswith("jp:2026-08-07:")
+            assert channel == "nearby"
+            seen_statuses.append(current_status)
+            if current_status == "live":
+                return None
+            return OperationRiskAdvisory(
+                status="higher_risk",
+                risk_level="elevated",
+                message="זו אינה הודעת ביטול.",
+                source_label="מודל היסטורי מבוקר",
+                model_version="1.0.0",
+                source_cutoff_at=datetime(2026, 8, 7, 8, tzinfo=UTC),
+                exact_evidence_count=20,
+                route_evidence_count=300,
+            )
+
+    points = [
+        {
+            "id": "stop-1",
+            "arrivals": [
+                {
+                    "journeyPointId": "jp:2026-08-07:trip-live:1",
+                    "status": "live",
+                },
+                {
+                    "journeyPointId": "jp:2026-08-07:trip-scheduled:1",
+                    "status": "scheduled_only",
+                },
+            ],
+        }
+    ]
+    monkeypatch.setattr(main_module, "prediction_activation_store", Predictions())
+
+    result = main_module._overlay_prediction_advisories(points)
+
+    assert seen_statuses == ["live", "scheduled_only"]
+    assert result[0]["arrivals"][0]["status"] == "live"
+    assert "riskAdvisory" not in result[0]["arrivals"][0]
+    assert result[0]["arrivals"][1]["status"] == "scheduled_only"
+    assert result[0]["arrivals"][1]["riskAdvisory"]["status"] == "higher_risk"
 
 
 def test_enabled_but_unconfigured_siri_never_fakes_live_data(monkeypatch) -> None:

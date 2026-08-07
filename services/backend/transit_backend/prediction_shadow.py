@@ -266,6 +266,7 @@ def time_split_backtest(
     cursor = first + timedelta(days=minimum_training_days)
     predictions: list[tuple[int, float, bool, float]] = []
     route_predictions: dict[str, list[tuple[int, float, bool, float]]] = defaultdict(list)
+    route_modes: dict[str, set[str]] = defaultdict(set)
     folds: list[BacktestFold] = []
     tested_scheduled = 0
     while cursor <= last:
@@ -298,6 +299,7 @@ def time_split_backtest(
                 )
             )
             route_predictions[item.route_id].append(predictions[-1])
+            route_modes[item.route_id].add(item.mode)
         tested_scheduled += len(test)
         folds.append(
             BacktestFold(
@@ -321,8 +323,10 @@ def time_split_backtest(
         if len(route_items) < 100:
             continue
         route_metrics = _metrics(route_items, len(route_items), risk_threshold)
+        route_mode = next(iter(route_modes[route_id])) if len(route_modes[route_id]) == 1 else None
         eligible = bool(
-            route_metrics["predictedNoShows"] >= 5
+            route_mode is not None
+            and route_metrics["predictedNoShows"] >= 5
             and route_metrics["noShowPrecision"] is not None
             and route_metrics["noShowPrecision"] >= 0.95
             and route_metrics["falsePositiveRate"] <= 0.005
@@ -334,6 +338,7 @@ def time_split_backtest(
         )
         route_evaluations[route_id] = {
             **route_metrics,
+            "mode": route_mode,
             "activationEligible": eligible,
         }
         if eligible:
@@ -424,6 +429,7 @@ class PredictionAuditStore:
                   mode TEXT NOT NULL,
                   direction_id INTEGER,
                   probability_not_operated REAL NOT NULL,
+                  base_risk REAL NOT NULL DEFAULT 0.02,
                   uncertainty REAL NOT NULL,
                   evidence_status TEXT NOT NULL,
                   exact_evidence_count INTEGER NOT NULL,
@@ -436,6 +442,17 @@ class PredictionAuditStore:
                 );
                 """
             )
+            prediction_columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(operation_shadow_predictions)"
+                )
+            }
+            if "base_risk" not in prediction_columns:
+                connection.execute(
+                    "ALTER TABLE operation_shadow_predictions "
+                    "ADD COLUMN base_risk REAL NOT NULL DEFAULT 0.02"
+                )
 
     def save(self, result: OperationBacktest, *, created_at: datetime | None = None) -> str:
         audit_id = str(uuid4())
@@ -531,6 +548,7 @@ class PredictionAuditStore:
                 item.mode,
                 item.direction_id,
                 item.risk.probability_not_operated,
+                item.risk.base_risk,
                 item.risk.uncertainty,
                 item.risk.status,
                 item.risk.exact_evidence_count,
@@ -550,10 +568,10 @@ class PredictionAuditStore:
                 INSERT OR IGNORE INTO operation_shadow_predictions(
                   journey_key, scheduled_at, route_id, route_label, operator_id,
                   operator_name, mode, direction_id, probability_not_operated,
-                  uncertainty, evidence_status, exact_evidence_count,
+                  base_risk, uncertainty, evidence_status, exact_evidence_count,
                   route_evidence_count, features_json, model_version,
                   source_cutoff_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 values,
             )
@@ -581,6 +599,7 @@ class PredictionAuditStore:
                 "mode": row["mode"],
                 "direction_id": row["direction_id"],
                 "probability_not_operated": row["probability_not_operated"],
+                "base_risk": row["base_risk"],
                 "uncertainty": row["uncertainty"],
                 "evidence_status": row["evidence_status"],
                 "exact_evidence_count": row["exact_evidence_count"],

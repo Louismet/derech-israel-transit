@@ -8,6 +8,7 @@ from cryptography.fernet import Fernet
 
 from transit_backend.alert_store import AlertLimitError, AlertStore, AlertStoreError
 from transit_backend.models import JourneyAlertSubmission
+from transit_backend.prediction_activation import OperationRiskAdvisory
 from transit_backend.push_worker import ExpoPushClient, deliver_due_alerts
 from transit_backend.schedule_index import JourneyPointContext
 
@@ -185,6 +186,69 @@ def test_push_client_rejects_malformed_ticket_batches(tmp_path) -> None:
     with pytest.raises(RuntimeError, match="invalid"):
         client.send((alert,))
     assert client.send(()) == ()
+
+
+def test_push_worker_adds_a_separate_risk_warning_and_suppresses_it_for_live_status(
+    tmp_path,
+) -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"data": [{"status": "ok", "id": "ticket"}]})
+
+    class Predictions:
+        def advisory_for_journey_point(
+            self,
+            journey_point_id,
+            *,
+            now,
+            channel,
+            current_status,
+        ):
+            assert journey_point_id == "jp:2026-08-07:trip-18:1"
+            assert now == NOW + timedelta(minutes=25)
+            assert channel == "push"
+            if current_status == "live":
+                return None
+            return OperationRiskAdvisory(
+                status="higher_risk",
+                risk_level="elevated",
+                message="זו אינה הודעת ביטול.",
+                source_label="מודל היסטורי מבוקר",
+                model_version="1.0.0",
+                source_cutoff_at=NOW,
+                exact_evidence_count=20,
+                route_evidence_count=300,
+            )
+
+    first_store = _store(tmp_path / "risk.sqlite3")
+    first_store.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    client = ExpoPushClient(transport=httpx.MockTransport(handler))
+    deliver_due_alerts(
+        first_store,
+        client,
+        now=NOW + timedelta(minutes=25),
+        prediction_store=Predictions(),
+    )
+
+    warning = requests[0][0]
+    assert warning["data"]["riskStatus"] == "higher_risk"
+    assert "אינה הודעת ביטול" in warning["body"]
+    assert "כדאי לבדוק" in warning["title"]
+
+    second_store = _store(tmp_path / "live.sqlite3")
+    second_store.subscribe(_submission(), _context(), actor_token=ACTOR, received_at=NOW)
+    deliver_due_alerts(
+        second_store,
+        client,
+        now=NOW + timedelta(minutes=25),
+        prediction_store=Predictions(),
+        current_statuses={"jp:2026-08-07:trip-18:1": "live"},
+    )
+    live_payload = requests[1][0]
+    assert "riskStatus" not in live_payload["data"]
+    assert live_payload["title"] == "דרך · קו 18 מתקרב"
 
 
 def test_push_token_model_validation() -> None:

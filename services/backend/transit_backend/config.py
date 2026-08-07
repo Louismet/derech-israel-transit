@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     accountability_worker_interval_seconds: int = Field(default=900, ge=60, le=3600)
     accountability_revisit_hours: int = Field(default=6, ge=2, le=24)
     prediction_audit_path: Path = DEFAULT_DATA_DIR / "prediction-audit.sqlite3"
+    prediction_activation_enabled: bool = False
+    prediction_maximum_forecast_age_hours: int = Field(default=6, ge=1, le=24)
+    prediction_activation_review_interval_seconds: int = Field(
+        default=3600, ge=300, le=86_400
+    )
     alerts_enabled: bool = False
     alert_store_path: Path = DEFAULT_DATA_DIR / "journey-alerts.sqlite3"
     alert_actor_hash_key: str | None = Field(default=None, repr=False)
@@ -100,6 +105,15 @@ class Settings(BaseSettings):
             and len(self.alert_actor_hash_key) >= 32
             and self.push_token_encryption_key
             and len(self.push_token_encryption_key) == 44
+        )
+
+    @property
+    def prediction_activation_configured(self) -> bool:
+        return bool(
+            self.prediction_activation_enabled
+            and self.accountability_enabled
+            and self.prediction_audit_path.exists()
+            and self.outcome_store_path.exists()
         )
 
     @property

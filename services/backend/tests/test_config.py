@@ -46,3 +46,21 @@ def test_google_place_search_requires_an_explicit_server_key() -> None:
 
     configured.google_maps_server_api_key = None
     assert configured.google_place_search_configured is False
+
+
+def test_prediction_activation_requires_explicit_enablement_and_both_stores(tmp_path) -> None:
+    audit = tmp_path / "prediction.sqlite3"
+    outcomes = tmp_path / "outcomes.sqlite3"
+    audit.touch()
+    outcomes.touch()
+    configured = Settings(
+        _env_file=None,
+        prediction_activation_enabled=True,
+        accountability_enabled=True,
+        prediction_audit_path=audit,
+        outcome_store_path=outcomes,
+    )
+
+    assert configured.prediction_activation_configured is True
+    configured.accountability_enabled = False
+    assert configured.prediction_activation_configured is False

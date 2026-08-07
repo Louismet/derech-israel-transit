@@ -5,6 +5,7 @@ from dataclasses import asdict
 
 from .accountability import OutcomeStore
 from .config import get_settings
+from .prediction_activation import PredictionActivationStore
 from .prediction_shadow import PredictionAuditStore
 from .report_store import ReportStore
 from .supabase_export import SupabaseRestClient, export_accountability
@@ -40,6 +41,11 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
         if settings.prediction_audit_path.exists()
         else None
     )
+    prediction_activation_store = (
+        PredictionActivationStore(settings.prediction_audit_path)
+        if settings.prediction_audit_path.exists()
+        else None
+    )
     while True:
         try:
             run = export_accountability(
@@ -47,6 +53,7 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
                 client,
                 report_store=report_store,
                 prediction_audit_store=prediction_audit_store,
+                prediction_activation_store=prediction_activation_store,
                 batch_size=settings.supabase_export_batch_size,
                 maximum_rows=settings.supabase_export_maximum_rows,
                 issue_period_days=settings.supabase_issue_period_days,

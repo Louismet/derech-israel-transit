@@ -18,6 +18,17 @@ export type EvidenceStatus =
 
 export type FeedHealth = 'healthy' | 'delayed' | 'outage' | 'unsupported' | 'unconfigured';
 
+export interface OperationRiskAdvisory {
+  status: 'higher_risk';
+  riskLevel: 'elevated';
+  message: string;
+  sourceLabel: string;
+  modelVersion: string;
+  sourceCutoffAt: string;
+  exactEvidenceCount: number;
+  routeEvidenceCount: number;
+}
+
 export type ReportType =
   | 'arrived'
   | 'did_not_arrive'
@@ -74,6 +85,7 @@ export interface Arrival {
   platform?: string;
   crowding?: 'unknown' | 'seats' | 'standing' | 'full';
   confidence?: number;
+  riskAdvisory?: OperationRiskAdvisory;
 }
 
 export interface NearbyPoint extends PlaceSummary {

@@ -17,6 +17,16 @@ const liveArrival: Arrival = {
   sourceLabel: 'מיקום רכב ממשרד התחבורה',
   observedAt: '2026-08-07T07:58:00+03:00',
   confidence: 0.97,
+  riskAdvisory: {
+    status: 'higher_risk',
+    riskLevel: 'elevated',
+    message: 'דפוס היסטורי מאומת מצביע על סיכון מוגבר. זו אינה הודעת ביטול.',
+    sourceLabel: 'מודל היסטורי מבוקר',
+    modelVersion: '1.0.0',
+    sourceCutoffAt: '2026-08-07T07:55:00+03:00',
+    exactEvidenceCount: 10,
+    routeEvidenceCount: 120,
+  },
 };
 
 it('preserves current evidence while online', () => {
@@ -30,5 +40,6 @@ it('removes live claims from an offline snapshot', () => {
     sourceLabel: 'עותק שמור · אין אימות חי',
     observedAt: undefined,
     confidence: undefined,
+    riskAdvisory: undefined,
   });
 });

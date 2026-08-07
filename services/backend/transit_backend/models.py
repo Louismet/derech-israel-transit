@@ -192,6 +192,9 @@ class HealthResponse(BaseModel):
     reportsConfigured: bool
     accountabilityEnabled: bool
     accountabilityConfigured: bool
+    predictionActivationEnabled: bool
+    predictionActivationConfigured: bool
+    activePredictionRoutes: int
     alertsEnabled: bool
     alertsConfigured: bool
     placeSearchEnabled: bool
