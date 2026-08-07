@@ -14,7 +14,7 @@ import httpx
 from .release_readiness import configure_utf8_console
 
 TransitProbeMode = Literal["bus", "rail"]
-SMOKE_VERSION = "production-siri-v3"
+SMOKE_VERSION = "production-transit-feeds-v4"
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,10 @@ class DeploymentSmokeReceipt:
     gtfs_sha256: str
     trip_id_map_sha256: str
     siri_checked_at: datetime
+    service_alert_checked_at: datetime
+    service_alert_feed_timestamp: datetime
+    service_alert_payload_hash: str
+    service_alert_count: int
     probe_count: int
     live_mode_counts: dict[str, int]
 
@@ -57,6 +61,23 @@ class DeploymentSmokeReceipt:
                 "siriCheckedAt": self.siri_checked_at.isoformat(),
                 "probeCount": self.probe_count,
                 "liveModeCounts": self.live_mode_counts,
+            },
+        }
+
+    def as_service_alert_evidence(self) -> dict[str, object]:
+        return {
+            "status": "passed",
+            "verifiedAt": self.verified_at.isoformat(),
+            "expiresAt": self.expires_at.isoformat(),
+            "evidenceRef": self.evidence_ref.replace(
+                "smoke/siri/", "smoke/service-alerts/", 1
+            ),
+            "details": {
+                "smokeVersion": SMOKE_VERSION,
+                "checkedAt": self.service_alert_checked_at.isoformat(),
+                "feedTimestamp": self.service_alert_feed_timestamp.isoformat(),
+                "payloadHash": self.service_alert_payload_hash,
+                "currentAlerts": self.service_alert_count,
             },
         }
 
@@ -111,6 +132,13 @@ def run_production_siri_smoke(
         ]
         siri = _get_json(client, "/v1/meta/feeds/siri")
         siri_checked_at, maximum_age_seconds = _validate_siri(siri, now=instant)
+        service_alerts = _get_json(client, "/v1/meta/feeds/service-alerts")
+        (
+            service_alert_checked_at,
+            service_alert_feed_timestamp,
+            service_alert_payload_hash,
+            service_alert_count,
+        ) = _validate_service_alerts(service_alerts, now=instant)
         counts, live_refs = _validate_live_modes(
             nearby_payloads,
             now=instant,
@@ -129,6 +157,10 @@ def run_production_siri_smoke(
             "gtfsSha256": gtfs_sha256,
             "tripIdMapSha256": trip_id_map_sha256,
             "siriCheckedAt": siri_checked_at.isoformat(),
+            "serviceAlertCheckedAt": service_alert_checked_at.isoformat(),
+            "serviceAlertFeedTimestamp": service_alert_feed_timestamp.isoformat(),
+            "serviceAlertPayloadHash": service_alert_payload_hash,
+            "serviceAlertCount": service_alert_count,
             "liveModeCounts": counts,
             "liveRefs": sorted(live_refs),
         },
@@ -144,6 +176,10 @@ def run_production_siri_smoke(
         gtfs_sha256=gtfs_sha256,
         trip_id_map_sha256=trip_id_map_sha256,
         siri_checked_at=siri_checked_at,
+        service_alert_checked_at=service_alert_checked_at,
+        service_alert_feed_timestamp=service_alert_feed_timestamp,
+        service_alert_payload_hash=service_alert_payload_hash,
+        service_alert_count=service_alert_count,
         probe_count=len(probes),
         live_mode_counts=counts,
     )
@@ -174,6 +210,7 @@ def write_siri_evidence(path: str | Path, receipt: DeploymentSmokeReceipt) -> No
     checks = payload["checks"]
     assert isinstance(checks, dict)
     checks["siri_authorized_live"] = receipt.as_evidence()
+    checks["service_alerts_authorized_feed"] = receipt.as_service_alert_evidence()
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
     try:
@@ -283,6 +320,8 @@ def _validate_health(payload: object, *, now: datetime) -> None:
         "siriConfigured",
         "siriEnabled",
         "siriRawAuditEncrypted",
+        "serviceAlertsEnabled",
+        "serviceAlertsConfigured",
         "otpConfigured",
         "scheduleIndexConfigured",
     )
@@ -297,7 +336,7 @@ def _validate_health(payload: object, *, now: datetime) -> None:
     if not valid:
         raise DeploymentSmokeError(
             "production_health_failed",
-            "השרת אינו מצהיר על production מלא ללא fixture ועם GTFS, OTP ו-SIRI פעילים.",
+            "השרת אינו מצהיר על production מלא ללא fixture ועם GTFS, OTP, SIRI והתראות רשמיות פעילים.",
         )
 
 
@@ -355,7 +394,13 @@ def _validate_capabilities(payload: object) -> None:
         and source.get("feedHealth") in {"healthy", "unsupported"}
         for source in light_rails
     )
-    if not official_live_ok or not light_rail_ok:
+    service_alerts_ok = all(
+        source
+        and source.get("serviceAlertsHealth") == "healthy"
+        and source.get("cancellations") is True
+        for source in (bus, rail, *light_rails)
+    )
+    if not official_live_ok or not light_rail_ok or not service_alerts_ok:
         raise DeploymentSmokeError(
             "capabilities_failed",
             "חוזה המקורות אינו מכסה אוטובוסים, רכבת ישראל ושתי מערכות הרכבת הקלה באופן כנה.",
@@ -393,6 +438,60 @@ def _validate_siri(payload: object, *, now: datetime) -> tuple[datetime, float]:
             "SIRI אינו בריא, טרי, מוצפן או עומד במדיניות השמירה והקצב.",
         )
     return checked_at, float(maximum_age)
+
+
+def _validate_service_alerts(
+    payload: object,
+    *,
+    now: datetime,
+) -> tuple[datetime, datetime, str, int]:
+    if not isinstance(payload, dict):
+        raise _contract_error()
+    checked_at = _parse_timestamp(payload.get("checkedAt"))
+    feed_timestamp = _parse_timestamp(payload.get("feedTimestamp"))
+    payload_hash = payload.get("payloadHash")
+    current_alerts = payload.get("currentAlerts")
+    minimum_interval = payload.get("minimumRequestIntervalSeconds")
+    maximum_age = payload.get("maxSourceAgeSeconds")
+    retention_days = payload.get("retentionDays")
+    valid_limits = (
+        _is_number(minimum_interval)
+        and 300 <= minimum_interval <= 3600
+        and _is_number(maximum_age)
+        and 300 <= maximum_age <= 1800
+        and _is_positive_int(retention_days)
+        and 30 <= retention_days <= 730
+    )
+    freshness_limit = float(maximum_age) + 30 if _is_number(maximum_age) else 0
+    check_limit = (
+        max(float(minimum_interval), float(maximum_age)) + 90
+        if _is_number(minimum_interval) and _is_number(maximum_age)
+        else 0
+    )
+    valid = (
+        payload.get("enabled") is True
+        and payload.get("configured") is True
+        and payload.get("health") == "healthy"
+        and payload.get("errorCode") is None
+        and isinstance(payload_hash, str)
+        and bool(re.fullmatch(r"[0-9a-f]{64}", payload_hash))
+        and _is_nonnegative_int(current_alerts)
+        and valid_limits
+        and _fresh(feed_timestamp, now=now, maximum_age_seconds=freshness_limit)
+        and _fresh(checked_at, now=now, maximum_age_seconds=check_limit)
+    )
+    if (
+        not valid
+        or checked_at is None
+        or feed_timestamp is None
+        or not isinstance(payload_hash, str)
+        or not isinstance(current_alerts, int)
+    ):
+        raise DeploymentSmokeError(
+            "service_alert_health_failed",
+            "חבילת התראות השירות הרשמית אינה בריאה, טרייה או עומדת במדיניות FULL_DATASET והקצב.",
+        )
+    return checked_at, feed_timestamp, payload_hash, current_alerts
 
 
 def _validate_live_modes(
@@ -551,6 +650,10 @@ def _contract_error() -> DeploymentSmokeError:
 
 def _is_positive_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _is_nonnegative_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _is_number(value: object) -> bool:

@@ -22,7 +22,7 @@ pnpm dev:web
 
 The mobile app defaults to a complete local fixture dataset when `EXPO_PUBLIC_API_URL` is not set. This makes the product reviewable before Ministry SIRI credentials and Supabase infrastructure exist.
 
-For the backend, copy `services/backend/.env.example` to `.env`, install the Python package, and run `uvicorn transit_backend.main:app --reload`. Live Ministry ingestion remains disabled until a fixed-IP SIRI credential is supplied.
+For the backend, copy `services/backend/.env.example` to `.env`, install the Python package, and run `uvicorn transit_backend.main:app --reload`. Live Ministry ingestion remains disabled until the fixed-IP SIRI credential and the Ministry Service Alerts feed URL are supplied.
 
 Prepare the national routing data in this order:
 
@@ -107,11 +107,11 @@ services/backend/.venv/Scripts/python.exe -m transit_backend.release_readiness `
   --strict
 ```
 
-The command reports only named checks and Hebrew remediation text; it never includes environment values, keys, tokens, or file contents in text or JSON output. It verifies production-only origins, national GTFS, the official SIRI trip-ID map and an index built from that exact map, OTP/SIRI, both device-integrity platforms in `shadow`, reporting, App Attest risk monitoring, coordinated-abuse monitoring, accountability/Supabase, push encryption, Google Places, separation of private keys, and the mobile EAS/Maps/API configuration.
+The command reports only named checks and Hebrew remediation text; it never includes environment values, keys, tokens, or file contents in text or JSON output. It verifies production-only origins, national GTFS, the official SIRI trip-ID map and an index built from that exact map, OTP/SIRI, a populated official Service Alerts store, both device-integrity platforms in `shadow`, reporting, App Attest risk monitoring, coordinated-abuse monitoring, accountability/Supabase, push encryption, Google Places, separation of private keys, and the mobile EAS/Maps/API configuration.
 
-Configuration alone is not enough. Strict mode also requires fresh external receipts for the authorized SIRI feed, applied Supabase migrations, the national OTP graph, Google key restrictions, a Play-distributed Android device test, a TestFlight iPhone test, and privacy/legal review. Copy [the evidence example](docs/release-evidence.example.json) to the ignored `docs/release-evidence.local.json` and replace it with real non-secret run or ticket references. Missing, expired, future-dated, malformed, or query-bearing references do not pass. Do not put credentials or raw passenger data in an evidence file.
+Configuration alone is not enough. Strict mode also requires fresh external receipts for the authorized SIRI feed and the official Service Alerts feed, applied Supabase migrations, the national OTP graph, Google key restrictions, a Play-distributed Android device test, a TestFlight iPhone test, and privacy/legal review. Copy [the evidence example](docs/release-evidence.example.json) to the ignored `docs/release-evidence.local.json` and replace it with real non-secret run or ticket references. Missing, expired, future-dated, malformed, or query-bearing references do not pass. Do not put credentials or raw passenger data in an evidence file.
 
-After the production API is deployed, generate the SIRI receipt from live evidence instead of writing it by hand:
+After the production API is deployed, generate the SIRI and Service Alerts receipts from live evidence instead of writing them by hand:
 
 ```powershell
 services/backend/.venv/Scripts/python.exe -m transit_backend.deployment_smoke `
@@ -119,7 +119,7 @@ services/backend/.venv/Scripts/python.exe -m transit_backend.deployment_smoke `
   --output docs/release-evidence.local.json
 ```
 
-The smoke runner accepts HTTPS URLs without embedded credentials, verifies a fresh production health response with fixture mode off, checks a recent national GTFS containing bus, rail and light-rail route types, and requires a fresh official trip-ID map that is actually embedded in the active schedule index. It then confirms the declared source capabilities for buses, Israel Railways, Jerusalem light rail and Tel Aviv light rail and probes static public transport hubs. It writes `siri_authorized_live` only after finding fresh `live` SIRI observations for both a bus and an Israel Railways journey and resolving one observed journey through the exact reporting-target endpoint. The receipt binds both the GTFS hash and trip-ID-map hash. That response must match the requested public journey ID and contain no passenger, actor, accuracy, proximity-bucket or distance field. Light rail is required to have schedules but may remain honestly `unsupported` for live data. If a check fails, the existing evidence file is not modified. Use additional `--probe "name,latitude,longitude,radius"` values when service patterns require different public hubs; never use a passenger's location.
+The smoke runner accepts HTTPS URLs without embedded credentials, verifies a fresh production health response with fixture mode off, checks a recent national GTFS containing bus, rail and light-rail route types, and requires a fresh official trip-ID map that is actually embedded in the active schedule index. It confirms the declared source capabilities for buses, Israel Railways, Jerusalem light rail and Tel Aviv light rail and probes static public transport hubs. It writes `siri_authorized_live` only after finding fresh `live` SIRI observations for both a bus and an Israel Railways journey and resolving one observed journey through the exact reporting-target endpoint. It writes `service_alerts_authorized_feed` only after the separately monitored GTFS-Realtime package is healthy, fresh, version 2.0, a full dataset, and operating under the Ministry's five-minute rate limit. Zero current alerts is valid. The receipts bind the GTFS hash, trip-ID-map hash and Service Alerts payload hash. The exact-journey response must contain no passenger, actor, accuracy, proximity-bucket or distance field. Light rail may remain honestly `unsupported` for vehicle live data while the common official alert feed is healthy. If a check fails, the existing evidence file is not modified. Use additional `--probe "name,latitude,longitude,radius"` values when service patterns require different public hubs; never use a passenger's location.
 
 ## Ministry SIRI live data
 
@@ -137,6 +137,25 @@ SIRI_RAW_ENCRYPTION_KEY=replace-with-a-fernet-key
 Generate the encryption key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and store it in the deployment secret manager. Without this key, normalized non-passenger observations and health checks are retained, but raw XML is not written. With it, raw XML is compressed, authenticated-encrypted, and deleted after `RAW_RETENTION_DAYS`; normalized official observations remain available for reliability work. The API exposes non-secret status at `/v1/meta/feeds/siri`.
 
 Until a cross-replica rate limiter is added, run exactly one API replica when SIRI is enabled. The included container starts one worker. The Ministry's [developer information](https://www.gov.il/he/Departments/Topics/developer_information), [Hebrew SIRI FAQ](https://www.gov.il/BlobFolder/generalpage/real_time_information_siri/he/siri-faq_1.pdf), [GTFS developer specification](https://www.gov.il/BlobFolder/generalpage/gtfs_general_transit_feed_specifications/he/GTFS_Developer_Information_2024.11.21b.pdf), and [SIRI-SM ICD](https://www.gov.il/BlobFolder/generalpage/real_time_information_siri/he/ICD_SM_28_31.pdf) are the protocol and identifier-mapping sources used by this implementation.
+
+## Ministry GTFS-Realtime Service Alerts
+
+Service Alerts is a separate official evidence layer for buses, Israel Railways and light rail. The worker accepts only a GTFS-Realtime 2.0 Protobuf `FULL_DATASET` package with a source timestamp, mandatory Hebrew header and description, bounded selectors and active periods, and safe HTTP(S) information links. Every successful package atomically replaces the current set: alerts removed by the Ministry disappear immediately from passenger responses while compressed raw packages and normalized history remain available for bounded auditing. No passenger data or location enters this store.
+
+The app displays a matching official notice separately from live vehicle evidence, historical-risk predictions and passenger reports. An exact cancellation is shown only when a `CANCELED` selector's official `TripIdToDate` `TripId` matches the resolved SIRI journey. A route-wide `NO_SERVICE`, stop change, delay or detour remains a service notice and does not rewrite the journey's evidence badge or prove that its specific trip was cancelled. Cached official notices are removed offline because the next full package may withdraw them.
+
+The Ministry provides the HTTPS feed URL on request through `ptsupport@mot.gov.il`. Configure it only on the backend and run exactly one worker; the implementation refuses intervals below 300 seconds, matching the maximum 12 requests per hour:
+
+```dotenv
+SERVICE_ALERTS_ENABLED=true
+MOT_SERVICE_ALERTS_URL=https://ministry-issued-endpoint.example/feed.pb
+SERVICE_ALERTS_MINIMUM_REQUEST_INTERVAL_SECONDS=300
+SERVICE_ALERTS_MAXIMUM_SOURCE_AGE_SECONDS=600
+SERVICE_ALERTS_STORE_PATH=/app/runtime/service-alerts.sqlite3
+SERVICE_ALERTS_RETENTION_DAYS=180
+```
+
+Start it from `infra/` with `docker compose --profile service-alerts up -d service-alert-worker`. The non-secret health surface is `/v1/meta/feeds/service-alerts`; it exposes timestamps, health, counts and the package hash but never the Ministry endpoint. The implementation follows the Ministry's [Service Alerts developer page](https://www.gov.il/he/departments/general/special_notices_to_developers) and [Service Alerts ICD 2.2](https://www.gov.il/BlobFolder/generalpage/special_notices_to_developers/he/ICD_Service_Alerts_2_2.pdf).
 
 ## Passenger reports
 

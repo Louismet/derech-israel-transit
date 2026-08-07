@@ -27,7 +27,7 @@ def apply_siri_overlay(
                     "outage": "לוח זמנים רשמי — מקור זמן אמת אינו זמין",
                     "unconfigured": "לוח זמנים רשמי — מקור זמן אמת טרם חובר",
                 }.get(live.health, "לוח זמנים רשמי — מקור זמן אמת ישן")
-        _strip_internal_match_fields(overlaid)
+        strip_siri_match_fields(overlaid)
         return overlaid
 
     visits_by_ref: dict[str, list[SiriStopVisit]] = {}
@@ -66,7 +66,7 @@ def apply_siri_overlay(
                     ),
                 }
             )
-    _strip_internal_match_fields(overlaid)
+    strip_siri_match_fields(overlaid)
     return overlaid
 
 
@@ -109,11 +109,12 @@ def _best_match(
     return best[2], best[0] == 0
 
 
-def _strip_internal_match_fields(points: list[dict[str, Any]]) -> None:
+def strip_siri_match_fields(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for point in points:
         for arrival in point.get("arrivals", []):
             arrival.pop("siriJourneyRef", None)
             arrival.pop("siriMatchPolicy", None)
+    return points
 
 
 def _normalize_line(value: object) -> str:

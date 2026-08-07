@@ -41,7 +41,7 @@ from .google_places import (
     PlaceSearchRateLimitError,
 )
 from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
-from .live_overlay import apply_siri_overlay
+from .live_overlay import apply_siri_overlay, strip_siri_match_fields
 from .models import (
     ActivePassengerReportResponse,
     ContributorReputationResponse,
@@ -63,6 +63,7 @@ from .models import (
     ReportReceipt,
     ReportSubmission,
     RouteSearchResponse,
+    ServiceAlertFeedStatus,
     SiriFeedStatus,
     SourceCapability,
 )
@@ -87,6 +88,8 @@ from .schedule_index import (
     distance_meters,
     read_schedule_index_metadata,
 )
+from .service_alert_store import ServiceAlertStore, ServiceAlertStoreError, matching_alerts
+from .service_alerts import ServiceAlert
 from .siri import SiriClient, SiriGateway, SiriLiveResult
 from .siri_store import SiriAuditStore
 
@@ -114,6 +117,14 @@ siri_gateway = (
         maximum_source_age_seconds=settings.siri_max_source_age_seconds,
     )
     if settings.siri_enabled and settings.siri_configured
+    else None
+)
+service_alert_store = (
+    ServiceAlertStore(
+        settings.service_alerts_store_path,
+        retention_days=settings.service_alerts_retention_days,
+    )
+    if settings.service_alerts_enabled
     else None
 )
 report_store = (
@@ -229,6 +240,8 @@ def health() -> HealthResponse:
         siriConfigured=settings.siri_configured,
         siriEnabled=settings.siri_enabled,
         siriRawAuditEncrypted=bool(settings.siri_raw_encryption_key),
+        serviceAlertsEnabled=settings.service_alerts_enabled,
+        serviceAlertsConfigured=settings.service_alerts_configured,
         otpConfigured=settings.otp_enabled,
         scheduleIndexConfigured=settings.schedule_index_enabled and schedule_index_available,
         reportsEnabled=settings.report_persistence_enabled,
@@ -326,6 +339,37 @@ def siri_feed_status() -> SiriFeedStatus:
     )
 
 
+@app.get("/v1/meta/feeds/service-alerts", response_model=ServiceAlertFeedStatus)
+def service_alert_feed_status() -> ServiceAlertFeedStatus:
+    try:
+        latest_health = service_alert_store.latest_health() if service_alert_store else None
+        snapshot = service_alert_store.latest_snapshot() if service_alert_store else None
+        storage_error = None
+    except ServiceAlertStoreError:  # pragma: no cover - defensive local-store isolation
+        LOGGER.error("service_alert_status_store_failed")
+        latest_health = None
+        snapshot = None
+        storage_error = "ServiceAlertStoreError"
+    return ServiceAlertFeedStatus(
+        enabled=settings.service_alerts_enabled,
+        configured=settings.service_alerts_configured,
+        health="outage" if storage_error else _service_alert_capability_health(),
+        checkedAt=latest_health["checkedAt"] if latest_health else None,
+        feedTimestamp=snapshot.feed_timestamp if snapshot else None,
+        payloadHash=snapshot.payload_hash if snapshot else None,
+        errorCode=(
+            storage_error
+            or (latest_health["errorCode"] if latest_health else None)
+        ),
+        currentAlerts=len(snapshot.alerts) if snapshot else 0,
+        minimumRequestIntervalSeconds=(
+            settings.service_alerts_minimum_request_interval_seconds
+        ),
+        maxSourceAgeSeconds=settings.service_alerts_maximum_source_age_seconds,
+        retentionDays=settings.service_alerts_retention_days,
+    )
+
+
 @app.get("/v1/nearby")
 async def nearby(
     latitude: float = Query(ge=-90, le=90),
@@ -336,7 +380,8 @@ async def nearby(
         try:
             index = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE)
             points = index.nearby(latitude, longitude, radius_meters)
-            live_points = await _overlay_live_points(index, points)
+            alert_points = _overlay_service_alerts(index, points)
+            live_points = await _overlay_live_points(index, alert_points)
             passenger_points = _overlay_passenger_evidence(live_points)
             return _overlay_prediction_advisories(passenger_points)
         except ScheduleIndexError as error:
@@ -379,7 +424,8 @@ async def arrivals(point_id: str) -> list[dict]:
             index = ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE)
             scheduled = index.arrivals(point_id)
             point = {"id": point_id, "arrivals": scheduled}
-            live_points = await _overlay_live_points(index, [point])
+            alert_points = _overlay_service_alerts(index, [point])
+            live_points = await _overlay_live_points(index, alert_points)
             passenger_points = _overlay_passenger_evidence(live_points)
             return _overlay_prediction_advisories(passenger_points)[0]["arrivals"]
         except ScheduleIndexError as error:
@@ -410,7 +456,8 @@ async def journey_point(
                     detail="הנסיעה המתוזמנת לא נמצאה",
                 )
             point = {**detail["point"], "arrivals": [detail["arrival"]]}
-            live_points = await _overlay_live_points(index, [point])
+            alert_points = _overlay_service_alerts(index, [point])
+            live_points = await _overlay_live_points(index, alert_points)
             passenger_points = _overlay_passenger_evidence(live_points)
             resolved = _overlay_prediction_advisories(passenger_points)[0]
             return {"point": detail["point"], "arrival": resolved["arrivals"][0]}
@@ -900,7 +947,11 @@ def _verify_device_integrity(
 def source_capabilities() -> list[SourceCapability]:
     items = capabilities()
     health = _siri_capability_health()
+    service_alert_health = _service_alert_capability_health()
     for item in items:
+        item["serviceAlertsHealth"] = service_alert_health
+        if settings.service_alerts_configured:
+            item["cancellations"] = True
         if item["sourceId"] in {"mot-bus", "israel-rail"}:
             item["feedHealth"] = health
             if health == "unconfigured":
@@ -911,11 +962,13 @@ def source_capabilities() -> list[SourceCapability]:
 async def _overlay_live_points(
     index: ScheduleIndex, points: list[dict]
 ) -> list[dict]:
-    if not settings.siri_enabled or not points:
+    if not points:
         return points
+    if not settings.siri_enabled:
+        return strip_siri_match_fields(points)
     refs = index.monitoring_refs(point["id"] for point in points)
     if not refs:
-        return points
+        return strip_siri_match_fields(points)
     if siri_gateway is None:
         live = SiriLiveResult(
             health="unconfigured",
@@ -928,6 +981,126 @@ async def _overlay_live_points(
     else:
         live = await siri_gateway.get(refs.values())
     return apply_siri_overlay(points, refs, live)
+
+
+def _overlay_service_alerts(index: ScheduleIndex, points: list[dict]) -> list[dict]:
+    if (
+        not points
+        or service_alert_store is None
+        or _service_alert_capability_health() != "healthy"
+    ):
+        return points
+    try:
+        snapshot = service_alert_store.latest_snapshot()
+    except ServiceAlertStoreError:  # pragma: no cover - defensive local-store isolation
+        LOGGER.error("service_alert_overlay_store_failed")
+        return points
+    if snapshot is None:
+        return points
+    instant = datetime.now(UTC)
+    for point in points:
+        for arrival in point.get("arrivals", []):
+            journey_point_id = arrival.get("journeyPointId")
+            if not isinstance(journey_point_id, str):
+                continue
+            context = index.journey_point_context(journey_point_id)
+            if context is None:
+                continue
+            siri_trip_id = arrival.get("siriJourneyRef")
+            alerts = matching_alerts(
+                snapshot,
+                agency_id=context.operator_id,
+                route_id=context.route_id,
+                stop_ids=(context.stop_id,),
+                siri_trip_id=(siri_trip_id if isinstance(siri_trip_id, str) else None),
+                at=instant,
+            )
+            notices = sorted(
+                (
+                    _service_alert_notice(
+                        alert,
+                        route_id=context.route_id,
+                        stop_id=context.stop_id,
+                        siri_trip_id=(
+                            siri_trip_id if isinstance(siri_trip_id, str) else None
+                        ),
+                        at=instant,
+                    )
+                    for alert in alerts
+                ),
+                key=lambda notice: (
+                    {
+                        "trip_cancelled": 0,
+                        "stop_change": 1,
+                        "route_change": 2,
+                        "delay": 3,
+                        "service_change": 4,
+                        "notice": 5,
+                    }[notice["kind"]],
+                    notice["id"],
+                ),
+            )[:5]
+            if notices:
+                arrival["officialServiceAlerts"] = notices
+    return points
+
+
+def _service_alert_notice(
+    alert: ServiceAlert,
+    *,
+    route_id: str | None,
+    stop_id: str,
+    siri_trip_id: str | None,
+    at: datetime,
+) -> dict[str, object]:
+    active_period = next(
+        period for period in alert.periods if period.start_at <= at < period.end_at
+    )
+    exact_cancellation = bool(
+        siri_trip_id
+        and any(
+            selector.trip_id == siri_trip_id
+            and selector.trip_relationship == "CANCELED"
+            for selector in alert.selectors
+        )
+    )
+    stop_change = any(
+        selector.stop_id == stop_id
+        and (selector.route_id is None or selector.route_id == route_id)
+        for selector in alert.selectors
+    )
+    if exact_cancellation:
+        kind = "trip_cancelled"
+    elif stop_change:
+        kind = "stop_change"
+    elif alert.effect in {"DETOUR", "STOP_MOVED"}:
+        kind = "route_change"
+    elif alert.effect == "SIGNIFICANT_DELAYS":
+        kind = "delay"
+    elif alert.effect in {
+        "NO_SERVICE",
+        "REDUCED_SERVICE",
+        "ADDITIONAL_SERVICE",
+        "MODIFIED_SERVICE",
+    }:
+        kind = "service_change"
+    else:
+        kind = "notice"
+    notice: dict[str, object] = {
+        "id": alert.alert_id,
+        "kind": kind,
+        "cause": alert.cause,
+        "effect": alert.effect,
+        "title": alert.header_he,
+        "description": alert.description_he,
+        "startsAt": active_period.start_at.isoformat(),
+        "endsAt": active_period.end_at.isoformat(),
+        "sourceLabel": "הודעת שירות רשמית · משרד התחבורה",
+        "exactTripCancellation": exact_cancellation,
+    }
+    if alert.url_he:
+        notice["url"] = alert.url_he
+    return notice
 
 
 def _overlay_prediction_advisories(points: list[dict]) -> list[dict]:
@@ -1029,7 +1202,8 @@ async def _current_journey_point_batch(
             **detail["point"],
             "arrivals": [detail["arrival"]],
         })
-    live_points = await _overlay_live_points(index, scheduled_points)
+    alert_points = _overlay_service_alerts(index, scheduled_points)
+    live_points = await _overlay_live_points(index, alert_points)
     passenger_points = _overlay_passenger_evidence(live_points)
     resolved_points = _overlay_prediction_advisories(passenger_points)
     return {
@@ -1072,6 +1246,27 @@ def _siri_capability_health() -> str:
     if siri_audit_store and (latest := siri_audit_store.latest_health()):
         return latest["status"] or "delayed"
     return "delayed"
+
+
+def _service_alert_capability_health() -> str:
+    if not settings.service_alerts_enabled or not settings.service_alerts_configured:
+        return "unconfigured"
+    if service_alert_store is None:
+        return "delayed"
+    try:
+        latest = service_alert_store.latest_health()
+        if latest and latest["status"] == "outage":
+            return "outage"
+        snapshot = service_alert_store.latest_snapshot()
+    except ServiceAlertStoreError:  # pragma: no cover - defensive local-store isolation
+        LOGGER.error("service_alert_health_store_failed")
+        return "outage"
+    if snapshot is None:
+        return "delayed"
+    age_seconds = (datetime.now(UTC) - snapshot.feed_timestamp).total_seconds()
+    if age_seconds < -60 or age_seconds > settings.service_alerts_maximum_source_age_seconds:
+        return "delayed"
+    return latest["status"] if latest and latest["status"] == "healthy" else "delayed"
 
 
 def _require_report_store() -> ReportStore:

@@ -9,6 +9,7 @@ services:
       OTP_ENABLED: "true"
       SCHEDULE_INDEX_ENABLED: "true"
       SIRI_AUDIT_PATH: /app/runtime/siri-audit.sqlite3
+      SERVICE_ALERTS_STORE_PATH: /app/runtime/service-alerts.sqlite3
       REPORT_STORE_PATH: /app/runtime/passenger-reports.sqlite3
       DEVICE_INTEGRITY_STORE_PATH: /app/runtime/device-integrity.sqlite3
       OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
@@ -20,6 +21,20 @@ services:
     volumes:
       - ../services/backend/data:/app/data:ro
       - ../services/backend/secrets:/run/secrets:ro
+      - siri-runtime:/app/runtime
+    restart: unless-stopped
+
+  service-alert-worker:
+    profiles: ["service-alerts"]
+    build:
+      context: ../services/backend
+    command: ["python", "-m", "transit_backend.service_alert_worker"]
+    env_file:
+      - ../services/backend/.env
+    environment:
+      SERVICE_ALERTS_ENABLED: "true"
+      SERVICE_ALERTS_STORE_PATH: /app/runtime/service-alerts.sqlite3
+    volumes:
       - siri-runtime:/app/runtime
     restart: unless-stopped
 

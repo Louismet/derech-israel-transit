@@ -13,6 +13,7 @@ dependencies = [
   "cryptography>=49,<50",
   "fastapi>=0.116,<1",
   "google-auth>=2.40,<3",
+  "gtfs-realtime-bindings>=2.2,<3",
   "httpx>=0.28,<1",
   "pydantic>=2.11,<3",
   "pydantic-settings>=2.10,<3",
@@ -46,6 +47,7 @@ derech-app-attest-risk-worker = "transit_backend.apple_app_attest_risk_worker:ma
 derech-coordination-monitoring-worker = "transit_backend.coordination_monitoring_worker:main"
 derech-release-readiness = "transit_backend.release_readiness:main"
 derech-deployment-smoke = "transit_backend.deployment_smoke:main"
+derech-service-alert-worker = "transit_backend.service_alert_worker:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

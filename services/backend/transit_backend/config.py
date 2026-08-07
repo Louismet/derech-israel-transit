@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -38,6 +39,17 @@ class Settings(BaseSettings):
     siri_max_source_age_seconds: float = Field(default=90, ge=30, le=300)
     siri_raw_encryption_key: str | None = Field(default=None, repr=False)
     siri_audit_path: Path = DEFAULT_DATA_DIR / "siri-audit.sqlite3"
+    mot_service_alerts_url: str | None = Field(default=None, repr=False)
+    service_alerts_enabled: bool = False
+    service_alerts_timeout_seconds: float = Field(default=20, gt=0, le=60)
+    service_alerts_minimum_request_interval_seconds: int = Field(
+        default=300, ge=300, le=3600
+    )
+    service_alerts_maximum_source_age_seconds: int = Field(
+        default=600, ge=300, le=1800
+    )
+    service_alerts_store_path: Path = DEFAULT_DATA_DIR / "service-alerts.sqlite3"
+    service_alerts_retention_days: int = Field(default=180, ge=30, le=730)
     report_persistence_enabled: bool = False
     report_actor_hash_key: str | None = Field(default=None, repr=False)
     report_store_path: Path = DEFAULT_DATA_DIR / "passenger-reports.sqlite3"
@@ -123,6 +135,20 @@ class Settings(BaseSettings):
     @property
     def siri_configured(self) -> bool:
         return bool(self.mot_siri_url and self.mot_siri_access_key)
+
+    @property
+    def service_alerts_configured(self) -> bool:
+        if not self.service_alerts_enabled or not self.mot_service_alerts_url:
+            return False
+        parsed = urlparse(self.mot_service_alerts_url)
+        return bool(
+            parsed.scheme == "https"
+            and parsed.netloc
+            and not parsed.username
+            and not parsed.password
+            and not parsed.query
+            and not parsed.fragment
+        )
 
     @property
     def reports_configured(self) -> bool:

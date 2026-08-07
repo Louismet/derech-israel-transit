@@ -33,6 +33,10 @@ def test_default_readiness_is_honestly_incomplete_and_never_prints_secrets(
     assert result.configuration_ready is False
     assert result.deployment_ready is False
     assert any(check.code == "siri_configured" and check.status == "fail" for check in result.checks)
+    assert any(
+        check.code == "service_alerts_configured" and check.status == "fail"
+        for check in result.checks
+    )
     assert all(
         check.status == "manual"
         for check in result.checks
@@ -232,8 +236,10 @@ def _complete_settings(tmp_path) -> Settings:
     )
     reports = data_dir / "passenger-reports.sqlite3"
     outcomes = data_dir / "journey-outcomes.sqlite3"
+    service_alerts = data_dir / "service-alerts.sqlite3"
     reports.write_bytes(b"reports")
     outcomes.write_bytes(b"outcomes")
+    service_alerts.write_bytes(b"service-alerts")
     google_credentials = tmp_path / "google-service-account.json"
     google_credentials.write_text("{}", encoding="utf-8")
     devicecheck_key = tmp_path / "AuthKey_DEVICECHECK.p8"
@@ -249,6 +255,9 @@ def _complete_settings(tmp_path) -> Settings:
         mot_siri_access_key="siri-access-key",
         siri_enabled=True,
         siri_raw_encryption_key=Fernet.generate_key().decode(),
+        service_alerts_enabled=True,
+        mot_service_alerts_url="https://service-alerts.example.test/feed.pb",
+        service_alerts_store_path=service_alerts,
         report_persistence_enabled=True,
         report_actor_hash_key="report-hmac-secret-" * 3,
         report_store_path=reports,

@@ -6,6 +6,12 @@
       "verifiedAt": "2026-08-07T09:00:00+03:00",
       "expiresAt": "2026-08-14T09:00:00+03:00",
       "evidenceRef": "ops/siri-smoke-run-001"
+    },
+    "service_alerts_authorized_feed": {
+      "status": "passed",
+      "verifiedAt": "2026-08-07T09:00:00+03:00",
+      "expiresAt": "2026-08-14T09:00:00+03:00",
+      "evidenceRef": "ops/service-alerts-smoke-run-001"
     }
   }
 }

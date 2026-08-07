@@ -21,6 +21,7 @@ export function arrivalWithoutLiveEvidence(arrival: Arrival, online: boolean): A
     confidence: undefined,
     riskAdvisory: undefined,
     communityEvidence: undefined,
+    officialServiceAlerts: undefined,
   };
 }
 

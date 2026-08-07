@@ -70,6 +70,24 @@ describe('reliability view model', () => {
     expect(presentation.explanation).toContain('אין להסיק מכך שהשירות בוטל');
   });
 
+  it('presents the official service-alert feed separately from vehicle live data', () => {
+    const presentation = describeSourceCapability(capability({
+      serviceAlertsHealth: 'healthy',
+      cancellations: true,
+    }));
+    expect(presentation.officialAlertsLabel).toBe('התראות שירות רשמיות פעילות');
+    expect(presentation.officialAlertsTone).toBe('positive');
+    expect(presentation.availableLabel).toContain('ביטולים רשמיים');
+  });
+
+  it('does not turn an alert-feed outage into a cancellation claim', () => {
+    const presentation = describeSourceCapability(capability({
+      serviceAlertsHealth: 'outage',
+    }));
+    expect(presentation.officialAlertsLabel).toBe('מקור ההתראות הרשמי בתקלה');
+    expect(presentation.officialAlertsExplanation).toContain('אינה ראיה');
+  });
+
   it('describes an area only through bounded public transit aggregates', () => {
     const presentation = describeAreaIssue(areaIssue());
     expect(presentation.locationLabel).toBe('מסוף א · תחנה ב');

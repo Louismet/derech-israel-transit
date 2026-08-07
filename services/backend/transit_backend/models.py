@@ -265,6 +265,7 @@ class SourceCapability(BaseModel):
     label: str
     mode: TransitMode
     feedHealth: FeedHealth
+    serviceAlertsHealth: FeedHealth | None = None
     schedules: bool
     positions: bool
     tripUpdates: bool
@@ -282,6 +283,8 @@ class HealthResponse(BaseModel):
     siriConfigured: bool
     siriEnabled: bool
     siriRawAuditEncrypted: bool
+    serviceAlertsEnabled: bool
+    serviceAlertsConfigured: bool
     otpConfigured: bool
     scheduleIndexConfigured: bool
     reportsEnabled: bool
@@ -333,3 +336,17 @@ class SiriFeedStatus(BaseModel):
     cacheSeconds: float
     maxSourceAgeSeconds: float
     minimumRequestIntervalSeconds: float = 1
+
+
+class ServiceAlertFeedStatus(BaseModel):
+    enabled: bool
+    configured: bool
+    health: FeedHealth
+    checkedAt: datetime | None = None
+    feedTimestamp: datetime | None = None
+    payloadHash: str | None = None
+    errorCode: str | None = None
+    currentAlerts: int = 0
+    minimumRequestIntervalSeconds: int
+    maxSourceAgeSeconds: int
+    retentionDays: int

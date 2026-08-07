@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 
 import { EvidenceBadge } from '@/components/evidence-badge';
 import { ModeMark } from '@/components/mode-mark';
+import { OfficialServiceAlerts } from '@/components/official-service-alerts';
 import {
   communityEvidencePresentation,
   type CommunityEvidenceTone,
@@ -39,6 +40,7 @@ export function ArrivalRow({ arrival }: { arrival: Arrival }) {
           <Text style={{ color: colors.secondaryLabel, fontSize: 11 }}>דק׳</Text>
         </View>
       </View>
+      <OfficialServiceAlerts notices={arrival.officialServiceAlerts} />
       {arrival.riskAdvisory ? (
         <View
           accessibilityLabel={`סיכון מוגבר: ${arrival.riskAdvisory.message}`}

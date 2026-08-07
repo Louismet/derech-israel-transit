@@ -40,6 +40,7 @@ BACKEND_PATH_FIELDS = (
     "gtfs_data_dir",
     "osm_data_dir",
     "siri_audit_path",
+    "service_alerts_store_path",
     "report_store_path",
     "device_integrity_store_path",
     "google_application_credentials",
@@ -56,6 +57,11 @@ EVIDENCE_GATES = {
     "siri_authorized_live": (
         "חיבור SIRI המורשה נבדק מול נתוני אמת",
         "צרפו מזהה לריצת smoke test מהשרת בעל ה-IP הקבוע.",
+        7,
+    ),
+    "service_alerts_authorized_feed": (
+        "חבילת התראות השירות הרשמית נבדקה מול נתוני אמת",
+        "צרפו קבלה מריצת smoke שאימתה חבילת FULL_DATASET טרייה ממשרד התחבורה.",
         7,
     ),
     "supabase_migrations_applied": (
@@ -189,6 +195,14 @@ def evaluate_beta_readiness(
         and _valid_fernet_key(settings.siri_raw_encryption_key),
         title="SIRI מוגדר עם שמירת raw מוצפנת",
         action="הגדירו endpoint, הרשאה ומפתח Fernet נפרד ל-SIRI.",
+    )
+    _check(
+        checks,
+        code="service_alerts_configured",
+        passed=settings.service_alerts_configured
+        and _nonempty_file(settings.service_alerts_store_path),
+        title="התראות השירות הרשמיות מחוברות ונשמרו",
+        action="בקשו ממשרד התחבורה את כתובת ההזנה, הפעילו את העובד ואמתו שנוצר snapshot מלא.",
     )
     _check(
         checks,

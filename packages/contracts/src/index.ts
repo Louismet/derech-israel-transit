@@ -23,6 +23,7 @@ export interface SourceCapability {
   label: string;
   mode: Exclude<TransitMode, 'walk'>;
   feedHealth: FeedHealth;
+  serviceAlertsHealth?: FeedHealth;
   schedules: boolean;
   positions: boolean;
   tripUpdates: boolean;
@@ -51,6 +52,28 @@ export interface PassengerEvidenceNotice {
   agreementStatus: 'awaiting' | 'supported' | 'disputed';
   occurredAt: string;
   expiresAt: string;
+}
+
+export type OfficialServiceAlertKind =
+  | 'trip_cancelled'
+  | 'stop_change'
+  | 'route_change'
+  | 'delay'
+  | 'service_change'
+  | 'notice';
+
+export interface OfficialServiceAlertNotice {
+  id: string;
+  kind: OfficialServiceAlertKind;
+  cause: string;
+  effect: string;
+  title: string;
+  description: string;
+  startsAt: string;
+  endsAt: string;
+  sourceLabel: string;
+  exactTripCancellation: boolean;
+  url?: string;
 }
 
 export type ReportType =
@@ -129,6 +152,7 @@ export interface Arrival {
   confidence?: number;
   riskAdvisory?: OperationRiskAdvisory;
   communityEvidence?: PassengerEvidenceNotice[];
+  officialServiceAlerts?: OfficialServiceAlertNotice[];
 }
 
 export interface NearbyPoint extends PlaceSummary {

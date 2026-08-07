@@ -440,6 +440,9 @@ function SourceCapabilityRow({
     liveStatusUnavailable,
   });
   const tone = sourceTone(presentation.statusTone);
+  const officialAlertsTone = presentation.officialAlertsTone
+    ? sourceTone(presentation.officialAlertsTone)
+    : undefined;
   return (
     <View
       style={{
@@ -465,6 +468,22 @@ function SourceCapabilityRow({
       <Text selectable style={{ color: tone.color, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
         {presentation.explanation}
       </Text>
+      {presentation.officialAlertsLabel && officialAlertsTone ? (
+        <View style={{
+          backgroundColor: officialAlertsTone.backgroundColor,
+          borderRadius: 12,
+          gap: 3,
+          marginTop: 4,
+          padding: 9,
+        }}>
+          <Text selectable style={{ color: officialAlertsTone.color, fontSize: 11, fontWeight: '900', textAlign: 'right' }}>
+            {presentation.officialAlertsLabel}
+          </Text>
+          <Text selectable style={{ color: officialAlertsTone.color, fontSize: 11, lineHeight: 17, textAlign: 'right' }}>
+            {presentation.officialAlertsExplanation}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }

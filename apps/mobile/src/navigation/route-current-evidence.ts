@@ -2,6 +2,7 @@ import type { Arrival, EvidenceStatus, Itinerary } from '@derech/contracts';
 
 import { reportCopy } from '../content/he';
 import { visibleCommunityEvidence } from '../reporting/community-evidence';
+import { visibleOfficialServiceAlerts } from '../service-alerts/presentation';
 
 export type CurrentArrivalMap = Readonly<Record<string, Arrival>>;
 
@@ -10,6 +11,9 @@ export interface RouteCurrentEvidenceSummary {
   liveLegCount: number;
   exactEvidenceLegCount: number;
   riskAdvisoryLegCount: number;
+  officialAlertLegCount: number;
+  exactCancellationLegCount: number;
+  officialAlertLabels: string[];
   communityLegCount: number;
   communityLabels: string[];
   communityTone?: 'awaiting' | 'supported' | 'disputed';
@@ -28,6 +32,10 @@ export function routeCurrentEvidenceSummary(
   const noticesByLeg = arrivals.map((arrival) => (
     visibleCommunityEvidence(arrival?.communityEvidence, now)
   ));
+  const officialAlertsByLeg = arrivals.map((arrival) => (
+    visibleOfficialServiceAlerts(arrival?.officialServiceAlerts, now)
+  ));
+  const officialAlerts = officialAlertsByLeg.flat();
   const notices = noticesByLeg.flat();
   const communityTone = notices.some((notice) => notice.agreementStatus === 'disputed')
     ? 'disputed'
@@ -43,6 +51,11 @@ export function routeCurrentEvidenceSummary(
     liveLegCount,
     exactEvidenceLegCount: arrivals.filter(Boolean).length,
     riskAdvisoryLegCount: arrivals.filter((arrival) => arrival?.riskAdvisory).length,
+    officialAlertLegCount: officialAlertsByLeg.filter((items) => items.length > 0).length,
+    exactCancellationLegCount: officialAlertsByLeg.filter((items) => (
+      items.some((notice) => notice.exactTripCancellation)
+    )).length,
+    officialAlertLabels: [...new Set(officialAlerts.map((notice) => notice.title))].slice(0, 2),
     communityLegCount: noticesByLeg.filter((items) => items.length > 0).length,
     communityLabels: [...new Set(notices.map((notice) => reportCopy[notice.type].label))].slice(0, 3),
     communityTone,

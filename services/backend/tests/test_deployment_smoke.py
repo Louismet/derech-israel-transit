@@ -21,6 +21,7 @@ NOW = datetime(2026, 8, 7, 9, tzinfo=UTC)
 BASE_URL = "https://api.derech.example"
 GTFS_SHA = "a" * 64
 TRIP_ID_SHA = "b" * 64
+SERVICE_ALERT_SHA = "c" * 64
 
 
 def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
@@ -41,6 +42,8 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
     assert receipt.gtfs_sha256 == GTFS_SHA
     assert receipt.trip_id_map_sha256 == TRIP_ID_SHA
     assert receipt.live_mode_counts == {"bus": 1, "rail": 1}
+    assert receipt.service_alert_payload_hash == SERVICE_ALERT_SHA
+    assert receipt.service_alert_count == 2
     assert receipt.probe_count == len(DEFAULT_PROBES)
     assert receipt.expires_at == NOW + timedelta(days=7)
     assert receipt.evidence_ref.startswith("smoke/siri/20260807T090000Z-")
@@ -77,6 +80,9 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
     persisted = json.loads(evidence_path.read_text(encoding="utf-8"))
     assert "privacy_legal_review" in persisted["checks"]
     assert persisted["checks"]["siri_authorized_live"] == receipt.as_evidence()
+    assert persisted["checks"]["service_alerts_authorized_feed"] == (
+        receipt.as_service_alert_evidence()
+    )
 
     readiness = evaluate_beta_readiness(
         Settings(_env_file=None),
@@ -85,6 +91,12 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
     )
     siri_gate = next(check for check in readiness.checks if check.code == "siri_authorized_live")
     assert siri_gate.status == "pass"
+    service_alert_gate = next(
+        check
+        for check in readiness.checks
+        if check.code == "service_alerts_authorized_feed"
+    )
+    assert service_alert_gate.status == "pass"
 
 
 @pytest.mark.parametrize(
@@ -101,6 +113,10 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
         ("/v1/meta/feeds/siri", {"rawRetentionDays": True}, "siri_health_failed"),
         ("/v1/meta/feeds/siri", {"maxSourceAgeSeconds": True}, "siri_health_failed"),
         ("/v1/meta/feeds/siri", {"checkedAt": "2026-08-07T08:00:00+00:00"}, "siri_health_failed"),
+        ("/v1/meta/feeds/service-alerts", {"health": "outage"}, "service_alert_health_failed"),
+        ("/v1/meta/feeds/service-alerts", {"payloadHash": "short"}, "service_alert_health_failed"),
+        ("/v1/meta/feeds/service-alerts", {"minimumRequestIntervalSeconds": 299}, "service_alert_health_failed"),
+        ("/v1/meta/feeds/service-alerts", {"feedTimestamp": "2026-08-07T08:00:00+00:00"}, "service_alert_health_failed"),
         ("/v1/nearby", [], "live_modes_missing"),
     ),
 )
@@ -316,6 +332,8 @@ def _response_for(request: httpx.Request) -> httpx.Response:
                 "siriConfigured": True,
                 "siriEnabled": True,
                 "siriRawAuditEncrypted": True,
+                "serviceAlertsEnabled": True,
+                "serviceAlertsConfigured": True,
                 "otpConfigured": True,
                 "scheduleIndexConfigured": True,
                 "generatedAt": NOW.isoformat(),
@@ -400,6 +418,23 @@ def _response_for(request: httpx.Request) -> httpx.Response:
                 "maxSourceAgeSeconds": 90,
             },
         )
+    if path == "/v1/meta/feeds/service-alerts":
+        return httpx.Response(
+            200,
+            json={
+                "enabled": True,
+                "configured": True,
+                "health": "healthy",
+                "checkedAt": NOW.isoformat(),
+                "feedTimestamp": (NOW - timedelta(minutes=2)).isoformat(),
+                "payloadHash": SERVICE_ALERT_SHA,
+                "errorCode": None,
+                "currentAlerts": 2,
+                "minimumRequestIntervalSeconds": 300,
+                "maxSourceAgeSeconds": 600,
+                "retentionDays": 180,
+            },
+        )
     raise AssertionError(f"Unexpected path {path}")
 
 
@@ -410,6 +445,8 @@ def _capability(source_id: str, health: str, *, live: bool) -> dict[str, object]
         "schedules": True,
         "positions": live,
         "tripUpdates": live,
+        "serviceAlertsHealth": "healthy",
+        "cancellations": True,
     }
 
 
@@ -431,6 +468,10 @@ def _receipt() -> DeploymentSmokeReceipt:
         gtfs_sha256=GTFS_SHA,
         trip_id_map_sha256=TRIP_ID_SHA,
         siri_checked_at=NOW,
+        service_alert_checked_at=NOW,
+        service_alert_feed_timestamp=NOW - timedelta(minutes=2),
+        service_alert_payload_hash=SERVICE_ALERT_SHA,
+        service_alert_count=2,
         probe_count=4,
         live_mode_counts={"bus": 1, "rail": 1},
     )

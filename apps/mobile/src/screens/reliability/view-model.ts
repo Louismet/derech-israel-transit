@@ -18,6 +18,9 @@ export interface SourceCapabilityPresentation {
   statusTone: SourceStatusTone;
   availableLabel: string;
   explanation: string;
+  officialAlertsLabel?: string;
+  officialAlertsTone?: SourceStatusTone;
+  officialAlertsExplanation?: string;
 }
 
 export interface AreaIssuePresentation {
@@ -111,6 +114,7 @@ export function describeSourceCapability(
     source.platforms ? 'רציפים' : undefined,
     source.accessibility ? 'נגישות' : undefined,
   ].filter((item): item is string => Boolean(item));
+  const officialAlerts = describeOfficialAlerts(source.serviceAlertsHealth, context);
 
   return {
     statusLabel,
@@ -119,6 +123,64 @@ export function describeSourceCapability(
       ? `זמין: ${available.join(' · ')}`
       : `אין כרגע מידע זמין עבור ${sourceModeCopy[source.mode]}`,
     explanation,
+    ...officialAlerts,
+  };
+}
+
+function describeOfficialAlerts(
+  health: SourceCapability['serviceAlertsHealth'],
+  context: SourceCapabilityContext,
+): Pick<
+  SourceCapabilityPresentation,
+  'officialAlertsLabel' | 'officialAlertsTone' | 'officialAlertsExplanation'
+> {
+  if (!health) return {};
+  if (context.fixtureMode) {
+    return {
+      officialAlertsLabel: 'התראות רשמיות — הדגמה',
+      officialAlertsTone: 'neutral',
+      officialAlertsExplanation: 'זהו מצב הדגמה מקומי ולא בדיקה של חבילת התראות פעילה.',
+    };
+  }
+  if (context.liveStatusUnavailable) {
+    return {
+      officialAlertsLabel: 'אין אימות עדכני להתראות',
+      officialAlertsTone: 'warning',
+      officialAlertsExplanation: 'עותק שמור אינו מוצג כהתראה רשמית פעילה.',
+    };
+  }
+  if (health === 'healthy') {
+    return {
+      officialAlertsLabel: 'התראות שירות רשמיות פעילות',
+      officialAlertsTone: 'positive',
+      officialAlertsExplanation: 'השרת קיבל חבילה רשמית ועדכנית ממשרד התחבורה.',
+    };
+  }
+  if (health === 'delayed') {
+    return {
+      officialAlertsLabel: 'ההתראות הרשמיות מתעכבות',
+      officialAlertsTone: 'warning',
+      officialAlertsExplanation: 'החבילה האחרונה ישנה מהרגיל ולכן אינה מוצגת לנוסעים.',
+    };
+  }
+  if (health === 'outage') {
+    return {
+      officialAlertsLabel: 'מקור ההתראות הרשמי בתקלה',
+      officialAlertsTone: 'danger',
+      officialAlertsExplanation: 'תקלה במקור אינה ראיה לכך שהשירות בוטל.',
+    };
+  }
+  if (health === 'unconfigured') {
+    return {
+      officialAlertsLabel: 'התראות רשמיות טרם חוברו',
+      officialAlertsTone: 'warning',
+      officialAlertsExplanation: 'היכולת נתמכת, אך כתובת ההזנה הרשמית טרם הוגדרה בשרת.',
+    };
+  }
+  return {
+    officialAlertsLabel: 'אין מקור התראות רשמי נתמך',
+    officialAlertsTone: 'neutral',
+    officialAlertsExplanation: 'האפליקציה לא תציג ביטול ללא מקור רשמי תואם.',
   };
 }
 

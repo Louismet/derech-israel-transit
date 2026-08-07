@@ -31,6 +31,13 @@ export function RouteCard({
   const communityTone = evidence.communityTone === 'supported'
     ? { color: colors.primary, backgroundColor: colors.primarySoft, label: 'עדות נוסעים נתמכת' }
     : { color: colors.amber, backgroundColor: colors.amberSoft, label: evidence.communityTone === 'disputed' ? 'דיווחי נוסעים סותרים' : 'עדות נוסעים ממתינה' };
+  const officialAlertLabel = evidence.exactCancellationLegCount
+    ? evidence.exactCancellationLegCount === 1
+      ? 'ביטול רשמי תואם בקטע אחד'
+      : `ביטול רשמי תואם ב־${evidence.exactCancellationLegCount} קטעים`
+    : evidence.officialAlertLegCount === 1
+      ? 'הודעת שירות רשמית בקטע אחד'
+      : `הודעת שירות רשמית ב־${evidence.officialAlertLegCount} קטעים`;
   return (
     <Pressable
       accessibilityRole="button"
@@ -85,6 +92,32 @@ export function RouteCard({
         <Text selectable style={{ color: colors.amber, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
           ציון נגישות יחסי {Math.round(itinerary.accessibilityScore * 100)}% · לפי הנתונים הזמינים
         </Text>
+      ) : null}
+
+      {evidence.officialAlertLegCount ? (
+        <View style={{
+          backgroundColor: evidence.exactCancellationLegCount ? colors.redSoft : colors.amberSoft,
+          borderColor: evidence.exactCancellationLegCount ? '#E8B4B0' : '#E6C681',
+          borderRadius: 13,
+          borderWidth: 1,
+          gap: 4,
+          padding: 10,
+        }}>
+          <Text selectable style={{
+            color: evidence.exactCancellationLegCount ? colors.red : colors.amber,
+            fontSize: 12,
+            fontWeight: '900',
+            lineHeight: 18,
+            textAlign: 'right',
+          }}>
+            {officialAlertLabel}: {evidence.officialAlertLabels.join(' · ')}
+          </Text>
+          {!evidence.exactCancellationLegCount ? (
+            <Text selectable style={{ color: colors.amber, fontSize: 11, fontWeight: '700', lineHeight: 17, textAlign: 'right' }}>
+              הודעה כללית אינה מוכיחה שהנסיעה המסוימת בוטלה
+            </Text>
+          ) : null}
+        </View>
       ) : null}
 
       {evidence.communityLabels.length ? (

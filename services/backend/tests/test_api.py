@@ -41,6 +41,12 @@ from transit_backend.report_store import (
     ReportStore,
 )
 from transit_backend.schedule_index import INDEX_FILE, INDEX_METADATA_FILE, JourneyPointContext
+from transit_backend.service_alerts import (
+    ServiceAlert,
+    ServiceAlertPeriod,
+    ServiceAlertSelector,
+    ServiceAlertSnapshot,
+)
 from transit_backend.siri import SiriLiveResult, SiriStopVisit
 
 client = TestClient(app)
@@ -54,6 +60,8 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["scheduleIndexConfigured"] is False
     assert response.json()["siriEnabled"] is False
     assert response.json()["siriRawAuditEncrypted"] is False
+    assert response.json()["serviceAlertsEnabled"] is False
+    assert response.json()["serviceAlertsConfigured"] is False
     assert response.json()["reportsEnabled"] is False
     assert response.json()["reportsConfigured"] is False
     assert response.json()["deviceIntegrityMode"] == "disabled"
@@ -293,6 +301,81 @@ def test_siri_feed_status_exposes_health_without_secrets(monkeypatch) -> None:
     assert "secret.example" not in json.dumps(status)
 
 
+def test_service_alert_status_is_explicit_and_never_exposes_endpoint(monkeypatch) -> None:
+    assert client.get("/v1/meta/feeds/service-alerts").json() == {
+        "enabled": False,
+        "configured": False,
+        "health": "unconfigured",
+        "checkedAt": None,
+        "feedTimestamp": None,
+        "payloadHash": None,
+        "errorCode": None,
+        "currentAlerts": 0,
+        "minimumRequestIntervalSeconds": 300,
+        "maxSourceAgeSeconds": 600,
+        "retentionDays": 180,
+    }
+
+    now = datetime.now(UTC)
+    snapshot = ServiceAlertSnapshot(
+        feed_timestamp=now,
+        received_at=now,
+        payload_hash="a" * 64,
+        alerts=(),
+        raw_payload=b"official",
+    )
+
+    class FakeStore:
+        def latest_health(self):
+            return {
+                "checkedAt": now.isoformat(),
+                "status": "healthy",
+                "errorCode": None,
+                "payloadHash": "a" * 64,
+            }
+
+        def latest_snapshot(self):
+            return snapshot
+
+    monkeypatch.setattr(main_module.settings, "service_alerts_enabled", True)
+    monkeypatch.setattr(
+        main_module.settings,
+        "mot_service_alerts_url",
+        "https://private-alerts.example.test/secret",
+    )
+    monkeypatch.setattr(main_module, "service_alert_store", FakeStore())
+
+    status = client.get("/v1/meta/feeds/service-alerts").json()
+    assert status["configured"] is True
+    assert status["health"] == "healthy"
+    assert status["feedTimestamp"] == now.isoformat().replace("+00:00", "Z")
+    assert status["payloadHash"] == "a" * 64
+    assert "private-alerts" not in json.dumps(status)
+
+
+def test_service_alert_status_redacts_local_store_failures(monkeypatch) -> None:
+    class BrokenStore:
+        def latest_health(self):
+            raise main_module.ServiceAlertStoreError("private local path")
+
+        def latest_snapshot(self):
+            raise AssertionError("must stop after the first store failure")
+
+    monkeypatch.setattr(main_module.settings, "service_alerts_enabled", True)
+    monkeypatch.setattr(
+        main_module.settings,
+        "mot_service_alerts_url",
+        "https://alerts.example.test/feed.pb",
+    )
+    monkeypatch.setattr(main_module, "service_alert_store", BrokenStore())
+
+    status = client.get("/v1/meta/feeds/service-alerts")
+    assert status.status_code == 200
+    assert status.json()["health"] == "outage"
+    assert status.json()["errorCode"] == "ServiceAlertStoreError"
+    assert "private local path" not in json.dumps(status.json())
+
+
 def test_gtfs_feed_status_discloses_version_without_local_path(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
     assert client.get("/v1/meta/feeds/gtfs").json() == {
@@ -505,6 +588,142 @@ def test_current_indexed_journey_points_receive_current_evidence_in_one_batch(
     )
 
 
+def test_exact_journey_discloses_official_alert_without_changing_evidence_status(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    now = datetime.now(UTC)
+    exact = ServiceAlert(
+        alert_id="official-cancel",
+        cause="CONSTRUCTION",
+        effect="NO_SERVICE",
+        header_he="הנסיעה בוטלה",
+        description_he="הודעת ביטול רשמית לנסיעה זו.",
+        url_he="https://bus.gov.il/",
+        periods=(
+            ServiceAlertPeriod(
+                start_at=now - timedelta(minutes=5),
+                end_at=now + timedelta(hours=1),
+            ),
+        ),
+        selectors=(
+            ServiceAlertSelector(
+                trip_id="official-trip-7001",
+                trip_route_id="route-18",
+                trip_relationship="CANCELED",
+            ),
+        ),
+    )
+    general = ServiceAlert(
+        alert_id="route-notice",
+        cause="DEMONSTRATION",
+        effect="NO_SERVICE",
+        header_he="שינוי שירות בקו",
+        description_he="הודעה כללית לקו; זו אינה הוכחת ביטול לנסיעה המסוימת.",
+        url_he=None,
+        periods=exact.periods,
+        selectors=(ServiceAlertSelector(route_id="route-18"),),
+    )
+    snapshot = ServiceAlertSnapshot(
+        feed_timestamp=now,
+        received_at=now,
+        payload_hash="b" * 64,
+        alerts=(exact, general),
+        raw_payload=b"official",
+    )
+
+    class FakeStore:
+        def latest_health(self):
+            return {
+                "checkedAt": now.isoformat(),
+                "status": "healthy",
+                "errorCode": None,
+                "payloadHash": snapshot.payload_hash,
+            }
+
+        def latest_snapshot(self):
+            return snapshot
+
+    class FakeIndex:
+        def __init__(self, path):
+            assert path == tmp_path / INDEX_FILE
+
+        def journey_point_detail(self, journey_point_id):
+            return {
+                "point": {
+                    "id": "gtfs-stop-stop-100",
+                    "name": "תחנת בדיקה",
+                    "coordinate": {"latitude": 32.08, "longitude": 34.78},
+                    "kind": "stop",
+                },
+                "arrival": {
+                    "id": journey_point_id,
+                    "journeyPointId": journey_point_id,
+                    "tripRef": "static-trip-18",
+                    "routeId": "route-18",
+                    "mode": "bus",
+                    "line": "18",
+                    "destination": "מרכז העיר",
+                    "scheduledAt": (now + timedelta(minutes=5)).isoformat(),
+                    "expectedAt": (now + timedelta(minutes=5)).isoformat(),
+                    "minutes": 5,
+                    "status": "scheduled_only",
+                    "feedHealth": "healthy",
+                    "sourceLabel": "לוח זמנים רשמי — אין אות חי",
+                    "siriJourneyRef": "official-trip-7001",
+                    "siriMatchPolicy": "exact",
+                },
+            }
+
+        def journey_point_context(self, journey_point_id):
+            return JourneyPointContext(
+                journey_point_id=journey_point_id,
+                trip_id="static-trip-18",
+                service_date=now.date(),
+                stop_sequence=1,
+                stop_id="stop-100",
+                stop_code="100",
+                latitude=32.08,
+                longitude=34.78,
+                scheduled_at=now + timedelta(minutes=5),
+                route_id="route-18",
+                operator_id="agency-3",
+                mode="bus",
+                direction_id=0,
+                route_type=3,
+                trip_start_seconds=30_000,
+            )
+
+    (tmp_path / INDEX_FILE).touch()
+    monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    monkeypatch.setattr(main_module.settings, "siri_enabled", False)
+    monkeypatch.setattr(main_module.settings, "service_alerts_enabled", True)
+    monkeypatch.setattr(
+        main_module.settings,
+        "mot_service_alerts_url",
+        "https://alerts.example.test/feed.pb",
+    )
+    monkeypatch.setattr(main_module, "service_alert_store", FakeStore())
+    monkeypatch.setattr(main_module, "report_store", None)
+    monkeypatch.setattr(main_module, "prediction_activation_store", None)
+
+    response = client.get("/v1/journey-points/jp:2026-08-07:static-trip-18:1")
+
+    assert response.status_code == 200
+    arrival = response.json()["arrival"]
+    assert arrival["status"] == "scheduled_only"
+    assert [notice["kind"] for notice in arrival["officialServiceAlerts"]] == [
+        "trip_cancelled",
+        "service_change",
+    ]
+    assert arrival["officialServiceAlerts"][0]["exactTripCancellation"] is True
+    assert arrival["officialServiceAlerts"][1]["exactTripCancellation"] is False
+    assert "siriJourneyRef" not in arrival
+    assert "siriMatchPolicy" not in arrival
+
+
 def test_exact_indexed_journey_point_exposes_only_public_schedule_context(
     tmp_path, monkeypatch
 ) -> None:
@@ -672,6 +891,7 @@ def test_arrivals_and_capabilities_are_exposed() -> None:
     assert tel_aviv["tripUpdates"] is False
     bus = next(item for item in capabilities.json() if item["sourceId"] == "mot-bus")
     assert bus["feedHealth"] == "unconfigured"
+    assert bus["serviceAlertsHealth"] == "unconfigured"
     assert "טרם הוגדר" in bus["note"]
 
 

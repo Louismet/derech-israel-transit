@@ -58,6 +58,25 @@ def test_google_place_search_requires_an_explicit_server_key() -> None:
     assert configured.google_place_search_configured is False
 
 
+def test_service_alerts_require_a_credential_free_https_endpoint() -> None:
+    configured = Settings(
+        _env_file=None,
+        service_alerts_enabled=True,
+        mot_service_alerts_url="https://alerts.example.test/feed.pb",
+    )
+    assert configured.service_alerts_configured is True
+
+    for endpoint in (
+        "http://alerts.example.test/feed.pb",
+        "https://user:secret@alerts.example.test/feed.pb",
+        "https://alerts.example.test/feed.pb?token=secret",
+        "https://alerts.example.test/feed.pb#secret",
+        "https://",
+    ):
+        configured.mot_service_alerts_url = endpoint
+        assert configured.service_alerts_configured is False
+
+
 def test_prediction_activation_requires_explicit_enablement_and_both_stores(tmp_path) -> None:
     audit = tmp_path / "prediction.sqlite3"
     outcomes = tmp_path / "outcomes.sqlite3"

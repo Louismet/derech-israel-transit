@@ -20,6 +20,18 @@ const liveArrival: Arrival = {
   sourceLabel: 'מיקום רכב ממשרד התחבורה',
   observedAt: '2026-08-07T07:58:00+03:00',
   confidence: 0.97,
+  officialServiceAlerts: [{
+    id: 'official-alert-1',
+    kind: 'trip_cancelled',
+    cause: 'OTHER_CAUSE',
+    effect: 'NO_SERVICE',
+    title: 'הנסיעה בוטלה',
+    description: 'ביטול רשמי לנסיעה',
+    startsAt: '2026-08-07T07:00:00+03:00',
+    endsAt: '2026-08-07T09:00:00+03:00',
+    sourceLabel: 'הודעת שירות רשמית · משרד התחבורה',
+    exactTripCancellation: true,
+  }],
   communityEvidence: [{
     type: 'arrived',
     reportCount: 1,
@@ -54,6 +66,7 @@ it('removes live claims from an offline snapshot', () => {
     confidence: undefined,
     riskAdvisory: undefined,
     communityEvidence: undefined,
+    officialServiceAlerts: undefined,
   });
 });
 
