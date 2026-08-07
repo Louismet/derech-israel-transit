@@ -45,6 +45,8 @@ Each OTP request asks for up to eight Pareto alternatives, removes duplicate and
 
 Wheelchair preference enables OTP accessibility routing and the graph precomputes both default and wheelchair transfer paths. When OTP has enough source data, the app may show its relative accessibility score with an explicit warning that incomplete GTFS/OSM accessibility data is not a guarantee. The first Hebrew release is intentionally light-theme only so every foreground/background combination can be reviewed before a separate dark palette is offered.
 
+Android and iOS keep Expo Router's platform-native tab bars. Web uses the documented headless tab implementation so the four Hebrew destinations retain an explicit selected state, RTL order, equal 48-pixel touch targets, and no horizontal clipping at 135% text size. All platforms share one reviewed tab-copy contract and the same route-group targets.
+
 Trip time is an explicit Hebrew choice: `עכשיו`, `יציאה בשעה`, or `הגעה עד`. Scheduled searches use an Israel-time-zone date/time picker, reject past or invalid daylight-saving wall times, and allow planning up to 30 days ahead. The chosen meaning is preserved through route results and the active trip; an in-progress reroute deliberately returns to a fresh `now` request. OTP receives `latestArrival` for arrival-by searches, and fixture alternatives obey the same constraint so the review build does not teach a false interaction.
 
 The implementation follows OTP's [`planConnection`](https://docs.opentripplanner.org/api/dev-2.x/graphql-gtfs/queries/planConnection) pagination contract and its [accessibility configuration guidance](https://docs.opentripplanner.org/en/latest/Accessibility/).
