@@ -231,6 +231,48 @@ def test_monitor_store_redacts_group_links_before_aggregate_metrics(tmp_path) ->
     assert history[0].group_fingerprint is None
 
 
+def test_monitor_store_exports_only_recent_aggregate_review_data(tmp_path) -> None:
+    store = CoordinationMonitoringStore(tmp_path / "monitor.sqlite3")
+    old = START - timedelta(days=3)
+    recent = START - timedelta(hours=4)
+    store.upsert(
+        _snapshot(
+            old,
+            group_fingerprint="old-private-fingerprint",
+            signals=("journey_point_actor_burst",),
+            status="observe",
+        )
+    )
+    store.upsert(
+        _snapshot(
+            recent,
+            group_fingerprint="recent-private-fingerprint",
+            signals=(
+                "repeated_reciprocal_confirmations",
+                "official_contradiction_cluster",
+            ),
+            status="review",
+        )
+    )
+
+    rows = store.export_rows(since=START - timedelta(hours=48))
+
+    assert len(rows) == 1
+    assert rows[0]["window_start"] == recent.isoformat()
+    assert rows[0]["signals"] == [
+        "repeated_reciprocal_confirmations",
+        "official_contradiction_cluster",
+    ]
+    assert rows[0]["status"] == "review"
+    assert "group_fingerprint" not in rows[0]
+    exported_text = str(rows[0])
+    assert "private-fingerprint" not in exported_text
+    assert all(actor_hash not in exported_text for actor_hash in ACTORS)
+
+    with pytest.raises(ValueError, match="export limit"):
+        store.export_rows(since=START, limit=0)
+
+
 def test_monitor_validates_privacy_and_window_guards(tmp_path) -> None:
     with pytest.raises(ValueError, match="retention"):
         CoordinationMonitoringStore(tmp_path / "bad.sqlite3", retention_days=10)

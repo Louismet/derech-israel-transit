@@ -152,6 +152,55 @@ class CoordinationMonitoringStore:
             ).fetchall()
         return tuple(_snapshot_from_row(row) for row in rows)
 
+    def export_rows(
+        self,
+        *,
+        since: datetime,
+        limit: int = 5000,
+    ) -> list[dict[str, object]]:
+        if not 1 <= limit <= 10_000:
+            raise ValueError("Coordination export limit was invalid")
+        with sqlite_connection(self.path, timeout=10, row_factory=sqlite3.Row) as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM coordination_snapshots
+                WHERE window_end >= ? ORDER BY window_start LIMIT ?
+                """,
+                (_iso(since), limit),
+            ).fetchall()
+        return [
+            {
+                "window_start": row["window_start"],
+                "window_end": row["window_end"],
+                "hour_of_week": row["hour_of_week"],
+                "report_count": row["report_count"],
+                "confirmation_count": row["confirmation_count"],
+                "actor_count": row["actor_count"],
+                "journey_point_count": row["journey_point_count"],
+                "attested_actor_count": row["attested_actor_count"],
+                "agreeing_confirmation_count": row["agreeing_confirmation_count"],
+                "disagreeing_confirmation_count": row[
+                    "disagreeing_confirmation_count"
+                ],
+                "top_journey_actor_count": row["top_journey_actor_count"],
+                "top_journey_point_id": row["top_journey_point_id"],
+                "repeated_pair_journey_max": row["repeated_pair_journey_max"],
+                "reciprocal_pair_count": row["reciprocal_pair_count"],
+                "official_known_events": row["official_known_events"],
+                "official_incorrect_events": row["official_incorrect_events"],
+                "official_incorrect_share": row["official_incorrect_share"],
+                "apple_risk_actor_count": row["apple_risk_actor_count"],
+                "apple_risk_p90": row["apple_risk_p90"],
+                "apple_risk_maximum": row["apple_risk_maximum"],
+                "baseline_samples": row["baseline_samples"],
+                "signals": json.loads(row["signals_json"]),
+                "status": row["status"],
+                "monitor_version": row["monitor_version"],
+                "evaluated_at": row["evaluated_at"],
+            }
+            for row in rows
+        ]
+
     def maintain(self, *, now: datetime) -> MonitoringMaintenance:
         instant = _aware_utc(now)
         snapshot_cutoff = instant - timedelta(days=self.retention_days)

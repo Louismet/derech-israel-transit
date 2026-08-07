@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -95,6 +96,19 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
         def export_review_rows(self):
             return [{"id": "review-1"}]
 
+    class CoordinationMonitoring:
+        def export_rows(self, *, since):
+            assert since == NOW - timedelta(hours=48)
+            return [
+                {
+                    "window_start": NOW.isoformat(),
+                    "window_end": (NOW + timedelta(hours=1)).isoformat(),
+                    "actor_count": 4,
+                    "signals": ["official_contradiction_cluster"],
+                    "status": "observe",
+                }
+            ]
+
     client = Client()
     prediction_audits = PredictionAuditStore(tmp_path / "prediction.sqlite3")
     prediction_audits.save(time_split_backtest(()), created_at=NOW)
@@ -104,6 +118,7 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
         report_store=Reports(),
         prediction_audit_store=prediction_audits,
         prediction_activation_store=Activations(),
+        coordination_monitoring_store=CoordinationMonitoring(),
         now=NOW,
         batch_size=1,
         maximum_rows=2,
@@ -126,11 +141,20 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
     assert first.model_activations == 1
     assert first.prediction_decisions == 1
     assert first.activation_reviews == 1
+    assert first.coordination_snapshots == 1
     model_call = [call for call in client.upserts if call[0] == "operation_model_backtests"]
     assert model_call[0][1][0]["model_version"] == "1.0.0"
     assert any(call[0] == "operation_model_activations" for call in client.upserts)
     assert any(call[0] == "operation_prediction_decisions" for call in client.upserts)
     assert any(call[0] == "operation_activation_reviews" for call in client.upserts)
+    coordination_call = next(
+        call
+        for call in client.upserts
+        if call[0] == "coordination_monitoring_snapshots"
+    )
+    assert coordination_call[2] == "window_start"
+    assert "group_fingerprint" not in coordination_call[1][0]
+    assert not any("actor_hash" in field for field in coordination_call[1][0])
     assert client.deletes[0][0] == "accountability_issue_patterns"
 
     second = export_accountability(
@@ -147,10 +171,12 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
     ][-1]
     assert final_hourly[1][0]["scheduled_count"] == 3
     assert second.issue_patterns == 0
+    assert second.coordination_snapshots == 0
 
     empty = export_accountability(store, client, now=NOW + timedelta(minutes=2))
     assert empty.outcome_revisions == 0
     assert empty.daily_aggregates == 0
+    assert empty.coordination_snapshots == 0
     with pytest.raises(ValueError, match="batch size"):
         export_accountability(store, client, batch_size=0)
 
@@ -208,3 +234,24 @@ def test_checkpoint_does_not_advance_when_a_derived_export_fails(tmp_path) -> No
     with pytest.raises(SupabaseExportError, match="derived"):
         export_accountability(store, FailingClient(), now=NOW)
     assert store.checkpoint("supabase_outcome_revision") == 0
+
+
+def test_coordination_migration_is_private_and_contains_no_member_identifiers() -> None:
+    workspace = Path(__file__).resolve().parents[3]
+    migration = (
+        workspace / "supabase/migrations/202608070005_coordination_monitoring.sql"
+    ).read_text(encoding="utf-8")
+    normalized = migration.lower()
+
+    assert "create table public.coordination_monitoring_snapshots" in normalized
+    assert "enable row level security" in normalized
+    assert "revoke all on table public.coordination_monitoring_snapshots" in normalized
+    assert "from anon, authenticated" in normalized
+    for forbidden in (
+        "group_fingerprint",
+        "actor_hash",
+        "ip_address",
+        "latitude",
+        "longitude",
+    ):
+        assert forbidden not in normalized

@@ -140,6 +140,8 @@ The coordination worker revisits closed one-hour windows and measures only aggre
 
 Each local hour-of-week learns its own baseline from at least eight earlier equivalent windows. A window enters `review` only when at least two independent signals exceed conservative median/MAD thresholds and their absolute evidence minimums. One signal becomes `observe`; insufficient history remains `learning`. These states are private operational review cues: they never block a report, change contributor reputation, weaken community evidence, notify passengers, or create an official cancellation. Start the worker from `infra/` with `docker compose --profile coordination-monitoring up -d coordination-monitoring-worker` only after report persistence is active. It safely re-evaluates the previous 24 hours as official truth matures.
 
+The Supabase export worker mirrors only the previous 48 hours of aggregate counts, signals, and review state into the service-role-only `coordination_monitoring_snapshots` table. The local group fingerprint and all member identifiers remain on the backend and are never included in that export. The migration enables row-level security and explicitly revokes access from `anon` and `authenticated`; do not add a public read policy.
+
 ```dotenv
 COORDINATION_MONITORING_ENABLED=true
 COORDINATION_MONITORING_PATH=/app/runtime/coordination-monitoring.sqlite3
@@ -166,7 +168,7 @@ The job enumerates every scheduled trip start, reads only stop-targeted SIRI hea
 
 No-feed operation is intentionally useful for auditing: scheduled journeys are persisted as `insufficient_evidence`, coverage remains zero, and the API publishes no operation percentage. Once the GTFS index and evidence volumes are persistent, start the idempotent worker with `docker compose -f infra/docker-compose.yml --profile accountability up`. It revisits the previous six hours every 15 minutes so late official observations or corroborated reports create a new evidence revision without duplicating unchanged outcomes. Evidence is loaded in bounded batches rather than one database query per scheduled journey.
 
-After applying the Supabase migrations, set `SUPABASE_EXPORT_ENABLED=true`, `SUPABASE_URL`, and the backend-only `SUPABASE_SERVICE_ROLE_KEY`, then start `docker compose -f infra/docker-compose.yml --profile supabase-export up`. The exporter advances a local checkpoint only after each successful idempotent upsert. It mirrors immutable outcome revisions, recomputed route/hour aggregates, and daily privacy-safe issue snapshots. Failed or repeated runs do not duplicate revisions, and no passenger coordinate or device identifier is exported.
+After applying the Supabase migrations, set `SUPABASE_EXPORT_ENABLED=true`, `SUPABASE_URL`, and the backend-only `SUPABASE_SERVICE_ROLE_KEY`, then start `docker compose -f infra/docker-compose.yml --profile supabase-export up`. The exporter advances a local checkpoint only after each successful idempotent upsert. It mirrors immutable outcome revisions, recomputed route/hour aggregates, daily privacy-safe issue snapshots, and private aggregate coordination-review windows. Failed or repeated runs do not duplicate revisions, and no passenger coordinate, device identifier, actor hash, or local coordination fingerprint is exported.
 
 ## Prediction shadow
 

@@ -84,6 +84,7 @@ services:
       REPORT_STORE_PATH: /app/runtime/passenger-reports.sqlite3
       OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
       PREDICTION_AUDIT_PATH: /app/runtime/prediction-audit.sqlite3
+      COORDINATION_MONITORING_PATH: /app/runtime/coordination-monitoring.sqlite3
     volumes:
       - siri-runtime:/app/runtime
     restart: unless-stopped

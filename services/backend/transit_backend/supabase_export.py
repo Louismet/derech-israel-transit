@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .accountability import OutcomeRevisionExport, OutcomeStore
+from .coordination_monitoring import CoordinationMonitoringStore
 from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
 from .outcomes import aggregate_reliability
 from .prediction_activation import PredictionActivationStore
@@ -32,6 +33,7 @@ class SupabaseExportRun:
     model_activations: int
     prediction_decisions: int
     activation_reviews: int
+    coordination_snapshots: int
     remaining_revisions: bool
 
 
@@ -92,6 +94,7 @@ def export_accountability(
     report_store: ReportStore | None = None,
     prediction_audit_store: PredictionAuditStore | None = None,
     prediction_activation_store: PredictionActivationStore | None = None,
+    coordination_monitoring_store: CoordinationMonitoringStore | None = None,
     now: datetime | None = None,
     batch_size: int = 1000,
     maximum_rows: int = 20_000,
@@ -185,6 +188,16 @@ def export_accountability(
         conflict="activation_id,journey_key,channel,source_cutoff_at",
     )
     client.upsert("operation_activation_reviews", review_rows, conflict="id")
+    coordination_rows = (
+        coordination_monitoring_store.export_rows(since=instant - timedelta(hours=48))
+        if coordination_monitoring_store
+        else []
+    )
+    client.upsert(
+        "coordination_monitoring_snapshots",
+        coordination_rows,
+        conflict="window_start",
+    )
 
     remaining = bool(outcome_store.revisions_after(checkpoint, limit=1))
     if exported:
@@ -199,6 +212,7 @@ def export_accountability(
         model_activations=len(activation_rows),
         prediction_decisions=len(decision_rows),
         activation_reviews=len(review_rows),
+        coordination_snapshots=len(coordination_rows),
         remaining_revisions=remaining,
     )
 

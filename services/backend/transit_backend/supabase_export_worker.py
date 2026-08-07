@@ -5,6 +5,7 @@ from dataclasses import asdict
 
 from .accountability import OutcomeStore
 from .config import get_settings
+from .coordination_monitoring import CoordinationMonitoringStore
 from .prediction_activation import PredictionActivationStore
 from .prediction_shadow import PredictionAuditStore
 from .report_store import ReportStore
@@ -46,6 +47,11 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
         if settings.prediction_audit_path.exists()
         else None
     )
+    coordination_monitoring_store = CoordinationMonitoringStore(
+        settings.coordination_monitoring_path,
+        retention_days=settings.coordination_monitoring_retention_days,
+        fingerprint_retention_days=settings.coordination_fingerprint_retention_days,
+    )
     while True:
         try:
             run = export_accountability(
@@ -54,6 +60,7 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
                 report_store=report_store,
                 prediction_audit_store=prediction_audit_store,
                 prediction_activation_store=prediction_activation_store,
+                coordination_monitoring_store=coordination_monitoring_store,
                 batch_size=settings.supabase_export_batch_size,
                 maximum_rows=settings.supabase_export_maximum_rows,
                 issue_period_days=settings.supabase_issue_period_days,
