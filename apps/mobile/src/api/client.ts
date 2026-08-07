@@ -8,6 +8,7 @@ import type {
   IosAppAttestRegistrationResponse,
   IssuePatternSummary,
   JourneyPointDetail,
+  JourneyPointBatchResponse,
   JourneyAlertReceipt,
   JourneyAlertSubmission,
   NearbyPoint,
@@ -120,6 +121,29 @@ export const api = {
       `/v1/journey-points/${encodeURIComponent(journeyPointId)}`,
       { signal },
     );
+  },
+
+  async journeyPoints(
+    journeyPointIds: string[],
+    signal?: AbortSignal,
+  ): Promise<JourneyPointBatchResponse> {
+    if (!API_URL) {
+      const journeys = journeyPointIds
+        .map((journeyPointId) => fixtureJourneyPointFor(journeyPointId))
+        .filter((detail): detail is JourneyPointDetail => Boolean(detail));
+      const found = new Set(journeys.map((detail) => detail.arrival.journeyPointId));
+      return {
+        journeys,
+        missingJourneyPointIds: journeyPointIds.filter((value) => !found.has(value)),
+        generatedAt: new Date().toISOString(),
+      };
+    }
+    return request<JourneyPointBatchResponse>('/v1/journey-points/current', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ journeyPointIds }),
+      signal,
+    });
   },
 
   async plan(body: NavigationPlanRequest, signal?: AbortSignal): Promise<NavigationPlanResponse> {

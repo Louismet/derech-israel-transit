@@ -1,4 +1,4 @@
-import type { Arrival } from '@derech/contracts';
+import type { Arrival, Itinerary } from '@derech/contracts';
 import { onlineManager } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 
@@ -21,5 +21,19 @@ export function arrivalWithoutLiveEvidence(arrival: Arrival, online: boolean): A
     confidence: undefined,
     riskAdvisory: undefined,
     communityEvidence: undefined,
+  };
+}
+
+export function itineraryWithoutLiveEvidence(
+  itinerary: Itinerary,
+  online: boolean,
+): Itinerary {
+  if (online) return itinerary;
+  return {
+    ...itinerary,
+    legs: itinerary.legs.map((leg) => ({
+      ...leg,
+      status: leg.mode === 'walk' ? 'scheduled_only' : 'data_unavailable',
+    })),
   };
 }

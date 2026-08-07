@@ -12,7 +12,10 @@ import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
 import { TransitMap } from '@/components/transit-map/index';
 import { useActiveJourney } from '@/hooks/use-active-journey';
-import { useOnlineStatus } from '@/hooks/use-connectivity';
+import {
+  itineraryWithoutLiveEvidence,
+  useOnlineStatus,
+} from '@/hooks/use-connectivity';
 import { useJourneyCompanion } from '@/hooks/use-journey-companion';
 import { usePlan } from '@/hooks/use-transit-data';
 import {
@@ -74,13 +77,16 @@ export function ActiveTripScreen() {
     rerouteRequested,
   ]);
   const query = usePlan(planRequest);
+  const availableItineraries = useMemo(() => query.data?.itineraries.map(
+    (candidate) => itineraryWithoutLiveEvidence(candidate, online),
+  ), [online, query.data?.itineraries]);
   const { freshItinerary, itinerary, usingSnapshot } = useMemo(() => selectActiveItinerary({
-    availableItineraries: query.data?.itineraries,
+    availableItineraries,
     requestedId: requestedItineraryId,
     snapshot,
     rerouteRequested,
     reroutedItinerary,
-  }), [query.data, requestedItineraryId, rerouteRequested, reroutedItinerary, snapshot]);
+  }), [availableItineraries, requestedItineraryId, rerouteRequested, reroutedItinerary, snapshot]);
   const step = Math.min(progress.currentStep, (itinerary?.legs.length ?? 1) - 1);
   const currentLeg = itinerary?.legs[Math.max(0, step)];
   const companion = useJourneyCompanion(currentLeg?.geometry);

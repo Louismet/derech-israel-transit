@@ -368,6 +368,106 @@ def test_exact_fixture_journey_point_is_available_after_nearby_departure() -> No
     assert client.get("/v1/journey-points/jp-missing").status_code == 404
 
 
+def test_current_journey_point_batch_is_bounded_deduplicated_and_privacy_minimal() -> None:
+    response = client.post(
+        "/v1/journey-points/current",
+        json={
+            "journeyPointIds": [
+                "jp-red-11",
+                "jp-480-01",
+                "jp-missing",
+                "jp-red-11",
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [
+        detail["arrival"]["journeyPointId"] for detail in payload["journeys"]
+    ] == ["jp-red-11", "jp-480-01"]
+    assert payload["missingJourneyPointIds"] == ["jp-missing"]
+    assert payload["journeys"][0]["arrival"]["communityEvidence"][0][
+        "type"
+    ] == "accessibility_problem"
+    serialized = json.dumps(payload)
+    assert "actor" not in serialized
+    assert "horizontalAccuracy" not in serialized
+    assert "proximityBucket" not in serialized
+    assert client.post(
+        "/v1/journey-points/current", json={"journeyPointIds": []}
+    ).status_code == 422
+    assert client.post(
+        "/v1/journey-points/current",
+        json={"journeyPointIds": [f"jp-{index}" for index in range(33)]},
+    ).status_code == 422
+    assert client.post(
+        "/v1/journey-points/current",
+        json={"journeyPointIds": ["x" * 129]},
+    ).status_code == 422
+
+
+def test_current_indexed_journey_points_receive_current_evidence_in_one_batch(
+    tmp_path, monkeypatch
+) -> None:
+    scheduled = datetime.now(UTC) + timedelta(minutes=5)
+
+    class FakeIndex:
+        def __init__(self, path):
+            assert path == tmp_path / INDEX_FILE
+
+        def journey_point_detail(self, journey_point_id):
+            if journey_point_id == "jp-missing":
+                return None
+            return {
+                "point": {
+                    "id": f"gtfs-stop-{journey_point_id}",
+                    "name": "תחנת בדיקה",
+                    "coordinate": {"latitude": 32.08, "longitude": 34.78},
+                    "kind": "stop",
+                },
+                "arrival": {
+                    "id": journey_point_id,
+                    "journeyPointId": journey_point_id,
+                    "tripRef": "trip-18",
+                    "routeId": "route-18",
+                    "mode": "bus",
+                    "line": "18",
+                    "destination": "מרכז העיר",
+                    "scheduledAt": scheduled.isoformat(),
+                    "expectedAt": scheduled.isoformat(),
+                    "minutes": 5,
+                    "status": "scheduled_only",
+                    "feedHealth": "healthy",
+                    "sourceLabel": "לוח זמנים רשמי — אין אות חי",
+                },
+            }
+
+    (tmp_path / INDEX_FILE).touch()
+    monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    monkeypatch.setattr(main_module.settings, "siri_enabled", False)
+    monkeypatch.setattr(main_module, "report_store", None)
+    monkeypatch.setattr(main_module, "prediction_activation_store", None)
+
+    response = client.post(
+        "/v1/journey-points/current",
+        json={"journeyPointIds": ["jp-a", "jp-missing", "jp-b"]},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [
+        detail["arrival"]["journeyPointId"] for detail in payload["journeys"]
+    ] == ["jp-a", "jp-b"]
+    assert payload["missingJourneyPointIds"] == ["jp-missing"]
+    assert all(
+        detail["arrival"]["status"] == "scheduled_only"
+        for detail in payload["journeys"]
+    )
+
+
 def test_exact_indexed_journey_point_exposes_only_public_schedule_context(
     tmp_path, monkeypatch
 ) -> None:

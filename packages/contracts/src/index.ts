@@ -142,6 +142,12 @@ export interface JourneyPointDetail {
   arrival: Arrival;
 }
 
+export interface JourneyPointBatchResponse {
+  journeys: JourneyPointDetail[];
+  missingJourneyPointIds: string[];
+  generatedAt: string;
+}
+
 export interface NavigationLeg {
   id: string;
   journeyPointId?: string;

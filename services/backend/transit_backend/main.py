@@ -55,6 +55,7 @@ from .models import (
     IosAppAttestRegistrationResponse,
     JourneyAlertReceipt,
     JourneyAlertSubmission,
+    JourneyPointBatchRequest,
     NavigationPlanRequest,
     PlaceSearchResponse,
     ReportConfirmationReceipt,
@@ -399,20 +400,40 @@ async def journey_point(
                 status_code=404,
                 detail="הנסיעה המתוזמנת לא נמצאה",
             ) from error
-    if detail := fixture_journey_point_detail(journey_point_id):
+    if detail := _fixture_journey_point(journey_point_id):
         return detail
-    for point in nearby_points():
-        for arrival in point["arrivals"]:
-            if arrival["journeyPointId"] == journey_point_id:
-                return {
-                    "point": {
-                        key: point[key]
-                        for key in ("id", "name", "secondaryName", "coordinate", "kind")
-                        if key in point
-                    },
-                    "arrival": arrival,
-                }
     raise HTTPException(status_code=404, detail="הנסיעה המתוזמנת לא נמצאה")
+
+
+@app.post("/v1/journey-points/current")
+async def current_journey_points(request: JourneyPointBatchRequest) -> dict:
+    if settings.schedule_index_enabled:
+        index_path = settings.gtfs_data_dir / INDEX_FILE
+        if not index_path.exists():
+            raise HTTPException(
+                status_code=503,
+                detail="מאגר לוחות הזמנים אינו זמין כעת",
+            )
+        try:
+            return await _current_journey_point_batch(
+                ScheduleIndex(index_path),
+                request.journeyPointIds,
+            )
+        except ScheduleIndexError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+    journeys = [
+        detail
+        for journey_point_id in request.journeyPointIds
+        if (detail := _fixture_journey_point(journey_point_id)) is not None
+    ]
+    found = {detail["arrival"]["journeyPointId"] for detail in journeys}
+    return {
+        "journeys": journeys,
+        "missingJourneyPointIds": [
+            value for value in request.journeyPointIds if value not in found
+        ],
+        "generatedAt": datetime.now(UTC).isoformat(),
+    }
 
 
 @app.post("/v1/navigation/plan")
@@ -972,6 +993,58 @@ def _overlay_passenger_evidence(points: list[dict]) -> list[dict]:
         }:
             arrival["status"] = "confirmed"
     return points
+
+
+async def _current_journey_point_batch(
+    index: ScheduleIndex,
+    journey_point_ids: list[str],
+) -> dict:
+    scheduled_points: list[dict] = []
+    missing: list[str] = []
+    for journey_point_id in journey_point_ids:
+        detail = index.journey_point_detail(journey_point_id)
+        if detail is None:
+            missing.append(journey_point_id)
+            continue
+        scheduled_points.append({
+            **detail["point"],
+            "arrivals": [detail["arrival"]],
+        })
+    live_points = await _overlay_live_points(index, scheduled_points)
+    passenger_points = _overlay_passenger_evidence(live_points)
+    resolved_points = _overlay_prediction_advisories(passenger_points)
+    return {
+        "journeys": [
+            {
+                "point": {
+                    key: value
+                    for key, value in point.items()
+                    if key != "arrivals"
+                },
+                "arrival": point["arrivals"][0],
+            }
+            for point in resolved_points
+        ],
+        "missingJourneyPointIds": missing,
+        "generatedAt": datetime.now(UTC).isoformat(),
+    }
+
+
+def _fixture_journey_point(journey_point_id: str) -> dict | None:
+    if detail := fixture_journey_point_detail(journey_point_id):
+        return detail
+    for point in nearby_points():
+        for arrival in point["arrivals"]:
+            if arrival["journeyPointId"] == journey_point_id:
+                return {
+                    "point": {
+                        key: point[key]
+                        for key in ("id", "name", "secondaryName", "coordinate", "kind")
+                        if key in point
+                    },
+                    "arrival": arrival,
+                }
+    return None
 
 
 def _siri_capability_health() -> str:

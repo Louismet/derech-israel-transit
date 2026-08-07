@@ -1,6 +1,6 @@
 import type { Coordinate, Itinerary, ItineraryPreference } from '@derech/contracts';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 
 import { OfflineDataNotice } from '@/components/offline-data-notice';
@@ -8,11 +8,18 @@ import { PrimaryButton } from '@/components/primary-button';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { RouteCard } from '@/components/route-card';
 import { SectionCard } from '@/components/section-card';
-import { useOnlineStatus } from '@/hooks/use-connectivity';
+import {
+  itineraryWithoutLiveEvidence,
+  useOnlineStatus,
+} from '@/hooks/use-connectivity';
 import { useActiveJourney } from '@/hooks/use-active-journey';
 import { useSavedJourneys } from '@/hooks/use-saved-journeys';
 import { useStorage } from '@/hooks/use-storage';
-import { defaultCoordinate, usePlan } from '@/hooks/use-transit-data';
+import {
+  defaultCoordinate,
+  useJourneyPoints,
+  usePlan,
+} from '@/hooks/use-transit-data';
 import {
   cancelSavedJourneyReminders,
   scheduleSavedJourneyReminders,
@@ -77,6 +84,38 @@ export function ResultsScreen() {
     maxWalkingMeters: 1200,
     preference: routePreference,
   });
+  const journeyPointIds = useMemo(() => [
+    ...new Set(
+      (query.data?.itineraries ?? [])
+        .flatMap((itinerary) => itinerary.legs)
+        .map((leg) => leg.journeyPointId)
+        .filter((value): value is string => Boolean(value)),
+    ),
+  ].sort(), [query.data?.itineraries]);
+  const currentEvidence = useJourneyPoints(online ? journeyPointIds : []);
+  const currentArrivals = useMemo(() => {
+    const fresh = online
+      && currentEvidence.data
+      && !currentEvidence.isError
+      && !(currentEvidence.isFetching && currentEvidence.isStale);
+    if (!fresh) return {};
+    return Object.fromEntries(
+      currentEvidence.data.journeys.map((detail) => [
+        detail.arrival.journeyPointId,
+        detail.arrival,
+      ]),
+    );
+  }, [
+    currentEvidence.data,
+    currentEvidence.isError,
+    currentEvidence.isFetching,
+    currentEvidence.isStale,
+    online,
+  ]);
+  const latestDataUpdatedAt = Math.max(
+    query.dataUpdatedAt || 0,
+    currentEvidence.dataUpdatedAt || 0,
+  );
 
   function toggleWeekday(day: number) {
     setWeekdays((current) => current.includes(day)
@@ -178,7 +217,7 @@ export function ResultsScreen() {
             : 'עכשיו'} · אוטובוס, רכבת, רכבת קלה והליכה
         </Text>
       </View>
-      <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
+      <OfflineDataNotice online={online} updatedAt={latestDataUpdatedAt || undefined} />
       {query.isLoading ? <LoadingState label="מחשבים מסלולים והחלפות…" /> : null}
       {query.error && !query.data ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
       <View style={{ gap: 8 }}>
@@ -215,13 +254,27 @@ export function ResultsScreen() {
           </Text>
         ) : null}
       </View>
-      {query.data?.itineraries.map((itinerary) => (
-        <RouteCard
-          key={itinerary.id}
-          itinerary={itinerary}
-          onPress={() => void openItinerary(itinerary)}
-        />
-      ))}
+      {online && journeyPointIds.length > 0 && currentEvidence.isError ? (
+        <View accessibilityRole="alert" style={{ backgroundColor: colors.amberSoft, borderRadius: 14, gap: 4, padding: 12 }}>
+          <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>
+            מצב הנסיעות לא התעדכן
+          </Text>
+          <Text selectable style={{ color: colors.label, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+            המסלולים עדיין מוצגים לפי התכנון, ללא מסקנה שהשירות בוטל.
+          </Text>
+        </View>
+      ) : null}
+      {query.data?.itineraries.map((itinerary) => {
+        const displayItinerary = itineraryWithoutLiveEvidence(itinerary, online);
+        return (
+          <RouteCard
+            key={itinerary.id}
+            itinerary={displayItinerary}
+            currentArrivals={currentArrivals}
+            onPress={() => void openItinerary(displayItinerary)}
+          />
+        );
+      })}
       <SectionCard title="שמירת נסיעה קבועה" eyebrow="נשמרת רק במכשיר">
         <TextInput
           accessibilityLabel="שם הנסיעה השמורה"

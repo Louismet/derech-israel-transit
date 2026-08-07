@@ -6,6 +6,7 @@ export async function invalidatePassengerEvidenceQueries(
 ) {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['journey-point', journeyPointId] }),
+    queryClient.invalidateQueries({ queryKey: ['journey-points'] }),
     queryClient.invalidateQueries({ queryKey: ['nearby'] }),
   ]);
 }

@@ -4,14 +4,27 @@ import { Pressable, Text, View } from 'react-native';
 import { EvidenceBadge } from '@/components/evidence-badge';
 import { ModeMark } from '@/components/mode-mark';
 import { routePreferenceLabels } from '@/navigation/route-preferences';
+import {
+  type CurrentArrivalMap,
+  routeCurrentEvidenceSummary,
+} from '@/navigation/route-current-evidence';
 import { colors } from '@/theme/colors';
 import { formatClock, formatTransfers } from '@/utils/format';
 
-export function RouteCard({ itinerary, onPress }: { itinerary: Itinerary; onPress: () => void }) {
+export function RouteCard({
+  itinerary,
+  currentArrivals = {},
+  onPress,
+}: {
+  itinerary: Itinerary;
+  currentArrivals?: CurrentArrivalMap;
+  onPress: () => void;
+}) {
   const highlights = itinerary.highlights?.length ? itinerary.highlights : [itinerary.label];
-  const transitLegs = itinerary.legs.filter((leg) => leg.mode !== 'walk');
-  const liveLegs = transitLegs.filter((leg) => leg.status === 'live').length;
-  const everyTransitLegIsLive = transitLegs.length > 0 && liveLegs === transitLegs.length;
+  const evidence = routeCurrentEvidenceSummary(itinerary, currentArrivals);
+  const communityTone = evidence.communityTone === 'supported'
+    ? { color: colors.primary, backgroundColor: colors.primarySoft, label: 'עדות נוסעים נתמכת' }
+    : { color: colors.amber, backgroundColor: colors.amberSoft, label: evidence.communityTone === 'disputed' ? 'דיווחי נוסעים סותרים' : 'עדות נוסעים ממתינה' };
   return (
     <Pressable
       accessibilityRole="button"
@@ -66,11 +79,25 @@ export function RouteCard({ itinerary, onPress }: { itinerary: Itinerary; onPres
         </Text>
       ) : null}
 
+      {evidence.communityLabels.length ? (
+        <View style={{ backgroundColor: communityTone.backgroundColor, borderRadius: 13, padding: 10 }}>
+          <Text selectable style={{ color: communityTone.color, fontSize: 12, fontWeight: '800', lineHeight: 18, textAlign: 'right' }}>
+            {communityTone.label}: {evidence.communityLabels.join(' · ')}
+          </Text>
+        </View>
+      ) : null}
+
+      {evidence.riskAdvisoryLegCount ? (
+        <Text selectable style={{ color: colors.amber, fontSize: 11, fontWeight: '800', lineHeight: 17, textAlign: 'right' }}>
+          תחזית היסטורית נפרדת ב־{evidence.riskAdvisoryLegCount} קטעים · זו אינה הודעת ביטול
+        </Text>
+      ) : null}
+
       <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>
-        <EvidenceBadge status={everyTransitLegIsLive ? 'live' : 'scheduled_only'} compact />
-        {liveLegs > 0 && !everyTransitLegIsLive ? (
+        <EvidenceBadge status={evidence.overallStatus} compact />
+        {evidence.liveLegCount > 0 && evidence.liveLegCount < evidence.transitLegCount ? (
           <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, fontWeight: '700' }}>
-            {liveLegs} מתוך {transitLegs.length} קטעים עם אות חי
+            {evidence.liveLegCount} מתוך {evidence.transitLegCount} קטעים עם אות חי
           </Text>
         ) : null}
         <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>

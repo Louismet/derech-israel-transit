@@ -1,7 +1,10 @@
-import type { Arrival } from '@derech/contracts';
+import type { Arrival, Itinerary } from '@derech/contracts';
 import { expect, it } from 'vitest';
 
-import { arrivalWithoutLiveEvidence } from './use-connectivity';
+import {
+  arrivalWithoutLiveEvidence,
+  itineraryWithoutLiveEvidence,
+} from './use-connectivity';
 
 const liveArrival: Arrival = {
   id: 'arrival:1',
@@ -52,4 +55,31 @@ it('removes live claims from an offline snapshot', () => {
     riskAdvisory: undefined,
     communityEvidence: undefined,
   });
+});
+
+it('downgrades every cached transit leg before an offline route is shown', () => {
+  const itinerary: Itinerary = {
+    id: 'route-live', label: 'recommended',
+    departureAt: '2026-08-07T08:00:00+03:00', arrivalAt: '2026-08-07T08:30:00+03:00',
+    durationMinutes: 30, walkingMinutes: 5, transfers: 0, transferRisk: 'low', reason: 'בדיקה',
+    legs: [
+      {
+        id: 'walk', mode: 'walk', from: 'א', to: 'ב',
+        departureAt: '2026-08-07T08:00:00+03:00', arrivalAt: '2026-08-07T08:05:00+03:00',
+        durationMinutes: 5, status: 'live', instruction: 'לכו',
+      },
+      {
+        id: 'bus', mode: 'bus', line: '18', from: 'ב', to: 'ג',
+        departureAt: '2026-08-07T08:07:00+03:00', arrivalAt: '2026-08-07T08:30:00+03:00',
+        durationMinutes: 23, status: 'live', instruction: 'עלו',
+      },
+    ],
+  };
+
+  expect(itineraryWithoutLiveEvidence(itinerary, true)).toBe(itinerary);
+  expect(itineraryWithoutLiveEvidence(itinerary, false).legs.map((leg) => leg.status)).toEqual([
+    'scheduled_only',
+    'data_unavailable',
+  ]);
+  expect(itinerary.legs.map((leg) => leg.status)).toEqual(['live', 'live']);
 });

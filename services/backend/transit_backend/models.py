@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class TransitMode(StrEnum):
@@ -116,6 +116,17 @@ class NavigationPlanRequest(BaseModel):
     accessible: bool = False
     maxWalkingMeters: int = Field(default=1200, ge=100, le=5000)
     preference: ItineraryPreference = ItineraryPreference.RECOMMENDED
+
+
+class JourneyPointBatchRequest(BaseModel):
+    journeyPointIds: list[str] = Field(min_length=1, max_length=32)
+
+    @field_validator("journeyPointIds")
+    @classmethod
+    def valid_unique_journey_points(cls, values: list[str]) -> list[str]:
+        if any(not 3 <= len(value) <= 128 for value in values):
+            raise ValueError("Journey point IDs must contain 3 to 128 characters")
+        return list(dict.fromkeys(values))
 
 
 class PlaceSearchItem(BaseModel):

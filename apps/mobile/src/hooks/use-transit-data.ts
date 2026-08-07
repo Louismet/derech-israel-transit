@@ -36,6 +36,17 @@ export function useJourneyPoint(journeyPointId?: string) {
   });
 }
 
+export function useJourneyPoints(journeyPointIds: string[]) {
+  const normalized = [...new Set(journeyPointIds)].sort();
+  return useQuery({
+    queryKey: ['journey-points', normalized],
+    queryFn: ({ signal }) => api.journeyPoints(normalized, signal),
+    enabled: normalized.length > 0,
+    staleTime: 15_000,
+    refetchInterval: api.fixtureMode ? false : 30_000,
+  });
+}
+
 export function usePlan(request?: NavigationPlanRequest) {
   return useQuery({
     queryKey: ['plan', request],
