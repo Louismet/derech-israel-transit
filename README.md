@@ -290,6 +290,8 @@ When OTP step coordinates are available, the location companion treats the start
 
 Where OTP supplies leg geometry, two consecutive readings with at most 100-metre reported accuracy and more than 250 metres from the current leg produce a deviation warning. The app never reroutes from one noisy reading: the passenger must confirm recalculation, which sends the current origin to the normal routing endpoint and restarts progress on the returned itinerary. Legs without geometry are disclosed as unsupported for automatic deviation detection while manual recalculation remains available. Both features use Expo's foreground subscription only; the app does not request background location.
 
+Hebrew voice guidance is a device-only opt-in powered by Expo Speech. A walking instruction announces the reviewed OTP instruction and the length of that step; a transit instruction announces the planned mode, line, direction, boarding stop/platform and alighting stop/count when present. It speaks again only when the passenger changes the active leg or walking step, can be repeated or muted explicitly, stops when the app leaves the foreground, never uses the microphone and never converts a planned stop into a live vehicle claim. Voice quality and iPhone silent-mode behaviour still require physical-device review before release.
+
 ## Verification
 
 ```powershell

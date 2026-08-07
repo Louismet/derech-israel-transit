@@ -22,7 +22,13 @@ function SettingRow({ label, helper, value, setValue }: { label: string; helper:
         <Text selectable style={{ color: colors.label, fontSize: 16, fontWeight: '800', textAlign: 'right' }}>{label}</Text>
         <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 17, textAlign: 'right' }}>{helper}</Text>
       </View>
-      <Switch value={value} onValueChange={setValue} trackColor={{ true: colors.primary }} />
+      <Switch
+        accessibilityLabel={label}
+        accessibilityHint={helper}
+        value={value}
+        onValueChange={setValue}
+        trackColor={{ true: colors.primary }}
+      />
     </View>
   );
 }
@@ -31,6 +37,7 @@ export function SettingsScreen() {
   const queryClient = useQueryClient();
   const [savedWarnings, setSavedWarnings] = useStorage('settings.savedWarnings', true);
   const [accessibility, setAccessibility] = useStorage('settings.accessibility', false);
+  const [voiceGuidance, setVoiceGuidance] = useStorage('settings.voiceGuidance', false);
   const [anonymousAnalytics, setAnonymousAnalytics] = useStorage('settings.analytics', false);
   const [cacheMessage, setCacheMessage] = useState<string>();
   const [savedDataMessage, setSavedDataMessage] = useState<string>();
@@ -58,6 +65,8 @@ export function SettingsScreen() {
         <SettingRow label="אזהרות לנסיעות שמורות" helper="התראה רק כשהראיות חזקות והקו עבר בדיקת איכות" value={savedWarnings} setValue={setSavedWarnings} />
         <View style={{ height: 1, backgroundColor: colors.separator }} />
         <SettingRow label="מסלולים נגישים" helper="נעדיף מעברים ורציפים המסומנים כנגישים" value={accessibility} setValue={setAccessibility} />
+        <View style={{ height: 1, backgroundColor: colors.separator }} />
+        <SettingRow label="הנחיות קוליות בעברית" helper="הקראה בחזית בלבד בזמן מסע פעיל; ללא מיקרופון או מיקום ברקע" value={voiceGuidance} setValue={setVoiceGuidance} />
         <View style={{ height: 1, backgroundColor: colors.separator }} />
         <SettingRow label="מדדי שימוש אנונימיים" helper="כבוי כברירת מחדל; לעולם לא כולל מסלול מיקום" value={anonymousAnalytics} setValue={setAnonymousAnalytics} />
       </SectionCard>

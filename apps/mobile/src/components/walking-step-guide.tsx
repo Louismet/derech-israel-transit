@@ -10,7 +10,7 @@ export function WalkingStepGuide({ leg, stepIndex }: { leg: NavigationLeg; stepI
 
   return (
     <View
-      accessibilityLabel={`הנחיית הליכה ${progress.index + 1} מתוך ${progress.total}: ${progress.step.instruction}. בעוד ${walkingDistanceLabel(progress.step.distanceMeters)}`}
+      accessibilityLabel={`הנחיית הליכה ${progress.index + 1} מתוך ${progress.total}: ${progress.step.instruction}. אורך ההנחיה ${walkingDistanceLabel(progress.step.distanceMeters)}`}
       style={{
         backgroundColor: colors.primarySoft,
         borderColor: colors.primary,

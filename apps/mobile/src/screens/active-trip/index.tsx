@@ -5,6 +5,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import { api } from '@/api/client';
 import { CurrentJourneyEvidence } from '@/components/current-journey-evidence';
+import { JourneyVoiceGuidance } from '@/components/journey-voice-guidance';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
 import { RouteLeg } from '@/components/route-leg';
@@ -21,11 +22,13 @@ import {
 } from '@/hooks/use-connectivity';
 import { useJourneyCompanion } from '@/hooks/use-journey-companion';
 import { usePlan } from '@/hooks/use-transit-data';
+import { useStorage } from '@/hooks/use-storage';
 import {
   cancelActiveJourneyAlerts,
   scheduleActiveJourneyAlerts,
 } from '@/notifications/active-journey-alerts';
 import { selectActiveItinerary } from '@/navigation/active-itinerary-selection';
+import { journeyVoiceInstruction } from '@/navigation/journey-voice-guidance';
 import { validRoutePreference } from '@/navigation/route-preferences';
 import { walkingDistanceLabel, walkingStepProgress } from '@/navigation/walking-step-progress';
 import { walkingTurnTarget } from '@/navigation/walking-turn-proximity';
@@ -56,6 +59,7 @@ export function ActiveTripScreen() {
   const [rerouteMessage, setRerouteMessage] = useState<string>();
   const [alertMessage, setAlertMessage] = useState<string>();
   const [alertBusy, setAlertBusy] = useState(false);
+  const [voiceGuidanceEnabled, setVoiceGuidanceEnabled] = useStorage('settings.voiceGuidance', false);
   const progress = useActiveJourney(activeItineraryId);
   const snapshot = progress.snapshot;
   const requestedItineraryId = activeItineraryId ?? snapshot?.itinerary.id;
@@ -96,6 +100,12 @@ export function ActiveTripScreen() {
   const currentLeg = itinerary?.legs[Math.max(0, step)];
   const walkingProgress = walkingStepProgress(currentLeg, progress.currentWalkingStep);
   const walkingTarget = walkingTurnTarget(currentLeg, progress.currentWalkingStep);
+  const voiceInstruction = journeyVoiceInstruction(
+    currentLeg,
+    step,
+    itinerary?.legs.length ?? 1,
+    progress.currentWalkingStep,
+  );
   const companion = useJourneyCompanion(currentLeg?.geometry, walkingTarget);
   const walkingActionLabel = walkingProgress?.hasNext
     ? companion.nearWalkingTurn
@@ -237,7 +247,7 @@ export function ActiveTripScreen() {
           routeColor={modeColors[currentLeg.mode]}
           overlayTitle={walkingProgress?.step.instruction ?? currentLeg.instruction}
           overlayDetail={walkingProgress
-            ? `בעוד ${walkingDistanceLabel(walkingProgress.step.distanceMeters)}`
+            ? `אורך ההנחיה: ${walkingDistanceLabel(walkingProgress.step.distanceMeters)}`
             : `${currentLeg.durationMinutes} דק׳ לשלב הבא`}
         />
       ) : (
@@ -258,6 +268,11 @@ export function ActiveTripScreen() {
         <RouteLeg leg={currentLeg} isLast />
         <TransitStopGuide key={currentLeg.id} leg={currentLeg} />
         <WalkingStepGuide leg={currentLeg} stepIndex={progress.currentWalkingStep} />
+        <JourneyVoiceGuidance
+          enabled={voiceGuidanceEnabled}
+          instruction={voiceInstruction}
+          setEnabled={setVoiceGuidanceEnabled}
+        />
         {walkingProgress && companion.nearWalkingTurn ? (
           <View
             accessibilityRole="alert"
