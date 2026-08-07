@@ -131,7 +131,25 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
     assert context.operator_name == "Operator"
     assert context.mode == "bus"
     assert context.scheduled_at.isoformat() == "2026-08-10T08:05:00+03:00"
+    detail = index.journey_point_detail(
+        points[0]["arrivals"][0]["journeyPointId"],
+        at=datetime.fromisoformat("2026-08-10T08:08:00+03:00"),
+    )
+    assert detail is not None
+    assert detail["point"] == {
+        "id": "gtfs-stop-near",
+        "name": "Near stop",
+        "secondaryName": "ירושלים · רציף 2",
+        "coordinate": {"latitude": 31.78, "longitude": 35.22},
+        "kind": "stop",
+    }
+    assert detail["arrival"]["journeyPointId"] == "jp:2026-08-10:bus-trip:1"
+    assert detail["arrival"]["tripRef"] == "bus-trip"
+    assert detail["arrival"]["routeId"] == "bus"
+    assert detail["arrival"]["minutes"] == 0
+    assert detail["arrival"]["platform"] == "2"
     assert index.journey_point_context("jp:2026-08-17:bus-trip:1") is None
+    assert index.journey_point_detail("jp:2026-08-17:bus-trip:1") is None
 
 
 def test_overnight_service_exceptions_and_arrival_lookup(tmp_path):
@@ -156,6 +174,13 @@ def test_overnight_service_exceptions_and_arrival_lookup(tmp_path):
         date(2026, 8, 9),
         datetime.fromisoformat("2026-08-10T01:10:00+03:00"),
     ) == "jp:2026-08-09:night-trip:1"
+    overnight_detail = index.journey_point_detail(
+        "jp:2026-08-09:night-trip:1",
+        at=datetime.fromisoformat("2026-08-10T01:12:00+03:00"),
+    )
+    assert overnight_detail is not None
+    assert overnight_detail["arrival"]["scheduledAt"] == "2026-08-10T01:10:00+03:00"
+    assert overnight_detail["arrival"]["minutes"] == 0
     assert index.arrivals(
         "gtfs-stop-missing", at=datetime.fromisoformat("2026-08-10T01:00:00+03:00")
     ) == []

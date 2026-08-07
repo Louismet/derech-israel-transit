@@ -343,6 +343,80 @@ def test_navigation_contains_multiple_modes_and_evidence() -> None:
     assert legs[1]["journeyPointId"] == "jp-red-11"
 
 
+def test_exact_fixture_journey_point_is_available_after_nearby_departure() -> None:
+    nearby_ids = {
+        arrival["journeyPointId"]
+        for point in client.get(
+            "/v1/nearby", params={"latitude": 32.08, "longitude": 34.79}
+        ).json()
+        for arrival in point["arrivals"]
+    }
+    response = client.get("/v1/journey-points/jp-red-11")
+
+    assert "jp-red-11" not in nearby_ids
+    assert response.status_code == 200
+    assert response.json()["point"]["name"] == "יהודית"
+    assert set(response.json()["point"]) == {
+        "id", "name", "secondaryName", "coordinate", "kind"
+    }
+    assert response.json()["arrival"]["journeyPointId"] == "jp-red-11"
+    assert response.json()["arrival"]["destination"] == "בת ים"
+    assert client.get("/v1/journey-points/jp-missing").status_code == 404
+
+
+def test_exact_indexed_journey_point_exposes_only_public_schedule_context(
+    tmp_path, monkeypatch
+) -> None:
+    scheduled = datetime.now(UTC) - timedelta(minutes=2)
+
+    class FakeIndex:
+        def __init__(self, path):
+            assert path == tmp_path / INDEX_FILE
+
+        def journey_point_detail(self, journey_point_id):
+            if journey_point_id == "jp-missing":
+                return None
+            return {
+                "point": {
+                    "id": "gtfs-stop-100",
+                    "name": "תחנת בדיקה",
+                    "coordinate": {"latitude": 32.08, "longitude": 34.78},
+                    "kind": "stop",
+                },
+                "arrival": {
+                    "id": journey_point_id,
+                    "journeyPointId": journey_point_id,
+                    "tripRef": "trip-18",
+                    "routeId": "route-18",
+                    "mode": "bus",
+                    "line": "18",
+                    "destination": "מרכז העיר",
+                    "scheduledAt": scheduled.isoformat(),
+                    "expectedAt": scheduled.isoformat(),
+                    "minutes": 0,
+                    "status": "scheduled_only",
+                    "feedHealth": "healthy",
+                    "sourceLabel": "לוח זמנים רשמי — אין אות חי",
+                },
+            }
+
+    (tmp_path / INDEX_FILE).touch()
+    monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    monkeypatch.setattr(main_module.settings, "siri_enabled", False)
+
+    response = client.get("/v1/journey-points/jp:2026-08-07:trip-18:1")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["arrival"]["minutes"] == 0
+    assert set(payload["point"]) == {"id", "name", "coordinate", "kind"}
+    assert "distanceMeters" not in payload["point"]
+    assert "passenger" not in json.dumps(payload)
+    assert client.get("/v1/journey-points/jp-missing").status_code == 404
+
+
 def test_live_router_failure_is_explicit_and_never_replaced_with_fixture(
     monkeypatch,
 ) -> None:
@@ -427,6 +501,8 @@ def test_enabled_schedule_index_failure_is_explicit(tmp_path, monkeypatch) -> No
     assert "schedule index" in response.json()["detail"]
     arrivals = client.get("/v1/arrivals/gtfs-stop-1")
     assert arrivals.status_code == 503
+    exact = client.get("/v1/journey-points/jp:2026-08-07:trip-18:1")
+    assert exact.status_code == 503
 
 
 def test_unsupported_light_rail_is_not_live() -> None:

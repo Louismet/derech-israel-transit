@@ -1,5 +1,6 @@
 import type {
   IssuePatternSummary,
+  JourneyPointDetail,
   Itinerary,
   ItineraryPreference,
   NearbyPoint,
@@ -94,14 +95,52 @@ export const fixtureNearby: NearbyPoint[] = [
     modes: ['light_rail'],
     arrivals: [
       {
-        id: 'arrival-red-line', journeyPointId: 'jp-red-11', routeId: 'route-red-line', mode: 'light_rail', line: 'R1',
-        destination: 'בת ים', scheduledAt: at(11), expectedAt: at(11), minutes: 11,
+        id: 'arrival-red-upcoming', journeyPointId: 'jp-red-upcoming', routeId: 'route-red-line', mode: 'light_rail', line: 'R1',
+        destination: 'פתח תקווה מרכז', scheduledAt: at(18), expectedAt: at(18), minutes: 18,
         status: 'data_unavailable', feedHealth: 'unsupported',
         sourceLabel: 'לוח זמנים — מקור חי אינו זמין',
       },
     ],
   },
 ];
+
+export function fixtureJourneyPointFor(journeyPointId: string): JourneyPointDetail | undefined {
+  if (journeyPointId === 'jp-red-11') {
+    return {
+      point: {
+        id: 'station-yehudit-red',
+        name: 'יהודית',
+        secondaryName: 'הקו האדום',
+        coordinate: { latitude: 32.0829, longitude: 34.7957 },
+        kind: 'station',
+      },
+      arrival: {
+        id: 'arrival-red-active', journeyPointId, routeId: 'route-red-line', mode: 'light_rail', line: 'R1',
+        destination: 'בת ים', scheduledAt: at(11), expectedAt: at(11), minutes: 11,
+        status: 'data_unavailable', feedHealth: 'unsupported',
+        sourceLabel: 'לוח זמנים — מקור חי אינו זמין',
+      },
+    };
+  }
+  for (const point of fixtureNearby) {
+    const arrival = point.arrivals.find((candidate) => (
+      candidate.journeyPointId === journeyPointId
+    ));
+    if (arrival) {
+      return {
+        point: {
+          id: point.id,
+          name: point.name,
+          secondaryName: point.secondaryName,
+          coordinate: point.coordinate,
+          kind: point.kind,
+        },
+        arrival,
+      };
+    }
+  }
+  return undefined;
+}
 
 export const fixturePlan: NavigationPlanResponse = {
   generatedAt: at(0),

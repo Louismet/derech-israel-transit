@@ -22,7 +22,13 @@ from .device_integrity import (
     report_submission_body_hash,
 )
 from .feed_sync import CURRENT_ARCHIVE, read_gtfs_metadata
-from .fixtures import capabilities, navigation_plan, nearby_points, reliability
+from .fixtures import (
+    capabilities,
+    navigation_plan,
+    nearby_points,
+    reliability,
+)
+from .fixtures import journey_point_detail as fixture_journey_point_detail
 from .google_places import (
     GooglePlacesGateway,
     PlaceSearchError,
@@ -325,6 +331,48 @@ async def arrivals(point_id: str) -> list[dict]:
         if point["id"] == point_id:
             return point["arrivals"]
     return []
+
+
+@app.get("/v1/journey-points/{journey_point_id}")
+async def journey_point(journey_point_id: str) -> dict:
+    if settings.schedule_index_enabled:
+        index_path = settings.gtfs_data_dir / INDEX_FILE
+        if not index_path.exists():
+            raise HTTPException(
+                status_code=503,
+                detail="מאגר לוחות הזמנים אינו זמין כעת",
+            )
+        index = ScheduleIndex(index_path)
+        try:
+            detail = index.journey_point_detail(journey_point_id)
+            if detail is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="הנסיעה המתוזמנת לא נמצאה",
+                )
+            point = {**detail["point"], "arrivals": [detail["arrival"]]}
+            live_points = await _overlay_live_points(index, [point])
+            resolved = _overlay_prediction_advisories(live_points)[0]
+            return {"point": detail["point"], "arrival": resolved["arrivals"][0]}
+        except ScheduleIndexError as error:
+            raise HTTPException(
+                status_code=404,
+                detail="הנסיעה המתוזמנת לא נמצאה",
+            ) from error
+    if detail := fixture_journey_point_detail(journey_point_id):
+        return detail
+    for point in nearby_points():
+        for arrival in point["arrivals"]:
+            if arrival["journeyPointId"] == journey_point_id:
+                return {
+                    "point": {
+                        key: point[key]
+                        for key in ("id", "name", "secondaryName", "coordinate", "kind")
+                        if key in point
+                    },
+                    "arrival": arrival,
+                }
+    raise HTTPException(status_code=404, detail="הנסיעה המתוזמנת לא נמצאה")
 
 
 @app.post("/v1/navigation/plan")

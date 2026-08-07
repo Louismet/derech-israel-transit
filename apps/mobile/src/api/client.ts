@@ -7,6 +7,7 @@ import type {
   IosAppAttestRegistration,
   IosAppAttestRegistrationResponse,
   IssuePatternSummary,
+  JourneyPointDetail,
   JourneyAlertReceipt,
   JourneyAlertSubmission,
   NearbyPoint,
@@ -24,6 +25,7 @@ import { fetch } from 'expo/fetch';
 
 import {
   fixtureIssuePatternsFor,
+  fixtureJourneyPointFor,
   fixtureNationalIssuePatterns,
   fixtureNearby,
   fixturePlanFor,
@@ -101,6 +103,21 @@ export const api = {
       radius_meters: '1200',
     });
     return request<NearbyPoint[]>(`/v1/nearby?${params}`, { signal });
+  },
+
+  async journeyPoint(
+    journeyPointId: string,
+    signal?: AbortSignal,
+  ): Promise<JourneyPointDetail> {
+    if (!API_URL) {
+      const detail = fixtureJourneyPointFor(journeyPointId);
+      if (detail) return detail;
+      throw new ApiError('הנסיעה המתוזמנת לא נמצאה', 404, 'NOT_FOUND');
+    }
+    return request<JourneyPointDetail>(
+      `/v1/journey-points/${encodeURIComponent(journeyPointId)}`,
+      { signal },
+    );
   },
 
   async plan(body: NavigationPlanRequest, signal?: AbortSignal): Promise<NavigationPlanResponse> {

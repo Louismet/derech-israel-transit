@@ -108,6 +108,11 @@ export interface NearbyPoint extends PlaceSummary {
   arrivals: Arrival[];
 }
 
+export interface JourneyPointDetail {
+  point: PlaceSummary;
+  arrival: Arrival;
+}
+
 export interface NavigationLeg {
   id: string;
   journeyPointId?: string;

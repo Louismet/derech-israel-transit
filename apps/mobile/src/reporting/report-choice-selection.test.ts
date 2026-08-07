@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveReportChoice } from './report-choice-selection';
+import {
+  includeExactReportChoice,
+  resolveReportChoice,
+} from './report-choice-selection';
 
 const choices = [
   { arrival: { id: 'arrival-a', journeyPointId: 'journey-a' } },
@@ -9,6 +12,21 @@ const choices = [
 ];
 
 describe('resolveReportChoice', () => {
+  it('adds an exact active journey that has already left nearby departures', () => {
+    const exactChoice = { arrival: { id: 'arrival-past', journeyPointId: 'journey-past' } };
+
+    expect(includeExactReportChoice(choices, exactChoice)).toEqual([
+      exactChoice,
+      ...choices,
+    ]);
+  });
+
+  it('does not duplicate an exact journey that is still in nearby departures', () => {
+    const exactChoice = { arrival: { id: 'fresh-b', journeyPointId: 'journey-b' } };
+
+    expect(includeExactReportChoice(choices, exactChoice)).toBe(choices);
+  });
+
   it('pins and selects the exact active-journey target', () => {
     const result = resolveReportChoice(choices, { requestedJourneyPointId: 'journey-c' });
 

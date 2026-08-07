@@ -68,6 +68,8 @@ class JourneyPointContext:
     operator_name: str | None = None
     mode: str | None = None
     headsign: str | None = None
+    stop_description: str | None = None
+    location_type: int = 0
 
 
 @dataclass(frozen=True)
@@ -466,6 +468,7 @@ class ScheduleIndex:
                 f"""
                 SELECT st.stop_id, st.departure_seconds, s.stop_code,
                        s.latitude, s.longitude, s.name AS stop_name,
+                       s.description AS stop_description, s.location_type,
                        r.route_id, r.short_name, r.long_name, r.route_type,
                        a.agency_id, a.name AS agency_name, t.headsign
                 FROM stop_times st
@@ -520,7 +523,58 @@ class ScheduleIndex:
             operator_name=row["agency_name"],
             mode=_mode_for_route_type(row["route_type"]),
             headsign=row["headsign"],
+            stop_description=row["stop_description"],
+            location_type=row["location_type"],
         )
+
+    def journey_point_detail(
+        self,
+        journey_point_id: str,
+        *,
+        at: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        """Return public schedule context even after the departure left nearby results."""
+        context = self.journey_point_context(journey_point_id)
+        if context is None:
+            return None
+        instant = _israel_time(at)
+        mode = context.mode or "bus"
+        line = context.route_label or ("רכבת" if mode == "rail" else "—")
+        point: dict[str, Any] = {
+            "id": f"{POINT_PREFIX}{context.stop_id}",
+            "name": context.stop_name or context.stop_id,
+            "coordinate": {
+                "latitude": context.latitude,
+                "longitude": context.longitude,
+            },
+            "kind": "station"
+            if context.location_type == 1 or mode == "rail"
+            else "stop",
+        }
+        if secondary_name := _secondary_label(context.stop_description):
+            point["secondaryName"] = secondary_name
+        arrival: dict[str, Any] = {
+            "id": journey_point_id,
+            "journeyPointId": journey_point_id,
+            "tripRef": context.trip_id,
+            "routeId": context.route_id,
+            "mode": mode,
+            "line": line,
+            "destination": context.headsign or "יעד לא צוין",
+            "scheduledAt": context.scheduled_at.isoformat(),
+            "expectedAt": context.scheduled_at.isoformat(),
+            "minutes": max(
+                0,
+                math.ceil((context.scheduled_at - instant).total_seconds() / 60),
+            ),
+            "status": "scheduled_only",
+            "feedHealth": "healthy",
+            "sourceLabel": "לוח זמנים רשמי — אין אות חי",
+            "crowding": "unknown",
+        }
+        if platform := _platform_from_description(context.stop_description):
+            arrival["platform"] = platform
+        return {"point": point, "arrival": arrival}
 
     def journey_occurrences(
         self,

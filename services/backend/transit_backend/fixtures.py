@@ -85,14 +85,14 @@ def nearby_points() -> list[dict]:
             "modes": ["light_rail"],
             "arrivals": [
                 {
-                    "id": "arrival-red-line",
-                    "journeyPointId": "jp-red-11",
+                    "id": "arrival-red-upcoming",
+                    "journeyPointId": "jp-red-upcoming",
                     "mode": "light_rail",
                     "line": "R1",
-                    "destination": "בת ים",
-                    "scheduledAt": _iso(11),
-                    "expectedAt": _iso(11),
-                    "minutes": 11,
+                    "destination": "פתח תקווה מרכז",
+                    "scheduledAt": _iso(18),
+                    "expectedAt": _iso(18),
+                    "minutes": 18,
                     "status": "data_unavailable",
                     "feedHealth": "unsupported",
                     "sourceLabel": "לוח זמנים — מקור חי אינו זמין",
@@ -100,6 +100,33 @@ def nearby_points() -> list[dict]:
             ],
         },
     ]
+
+
+def journey_point_detail(journey_point_id: str) -> dict | None:
+    if journey_point_id != "jp-red-11":
+        return None
+    return {
+        "point": {
+            "id": "station-yehudit-red",
+            "name": "יהודית",
+            "secondaryName": "הקו האדום",
+            "coordinate": {"latitude": 32.0829, "longitude": 34.7957},
+            "kind": "station",
+        },
+        "arrival": {
+            "id": "arrival-red-active",
+            "journeyPointId": journey_point_id,
+            "mode": "light_rail",
+            "line": "R1",
+            "destination": "בת ים",
+            "scheduledAt": _iso(11),
+            "expectedAt": _iso(11),
+            "minutes": 11,
+            "status": "data_unavailable",
+            "feedHealth": "unsupported",
+            "sourceLabel": "לוח זמנים — מקור חי אינו זמין",
+        },
+    }
 
 
 def navigation_plan() -> dict:

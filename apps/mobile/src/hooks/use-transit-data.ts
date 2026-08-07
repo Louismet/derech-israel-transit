@@ -23,6 +23,17 @@ export function useNearby(coordinate?: Coordinate) {
   });
 }
 
+export function useJourneyPoint(journeyPointId?: string) {
+  return useQuery({
+    queryKey: ['journey-point', journeyPointId],
+    queryFn: ({ signal }) => api.journeyPoint(journeyPointId!, signal),
+    enabled: Boolean(journeyPointId),
+    staleTime: 15_000,
+    refetchInterval: api.fixtureMode ? false : 30_000,
+    meta: { persist: true },
+  });
+}
+
 export function usePlan(request?: NavigationPlanRequest) {
   return useQuery({
     queryKey: ['plan', request],

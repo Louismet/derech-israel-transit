@@ -12,12 +12,16 @@ import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connect
 import {
   useActiveReports,
   useConfirmReport,
+  useJourneyPoint,
   useNearby,
   useSubmitReport,
 } from '@/hooks/use-transit-data';
 import { usePassengerLocation } from '@/location/passenger-location';
 import { ActiveReportCard } from '@/reporting/active-report-card';
-import { resolveReportChoice } from '@/reporting/report-choice-selection';
+import {
+  includeExactReportChoice,
+  resolveReportChoice,
+} from '@/reporting/report-choice-selection';
 import { colors } from '@/theme/colors';
 
 const reportTypes: ReportType[] = [
@@ -29,6 +33,7 @@ export function ReportScreen() {
   const params = useLocalSearchParams<{ journeyPointId?: string }>();
   const passengerLocation = usePassengerLocation();
   const nearby = useNearby(passengerLocation.coordinate);
+  const journeyPoint = useJourneyPoint(params.journeyPointId);
   const mutation = useSubmitReport();
   const [selectedType, setSelectedType] = useState<ReportType>('arrived');
   const [selection, setSelection] = useState<{ context: string; arrivalId: string }>();
@@ -37,11 +42,15 @@ export function ReportScreen() {
   const online = useOnlineStatus();
 
   const choices = useMemo(
-    () => nearby.data?.flatMap((point) => point.arrivals.map((arrival) => ({
-      point,
-      arrival: arrivalWithoutLiveEvidence(arrival, online),
-    }))) ?? [],
-    [nearby.data, online],
+    () => includeExactReportChoice(
+      nearby.data?.flatMap((point) => point.arrivals.map((arrival) => ({
+        arrival: arrivalWithoutLiveEvidence(arrival, online),
+      }))) ?? [],
+      journeyPoint.data
+        ? { arrival: arrivalWithoutLiveEvidence(journeyPoint.data.arrival, online) }
+        : undefined,
+    ),
+    [journeyPoint.data, nearby.data, online],
   );
   const selectionContext = params.journeyPointId ?? 'nearby';
   const explicitArrivalId = selection?.context === selectionContext
@@ -58,6 +67,12 @@ export function ReportScreen() {
   }), [choices, explicitArrivalId, params.journeyPointId]);
   const activeReports = useActiveReports(online ? selected?.arrival.journeyPointId : undefined);
   const confirmationMutation = useConfirmReport();
+  const exactTargetPending = Boolean(
+    params.journeyPointId && journeyPoint.isFetching && !requestedChoice,
+  );
+  const exactTargetFailed = Boolean(
+    params.journeyPointId && journeyPoint.isError && !requestedChoice,
+  );
 
   async function submit() {
     if (!selected) return;
@@ -143,19 +158,38 @@ export function ReportScreen() {
           ? 'הנסיעה הפעילה נבחרה לפי המזהה הרשמי'
           : explicitChoice ? 'נסיעה אחרת נבחרה במפורש' : undefined}
       >
-        {!choices.length && !nearby.isFetching ? (
+        {!choices.length && !nearby.isFetching && !params.journeyPointId ? (
           <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
             בחרו את המיקום הנוכחי כדי לראות נסיעות שאפשר לאמת לידכם.
           </Text>
         ) : null}
-        {params.journeyPointId && choices.length && !requestedChoice && !explicitChoice ? (
+        {exactTargetPending ? (
+          <View style={{ alignItems: 'center', paddingVertical: 12, gap: 8 }}>
+            <ActivityIndicator color={colors.primary} />
+            <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
+              מאמתים את הנסיעה הפעילה מול לוח הזמנים הרשמי…
+            </Text>
+          </View>
+        ) : null}
+        {params.journeyPointId && !exactTargetPending && !requestedChoice && !explicitChoice ? (
           <View accessibilityRole="alert" style={{ backgroundColor: colors.amberSoft, borderRadius: 15, padding: 12, gap: 4 }}>
             <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>
-              הנסיעה הפעילה אינה בין הנסיעות הקרובות
+              {exactTargetFailed
+                ? 'לא הצלחנו לטעון את הנסיעה הפעילה'
+                : 'הנסיעה הפעילה אינה זמינה כרגע'}
             </Text>
             <Text selectable style={{ color: colors.label, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
-              לא בחרנו נסיעה אחרת במקומה. אפשר לעדכן מיקום או לבחור במפורש אחת מהנסיעות שמופיעות כאן.
+              לא בחרנו נסיעה אחרת במקומה. אפשר לנסות שוב, לעדכן מיקום או לבחור במפורש אחת מהנסיעות שמופיעות כאן.
             </Text>
+            {exactTargetFailed ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void journeyPoint.refetch()}
+                style={{ alignSelf: 'flex-end', paddingVertical: 6, paddingHorizontal: 2 }}
+              >
+                <Text style={{ color: colors.amber, fontWeight: '900' }}>ניסיון נוסף</Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
         {displayedChoices.map(({ arrival }) => (

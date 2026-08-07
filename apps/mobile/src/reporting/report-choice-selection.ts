@@ -11,6 +11,21 @@ interface ResolveReportChoiceOptions {
   displayLimit?: number;
 }
 
+export function includeExactReportChoice<T extends ReportChoiceShape>(
+  choices: T[],
+  exactChoice?: T,
+) {
+  if (
+    !exactChoice
+    || choices.some(({ arrival }) => (
+      arrival.journeyPointId === exactChoice.arrival.journeyPointId
+    ))
+  ) {
+    return choices;
+  }
+  return [exactChoice, ...choices];
+}
+
 export function resolveReportChoice<T extends ReportChoiceShape>(
   choices: T[],
   {
