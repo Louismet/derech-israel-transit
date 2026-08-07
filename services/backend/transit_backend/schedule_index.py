@@ -23,6 +23,7 @@ INDEX_FILE = "schedule-index.sqlite3"
 INDEX_METADATA_FILE = "schedule-index.json"
 ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
 POINT_PREFIX = "gtfs-stop-"
+JOURNEY_POINT_MATCH_TOLERANCE_SECONDS = 300
 REQUIRED_FILES = {
     "agency.txt",
     "routes.txt",
@@ -420,6 +421,39 @@ class ScheduleIndex:
             for point_id, stop_id in parsed.items()
             if stop_id in by_stop
         }
+
+    def boarding_journey_point(
+        self,
+        trip_id: str,
+        stop_id: str,
+        service_date: date,
+        scheduled_at: datetime,
+    ) -> str | None:
+        """Resolve an OTP boarding place to the immutable GTFS journey-point ID."""
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        service_midnight = datetime.combine(service_date, time.min, tzinfo=ISRAEL_TZ)
+        departure_seconds = round(
+            (_israel_time(scheduled_at) - service_midnight).total_seconds()
+        )
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT stop_sequence, departure_seconds
+                FROM stop_times
+                WHERE trip_id = ? AND stop_id = ?
+                ORDER BY ABS(departure_seconds - ?), stop_sequence
+                LIMIT 1
+                """,
+                (trip_id, stop_id, departure_seconds),
+            ).fetchone()
+        if (
+            row is None
+            or abs(row["departure_seconds"] - departure_seconds)
+            > JOURNEY_POINT_MATCH_TOLERANCE_SECONDS
+        ):
+            return None
+        return f"jp:{service_date.isoformat()}:{trip_id}:{row['stop_sequence']}"
 
     def journey_point_context(self, journey_point_id: str) -> JourneyPointContext | None:
         service_date, trip_id, stop_sequence = _parse_journey_point_id(journey_point_id)

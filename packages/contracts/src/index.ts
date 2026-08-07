@@ -110,6 +110,7 @@ export interface NearbyPoint extends PlaceSummary {
 
 export interface NavigationLeg {
   id: string;
+  journeyPointId?: string;
   mode: TransitMode;
   line?: string;
   color?: string;

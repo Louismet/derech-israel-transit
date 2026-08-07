@@ -85,6 +85,8 @@ def _payload() -> dict:
                                     "headsign": "ירושלים יצחק נבון",
                                     "realTime": True,
                                     "realtimeState": "UPDATED",
+                                    "serviceDate": "20260807",
+                                    "trip": {"gtfsId": "israel-mot:rail-trip"},
                                     "from": {
                                         "name": "תל אביב סבידור מרכז",
                                         "lat": 32.0839,
@@ -96,7 +98,10 @@ def _payload() -> dict:
                                                 "delay": 120,
                                             },
                                         },
-                                        "stop": {"platformCode": "2"},
+                                        "stop": {
+                                            "gtfsId": "israel-mot:station",
+                                            "platformCode": "2",
+                                        },
                                     },
                                     "to": {
                                         "name": "ירושלים יצחק נבון",
@@ -132,6 +137,7 @@ def _payload() -> dict:
 
 def test_maps_multimodal_otp_plan_with_evidence_and_steps():
     captured: dict = {}
+    resolved: list[tuple] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured.update(json.loads(request.content))
@@ -139,7 +145,12 @@ def test_maps_multimodal_otp_plan_with_evidence_and_steps():
 
     async def run_plan():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await OtpClient("https://otp.test/otp/gtfs/v1", client=client).plan(_request())
+            return await OtpClient("https://otp.test/otp/gtfs/v1", client=client).plan(
+                _request(),
+                journey_point_resolver=lambda *parts: (
+                    resolved.append(parts) or "jp:2026-08-07:rail-trip:1"
+                ),
+            )
 
     plan = asyncio.run(run_plan())
     itinerary = plan["itineraries"][0]
@@ -149,11 +160,15 @@ def test_maps_multimodal_otp_plan_with_evidence_and_steps():
     assert 'locale: "he"' in captured["query"]
     assert "wheelchair: { enabled: false }" in captured["query"]
     assert "mode: TRAM" in captured["query"]
+    assert "trip { gtfsId }" in captured["query"]
     assert itinerary["durationMinutes"] == 65
     assert itinerary["walkingMinutes"] == 5
     assert itinerary["transfers"] == 0
     assert itinerary["legs"][0]["steps"][0]["instruction"] == "פנו ימינה אל דרך נמיר"
     assert itinerary["legs"][1]["platform"] == "2"
+    assert itinerary["legs"][1]["journeyPointId"] == "jp:2026-08-07:rail-trip:1"
+    assert resolved[0][0:3] == ("rail-trip", "station", datetime(2026, 8, 7).date())
+    assert resolved[0][3].isoformat() == "2026-08-07T08:10:00+03:00"
     assert itinerary["legs"][1]["status"] == "live"
     assert plan["sourceHealth"] == "healthy"
 

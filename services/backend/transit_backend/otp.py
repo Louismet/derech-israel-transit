@@ -1,5 +1,6 @@
 import math
-from datetime import datetime
+from collections.abc import Callable
+from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -40,12 +41,14 @@ query DerechPlan {
           headsign
           realTime
           realtimeState
+          serviceDate
+          trip { gtfsId }
           from {
             name
             lat
             lon
             departure { scheduledTime estimated { time delay } }
-            stop { platformCode }
+            stop { gtfsId platformCode }
           }
           to {
             name
@@ -64,6 +67,8 @@ query DerechPlan {
 }
 """
 
+JourneyPointResolver = Callable[[str, str, date, datetime], str | None]
+
 
 class OtpPlanError(RuntimeError):
     def __init__(self, message: str, *, status_code: int = 502) -> None:
@@ -81,7 +86,12 @@ class OtpClient:
         self.endpoint = endpoint
         self.client = client
 
-    async def plan(self, request: NavigationPlanRequest) -> dict[str, Any]:
+    async def plan(
+        self,
+        request: NavigationPlanRequest,
+        *,
+        journey_point_resolver: JourneyPointResolver | None = None,
+    ) -> dict[str, Any]:
         departure = request.departureAt or datetime.now(ISRAEL_TZ)
         if departure.tzinfo is None:
             departure = departure.replace(tzinfo=ISRAEL_TZ)
@@ -118,6 +128,7 @@ class OtpClient:
                     request.maxWalkingMeters,
                     preference=request.preference.value,
                     accessible=request.accessible,
+                    journey_point_resolver=journey_point_resolver,
                 )
             except httpx.HTTPError as error:
                 raise OtpPlanError("שירות תכנון המסלול אינו זמין כרגע", status_code=503) from error
@@ -141,8 +152,16 @@ def _map_plan(
     *,
     preference: str = "recommended",
     accessible: bool = False,
+    journey_point_resolver: JourneyPointResolver | None = None,
 ) -> dict[str, Any]:
-    candidates = [_map_itinerary(edge["node"], index) for index, edge in enumerate(edges)]
+    candidates = [
+        _map_itinerary(
+            edge["node"],
+            index,
+            journey_point_resolver=journey_point_resolver,
+        )
+        for index, edge in enumerate(edges)
+    ]
     filtered = []
     signatures = set()
     for itinerary in candidates:
@@ -205,8 +224,20 @@ def _map_plan(
     }
 
 
-def _map_itinerary(node: dict[str, Any], index: int) -> dict[str, Any]:
-    legs = [_map_leg(leg, leg_index) for leg_index, leg in enumerate(node["legs"])]
+def _map_itinerary(
+    node: dict[str, Any],
+    index: int,
+    *,
+    journey_point_resolver: JourneyPointResolver | None = None,
+) -> dict[str, Any]:
+    legs = [
+        _map_leg(
+            leg,
+            leg_index,
+            journey_point_resolver=journey_point_resolver,
+        )
+        for leg_index, leg in enumerate(node["legs"])
+    ]
     transit_legs = sum(leg["mode"] != "walk" for leg in legs)
     walking_minutes = sum(leg["durationMinutes"] for leg in legs if leg["mode"] == "walk")
     walking_meters = round(sum(leg.get("walkingMeters", 0) for leg in legs))
@@ -287,7 +318,12 @@ def _reason(highlights: tuple[str, ...]) -> str:
     return " · ".join(copy[item] for item in highlights[:2])
 
 
-def _map_leg(leg: dict[str, Any], index: int) -> dict[str, Any]:
+def _map_leg(
+    leg: dict[str, Any],
+    index: int,
+    *,
+    journey_point_resolver: JourneyPointResolver | None = None,
+) -> dict[str, Any]:
     mode = _map_mode(leg["mode"])
     route = leg.get("route") or {}
     departure = _best_time(leg["from"].get("departure"))
@@ -315,12 +351,53 @@ def _map_leg(leg: dict[str, Any], index: int) -> dict[str, Any]:
         mapped["walkingMeters"] = round(float(leg["distance"]))
     if platform := (leg["from"].get("stop") or {}).get("platformCode"):
         mapped["platform"] = platform
+    if journey_point_id := _resolve_journey_point(leg, journey_point_resolver):
+        mapped["journeyPointId"] = journey_point_id
     if points := (leg.get("legGeometry") or {}).get("points"):
         mapped["geometry"] = decode_polyline(points)
     steps = [_map_step(step) for step in leg.get("steps") or []]
     if steps:
         mapped["steps"] = steps
     return mapped
+
+
+def _resolve_journey_point(
+    leg: dict[str, Any],
+    resolver: JourneyPointResolver | None,
+) -> str | None:
+    if resolver is None or _map_mode(leg.get("mode")) == "walk":
+        return None
+    trip_ref = _unscoped_gtfs_id((leg.get("trip") or {}).get("gtfsId"))
+    stop_ref = _unscoped_gtfs_id(
+        ((leg.get("from") or {}).get("stop") or {}).get("gtfsId")
+    )
+    service_date = _parse_service_date(leg.get("serviceDate"))
+    scheduled_value = ((leg.get("from") or {}).get("departure") or {}).get(
+        "scheduledTime"
+    )
+    if not trip_ref or not stop_ref or service_date is None or not scheduled_value:
+        return None
+    try:
+        scheduled_at = datetime.fromisoformat(scheduled_value)
+    except ValueError:
+        return None
+    return resolver(trip_ref, stop_ref, service_date, scheduled_at)
+
+
+def _parse_service_date(value: Any) -> date | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.strptime(value, "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def _unscoped_gtfs_id(value: Any) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    _feed, separator, local_id = value.partition(":")
+    return local_id if separator and local_id else value
 
 
 def _map_step(step: dict[str, Any]) -> dict[str, Any]:

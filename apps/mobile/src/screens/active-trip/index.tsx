@@ -312,8 +312,20 @@ export function ActiveTripScreen() {
         {itinerary.legs.map((leg, index) => <RouteLeg key={leg.id} leg={leg} isLast={index === itinerary.legs.length - 1} />)}
       </SectionCard>
 
-      <Link href="/(tabs)/(report)" asChild>
-        <Pressable style={{ padding: 14 }}><Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'center' }}>דיווח על בעיה בנסיעה</Text></Pressable>
+      <Link
+        href={currentLeg.journeyPointId
+          ? {
+              pathname: '/(tabs)/(report)',
+              params: { journeyPointId: currentLeg.journeyPointId },
+            }
+          : '/(tabs)/(report)'}
+        asChild
+      >
+        <Pressable style={{ padding: 14 }}>
+          <Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'center' }}>
+            {currentLeg.journeyPointId ? 'דיווח על הנסיעה הנוכחית' : 'דיווח על נסיעה קרובה'}
+          </Text>
+        </Pressable>
       </Link>
       <PrimaryButton secondary onPress={() => void finishJourney()}>סיום הנסיעה ומחיקת ההתקדמות</PrimaryButton>
     </ScrollView>

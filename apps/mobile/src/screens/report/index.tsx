@@ -1,4 +1,5 @@
 import type { Arrival, ReportType } from '@derech/contracts';
+import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
@@ -16,6 +17,7 @@ import {
 } from '@/hooks/use-transit-data';
 import { usePassengerLocation } from '@/location/passenger-location';
 import { ActiveReportCard } from '@/reporting/active-report-card';
+import { resolveReportChoice } from '@/reporting/report-choice-selection';
 import { colors } from '@/theme/colors';
 
 const reportTypes: ReportType[] = [
@@ -24,11 +26,12 @@ const reportTypes: ReportType[] = [
 ];
 
 export function ReportScreen() {
+  const params = useLocalSearchParams<{ journeyPointId?: string }>();
   const passengerLocation = usePassengerLocation();
   const nearby = useNearby(passengerLocation.coordinate);
   const mutation = useSubmitReport();
   const [selectedType, setSelectedType] = useState<ReportType>('arrived');
-  const [selectedArrivalId, setSelectedArrivalId] = useState<string>();
+  const [selection, setSelection] = useState<{ context: string; arrivalId: string }>();
   const [localError, setLocalError] = useState<string>();
   const [confirmationError, setConfirmationError] = useState<string>();
   const online = useOnlineStatus();
@@ -40,7 +43,19 @@ export function ReportScreen() {
     }))) ?? [],
     [nearby.data, online],
   );
-  const selected = choices.find(({ arrival }) => arrival.id === selectedArrivalId) ?? choices[0];
+  const selectionContext = params.journeyPointId ?? 'nearby';
+  const explicitArrivalId = selection?.context === selectionContext
+    ? selection.arrivalId
+    : undefined;
+  const {
+    displayedChoices,
+    explicitChoice,
+    requestedChoice,
+    selected,
+  } = useMemo(() => resolveReportChoice(choices, {
+    requestedJourneyPointId: params.journeyPointId,
+    explicitArrivalId,
+  }), [choices, explicitArrivalId, params.journeyPointId]);
   const activeReports = useActiveReports(online ? selected?.arrival.journeyPointId : undefined);
   const confirmationMutation = useConfirmReport();
 
@@ -122,18 +137,39 @@ export function ReportScreen() {
         </Text>
       ) : null}
 
-      <SectionCard title="על איזו נסיעה מדווחים?">
+      <SectionCard
+        title="על איזו נסיעה מדווחים?"
+        eyebrow={requestedChoice
+          ? 'הנסיעה הפעילה נבחרה לפי המזהה הרשמי'
+          : explicitChoice ? 'נסיעה אחרת נבחרה במפורש' : undefined}
+      >
         {!choices.length && !nearby.isFetching ? (
           <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right', lineHeight: 20 }}>
             בחרו את המיקום הנוכחי כדי לראות נסיעות שאפשר לאמת לידכם.
           </Text>
         ) : null}
-        {choices.slice(0, 3).map(({ arrival }) => (
+        {params.journeyPointId && choices.length && !requestedChoice && !explicitChoice ? (
+          <View accessibilityRole="alert" style={{ backgroundColor: colors.amberSoft, borderRadius: 15, padding: 12, gap: 4 }}>
+            <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>
+              הנסיעה הפעילה אינה בין הנסיעות הקרובות
+            </Text>
+            <Text selectable style={{ color: colors.label, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+              לא בחרנו נסיעה אחרת במקומה. אפשר לעדכן מיקום או לבחור במפורש אחת מהנסיעות שמופיעות כאן.
+            </Text>
+          </View>
+        ) : null}
+        {displayedChoices.map(({ arrival }) => (
           <Pressable
             key={arrival.id}
             accessibilityRole="button"
             accessibilityState={{ selected: arrival.id === selected?.arrival.id }}
-            onPress={() => setSelectedArrivalId(arrival.id)}
+            onPress={() => {
+              setSelection({ context: selectionContext, arrivalId: arrival.id });
+              setLocalError(undefined);
+              setConfirmationError(undefined);
+              mutation.reset();
+              confirmationMutation.reset();
+            }}
             style={{
               borderWidth: arrival.id === selected?.arrival.id ? 2 : 1,
               borderColor: arrival.id === selected?.arrival.id ? colors.primary : colors.separator,

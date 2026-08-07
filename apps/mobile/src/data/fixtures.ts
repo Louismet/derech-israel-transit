@@ -85,8 +85,8 @@ export const fixtureNearby: NearbyPoint[] = [
     ],
   },
   {
-    id: 'station-arlazorov-red',
-    name: 'ארלוזורוב',
+    id: 'station-yehudit-red',
+    name: 'יהודית',
     secondaryName: 'הקו האדום',
     coordinate: { latitude: 32.0829, longitude: 34.7957 },
     kind: 'station',
@@ -95,7 +95,7 @@ export const fixtureNearby: NearbyPoint[] = [
     arrivals: [
       {
         id: 'arrival-red-line', journeyPointId: 'jp-red-11', routeId: 'route-red-line', mode: 'light_rail', line: 'R1',
-        destination: 'פתח תקווה מרכז', scheduledAt: at(5), expectedAt: at(5), minutes: 5,
+        destination: 'בת ים', scheduledAt: at(11), expectedAt: at(11), minutes: 11,
         status: 'data_unavailable', feedHealth: 'unsupported',
         sourceLabel: 'לוח זמנים — מקור חי אינו זמין',
       },
@@ -122,7 +122,7 @@ export const fixturePlan: NavigationPlanResponse = {
           ],
         },
         {
-          id: 'leg-red-1', mode: 'light_rail', line: 'R1', color: '#D32F2F', from: 'יהודית',
+          id: 'leg-red-1', journeyPointId: 'jp-red-11', mode: 'light_rail', line: 'R1', color: '#D32F2F', from: 'יהודית',
           to: 'אליפלט', direction: 'בת ים', departureAt: at(11), arrivalAt: at(23),
           durationMinutes: 12, status: 'scheduled_only', instruction: 'עלו על הקו האדום לכיוון בת ים',
           geometry: [

@@ -331,9 +331,21 @@ async def arrivals(point_id: str) -> list[dict]:
 async def plan_route(request: NavigationPlanRequest) -> dict:
     if settings.otp_enabled:
         try:
-            return await OtpClient(settings.otp_graphql_url).plan(request)
+            schedule_index = (
+                ScheduleIndex(settings.gtfs_data_dir / INDEX_FILE)
+                if settings.schedule_index_enabled
+                else None
+            )
+            return await OtpClient(settings.otp_graphql_url).plan(
+                request,
+                journey_point_resolver=(
+                    schedule_index.boarding_journey_point if schedule_index else None
+                ),
+            )
         except OtpPlanError as error:
             raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+        except ScheduleIndexError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
     return navigation_plan()
 
 

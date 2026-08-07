@@ -104,6 +104,24 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
         points[0]["id"]: "100",
         points[1]["id"]: "200",
     }
+    assert index.boarding_journey_point(
+        "bus-trip",
+        "near",
+        date(2026, 8, 10),
+        datetime.fromisoformat("2026-08-10T08:05:00+03:00"),
+    ) == "jp:2026-08-10:bus-trip:1"
+    assert index.boarding_journey_point(
+        "missing-trip",
+        "near",
+        date(2026, 8, 10),
+        datetime.fromisoformat("2026-08-10T08:05:00+03:00"),
+    ) is None
+    assert index.boarding_journey_point(
+        "bus-trip",
+        "near",
+        date(2026, 8, 10),
+        datetime.fromisoformat("2026-08-10T09:00:00+03:00"),
+    ) is None
     context = index.journey_point_context(points[0]["arrivals"][0]["journeyPointId"])
     assert context.stop_id == "near"
     assert context.stop_code == "100"
@@ -132,6 +150,12 @@ def test_overnight_service_exceptions_and_arrival_lookup(tmp_path):
     assert index.arrivals(
         point_id, at=datetime.fromisoformat("2026-08-10T01:00:00+03:00")
     )[0]["minutes"] == 10
+    assert index.boarding_journey_point(
+        "night-trip",
+        "near",
+        date(2026, 8, 9),
+        datetime.fromisoformat("2026-08-10T01:10:00+03:00"),
+    ) == "jp:2026-08-09:night-trip:1"
     assert index.arrivals(
         "gtfs-stop-missing", at=datetime.fromisoformat("2026-08-10T01:00:00+03:00")
     ) == []
@@ -173,6 +197,13 @@ def test_monitoring_refs_require_an_available_index(tmp_path):
     assert index.monitoring_refs([]) == {}
     with pytest.raises(ScheduleIndexError, match="not available"):
         index.monitoring_refs(["gtfs-stop-one"])
+    with pytest.raises(ScheduleIndexError, match="not available"):
+        index.boarding_journey_point(
+            "trip",
+            "stop",
+            date(2026, 8, 10),
+            datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+        )
 
     legacy = tmp_path / "legacy.sqlite3"
     with sqlite_connection(legacy):

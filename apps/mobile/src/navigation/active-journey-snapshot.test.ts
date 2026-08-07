@@ -36,6 +36,7 @@ const itinerary: Itinerary = {
     },
     {
       id: 'bus',
+      journeyPointId: 'jp:2026-08-07:trip-18:1',
       mode: 'bus',
       line: '18',
       from: 'תחנת מרכז',
@@ -65,6 +66,7 @@ describe('active journey snapshot', () => {
     expect(snapshot.destinationLabel).toBe('העבודה');
     expect(snapshot.itinerary.legs[0].geometry).toBeUndefined();
     expect(snapshot.itinerary.legs[0].steps?.[0].coordinate).toBeUndefined();
+    expect(snapshot.itinerary.legs[1].journeyPointId).toBe('jp:2026-08-07:trip-18:1');
     expect(JSON.stringify(snapshot)).not.toMatch(/latitude|longitude|32\.0800/);
   });
 

@@ -340,13 +340,14 @@ def test_navigation_contains_multiple_modes_and_evidence() -> None:
     legs = response.json()["itineraries"][0]["legs"]
     assert {leg["mode"] for leg in legs} == {"walk", "light_rail", "bus"}
     assert all("status" in leg for leg in legs)
+    assert legs[1]["journeyPointId"] == "jp-red-11"
 
 
 def test_live_router_failure_is_explicit_and_never_replaced_with_fixture(
     monkeypatch,
 ) -> None:
-    async def no_route(self, request):
-        del self, request
+    async def no_route(self, request, **kwargs):
+        del self, request, kwargs
         raise OtpPlanError("לא נמצא מסלול", status_code=422)
 
     monkeypatch.setattr(main_module.settings, "otp_enabled", True)
@@ -360,6 +361,60 @@ def test_live_router_failure_is_explicit_and_never_replaced_with_fixture(
     )
     assert response.status_code == 422
     assert response.json() == {"detail": "לא נמצא מסלול"}
+
+
+def test_live_router_receives_schedule_index_journey_point_resolver(
+    tmp_path, monkeypatch
+) -> None:
+    captured: dict = {}
+
+    async def routed(self, request, **kwargs):
+        del self, request
+        captured.update(kwargs)
+        return main_module.navigation_plan()
+
+    monkeypatch.setattr(main_module.settings, "otp_enabled", True)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    monkeypatch.setattr(OtpClient, "plan", routed)
+    response = client.post(
+        "/v1/navigation/plan",
+        json={
+            "origin": {"latitude": 32.07, "longitude": 34.78},
+            "destination": {"latitude": 31.78, "longitude": 35.22},
+        },
+    )
+
+    assert response.status_code == 200
+    assert callable(captured["journey_point_resolver"])
+
+
+def test_live_router_fails_closed_when_journey_point_index_is_missing(
+    tmp_path, monkeypatch
+) -> None:
+    async def routed(self, request, **kwargs):
+        del self, request
+        kwargs["journey_point_resolver"](
+            "trip",
+            "stop",
+            datetime(2026, 8, 7).date(),
+            datetime.fromisoformat("2026-08-07T08:00:00+03:00"),
+        )
+
+    monkeypatch.setattr(main_module.settings, "otp_enabled", True)
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    monkeypatch.setattr(OtpClient, "plan", routed)
+    response = client.post(
+        "/v1/navigation/plan",
+        json={
+            "origin": {"latitude": 32.07, "longitude": 34.78},
+            "destination": {"latitude": 31.78, "longitude": 35.22},
+        },
+    )
+
+    assert response.status_code == 503
+    assert "schedule index" in response.json()["detail"]
 
 
 def test_enabled_schedule_index_failure_is_explicit(tmp_path, monkeypatch) -> None:
