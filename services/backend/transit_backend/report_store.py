@@ -279,11 +279,33 @@ class ReportStore:
                 placeholders = ",".join("?" for _ in chunk)
                 rows = connection.execute(
                     f"""
+                    WITH reputation AS (
+                      SELECT actor_hash,
+                             SUM(CASE WHEN verdict = 'correct' THEN 1 ELSE 0 END) AS correct,
+                             SUM(CASE WHEN verdict = 'incorrect' THEN 1 ELSE 0 END) AS incorrect
+                      FROM contributor_reputation_events GROUP BY actor_hash
+                    )
                     SELECT r.journey_key, r.id, r.report_type,
                            COALESCE(SUM(CASE WHEN c.agrees = 1 THEN 1 ELSE 0 END), 0),
-                           COALESCE(SUM(CASE WHEN c.agrees = 0 THEN 1 ELSE 0 END), 0)
+                           COALESCE(SUM(CASE WHEN c.agrees = 0 THEN 1 ELSE 0 END), 0),
+                           r.device_attested,
+                           COALESCE(SUM(
+                             CASE WHEN c.agrees = 1 AND c.device_attested = 1 THEN 1 ELSE 0 END
+                           ), 0),
+                           COALESCE(SUM(CASE
+                             WHEN c.agrees = 1 AND c.device_attested = 1
+                              AND COALESCE(cr.correct, 0) + COALESCE(cr.incorrect, 0) >= 20
+                              AND 100 * (COALESCE(cr.correct, 0) + 2) >=
+                                  85 * (COALESCE(cr.correct, 0) + COALESCE(cr.incorrect, 0) + 4)
+                              AND 100 * COALESCE(cr.incorrect, 0) <=
+                                  10 * (COALESCE(cr.correct, 0) + COALESCE(cr.incorrect, 0))
+                             THEN 1 ELSE 0 END), 0),
+                           COALESCE(rr.correct, 0),
+                           COALESCE(rr.incorrect, 0)
                     FROM reports r
                     LEFT JOIN confirmations c ON c.report_id = r.id
+                    LEFT JOIN reputation cr ON cr.actor_hash = c.actor_hash
+                    LEFT JOIN reputation rr ON rr.actor_hash = r.actor_hash
                     WHERE r.journey_key IN ({placeholders})
                       AND r.superseded_at IS NULL
                       AND r.eligibility_strength IN ('eligible', 'strong')
@@ -298,6 +320,10 @@ class ReportStore:
                             report_type=row[2],
                             agreeing_confirmations=row[3],
                             disagreeing_confirmations=row[4],
+                            reporter_device_attested=bool(row[5]),
+                            attested_agreeing_confirmations=row[6],
+                            trusted_agreeing_confirmations=row[7],
+                            reporter_history_eligible=_history_is_eligible(row[8], row[9]),
                         )
                     )
         return {key: tuple(values) for key, values in grouped.items()}
@@ -414,12 +440,55 @@ class ReportStore:
                 "SELECT COUNT(*) FROM confirmations WHERE report_id = ? AND agrees = 1",
                 (report_id,),
             ).fetchone()[0]
+            report_strength = (
+                "strong" if self._report_is_strong(connection, report_id) else "eligible"
+            )
         return ReportConfirmationReceipt(
             id=confirmation_id,
             accepted=True,
             message="האישור נשמר כראיה עצמאית נוספת",
             independentConfirmations=count,
-            reportStrength="eligible",
+            reportStrength=report_strength,
+        )
+
+    def _report_is_strong(self, connection: sqlite3.Connection, report_id: str) -> bool:
+        row = connection.execute(
+            """
+            WITH reputation AS (
+              SELECT actor_hash,
+                     SUM(CASE WHEN verdict = 'correct' THEN 1 ELSE 0 END) AS correct,
+                     SUM(CASE WHEN verdict = 'incorrect' THEN 1 ELSE 0 END) AS incorrect
+              FROM contributor_reputation_events GROUP BY actor_hash
+            )
+            SELECT r.device_attested,
+                   COALESCE(SUM(
+                     CASE WHEN c.agrees = 1 AND c.device_attested = 1 THEN 1 ELSE 0 END
+                   ), 0),
+                   COALESCE(SUM(CASE WHEN c.agrees = 0 THEN 1 ELSE 0 END), 0),
+                   COALESCE(SUM(CASE
+                     WHEN c.agrees = 1 AND c.device_attested = 1
+                      AND COALESCE(cr.correct, 0) + COALESCE(cr.incorrect, 0) >= 20
+                      AND 100 * (COALESCE(cr.correct, 0) + 2) >=
+                          85 * (COALESCE(cr.correct, 0) + COALESCE(cr.incorrect, 0) + 4)
+                      AND 100 * COALESCE(cr.incorrect, 0) <=
+                          10 * (COALESCE(cr.correct, 0) + COALESCE(cr.incorrect, 0))
+                     THEN 1 ELSE 0 END), 0),
+                   COALESCE(rr.correct, 0),
+                   COALESCE(rr.incorrect, 0)
+            FROM reports r LEFT JOIN confirmations c ON c.report_id = r.id
+            LEFT JOIN reputation cr ON cr.actor_hash = c.actor_hash
+            LEFT JOIN reputation rr ON rr.actor_hash = r.actor_hash
+            WHERE r.id = ? GROUP BY r.id
+            """,
+            (report_id,),
+        ).fetchone()
+        return bool(
+            row
+            and row[0]
+            and row[1] >= 2
+            and row[2] == 0
+            and row[3] >= 2
+            and _history_is_eligible(row[4], row[5])
         )
 
     def hash_actor_token(self, actor_token: str) -> str:
@@ -442,11 +511,7 @@ class ReportStore:
         total = correct + incorrect
         accuracy = round(correct / total * 100, 1) if total else None
         posterior_accuracy = (correct + 2) / (total + 4)
-        history_eligible = (
-            total >= 20
-            and posterior_accuracy >= 0.85
-            and incorrect / total <= 0.10
-        )
+        history_eligible = _history_is_eligible(correct, incorrect)
         if total < 10:
             status, label = "learning", "היסטוריה בבנייה"
         elif posterior_accuracy >= 0.80:
@@ -732,6 +797,14 @@ def _journey_key(journey_point_id: str) -> str:
     if not journey_key.startswith("jp:"):
         raise ValueError("Invalid scheduled journey-point identifier")
     return journey_key
+
+
+def _history_is_eligible(correct: int, incorrect: int) -> bool:
+    total = correct + incorrect
+    if total < 20:
+        return False
+    posterior_accuracy = (correct + 2) / (total + 4)
+    return posterior_accuracy >= 0.85 and incorrect / total <= 0.10
 
 
 def _official_report_truth(resolution: JourneyResolution) -> str | None:

@@ -94,7 +94,26 @@ The report request carries the current coordinate only long enough for the serve
 
 One pseudonymous device can submit one report per journey point and cannot confirm its own report. The mobile report screen lists only active, eligible reports from other devices for the selected journey point. It also hides reports the current device has already confirmed, and lets a nearby passenger agree or disagree after the same fresh location check used for a new report. The public response contains only the report type, event and expiry times, independent-confirmation count, and community agreement state—never an actor identifier, exact coordinate, distance bucket, or accuracy reading.
 
-Confirmations expire, are rate-limited, and stay below `strong` until real device attestation and contributor-history gates are implemented. One passenger response is removed from that passenger's queue immediately, but it does not create an official outcome. Passenger evidence alone cannot create an official cancellation.
+Confirmations expire, are rate-limited, and remain community evidence rather than an official outcome. A non-arrival report becomes `strong` only when the original Android app instance and at least two agreeing Android app instances pass request-bound Play Integrity checks, nobody disagrees, and all three contributors have at least 20 outcomes resolved against later official evidence with the conservative accuracy gates satisfied. Reinstalling and receiving a new pseudonymous identity therefore loses the history required for a strong confirmation. Play Integrity does not claim that pseudonymous identities are unique people; production monitoring must still detect coordinated abuse. Ordinary unattested reports can help nearby passengers in shadow mode, but they cannot create `likely_not_operated`. Passenger evidence never creates an official cancellation.
+
+### Android app-integrity rollout
+
+Derech uses Expo App Integrity with the standard Google Play Integrity flow. Before a report or confirmation, the app hashes the exact action and request fields, obtains a short-lived one-use challenge from the backend, and asks Play Integrity to bind its token to that challenge. The backend then verifies the package name, request hash, token age, `PLAY_RECOGNIZED`, `MEETS_DEVICE_INTEGRITY`, and—by default—`LICENSED`. A challenge is bound to the pseudonymous device, action, and request body and cannot be replayed. The challenge database stores a server-keyed binding instead of the client body hash, and verified reports store only a boolean attestation result; neither store receives an exact passenger coordinate.
+
+Start with monitoring rather than blocking cross-platform reports:
+
+```dotenv
+# apps/mobile/.env — public numeric identifier, not a secret
+EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER=123456789012
+
+# services/backend/.env — backend secrets and policy
+DEVICE_INTEGRITY_MODE=shadow
+GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/play-integrity-service-account.json
+GOOGLE_PLAY_PACKAGE_NAME=il.derech.transit
+GOOGLE_PLAY_REQUIRE_LICENSED=true
+```
+
+Link the Play app to the same Google Cloud project, enable the Play Integrity API, give the backend service account permission to decode verdicts, and mount its JSON read-only at the configured backend path. Never put that JSON in the mobile app, repository, image, or client environment. Test a Play-distributed Android build before considering `enforced`; sideloaded builds may not receive a licensed verdict. The current implementation intentionally leaves iOS reports unattested, so the public cross-platform beta must remain in `shadow` until Apple App Attest is implemented and verified on a real App Store/TestFlight build. Even in shadow mode, only verified Android evidence can pass the high-impact `strong` gate.
 
 Repeated crowding, pass-without-stopping, prediction, platform, route-change, and accessibility reports are aggregated separately from journey-operation outcomes. Multiple reports about one vehicle at one stop count as one incident. A public stop pattern remains `learning` until at least three separate incidents each have two independent agreeing confirmations; area patterns require five. These counts do not claim a service rate until scheduled stop-call denominators and participation coverage are available.
 

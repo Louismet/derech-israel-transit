@@ -2,6 +2,8 @@ import type {
   ActivePassengerReport,
   Coordinate,
   ContributorReputation,
+  DeviceIntegrityChallengeRequest,
+  DeviceIntegrityChallengeResponse,
   IssuePatternSummary,
   JourneyAlertReceipt,
   JourneyAlertSubmission,
@@ -25,6 +27,11 @@ import {
   fixtureReliability,
 } from '@/data/fixtures';
 import { getReportActorToken } from '@/privacy/report-actor';
+import {
+  reportConfirmationBodyHash,
+  reportSubmissionBodyHash,
+} from '@/security/attestation-hash';
+import { createDeviceIntegrityProof } from '@/security/device-integrity';
 
 import { localizedHttpErrorMessage } from './error-copy';
 
@@ -54,6 +61,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     if (error instanceof ApiError) throw error;
     throw new ApiError('אין כרגע חיבור לשירות', 0, 'NETWORK_ERROR');
   }
+}
+
+async function integrityChallenge(
+  body: DeviceIntegrityChallengeRequest,
+  actorToken: string,
+): Promise<DeviceIntegrityChallengeResponse> {
+  return request<DeviceIntegrityChallengeResponse>('/v1/integrity/challenges', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
+    body: JSON.stringify(body),
+  });
 }
 
 export const api = {
@@ -161,10 +179,16 @@ export const api = {
     } catch {
       throw new ApiError('לא ניתן לאבטח את מזהה הדיווח במכשיר', 0, 'ACTOR_STORAGE_ERROR');
     }
+    const bodyHash = await reportSubmissionBodyHash(body);
+    const integrityProof = await createDeviceIntegrityProof(
+      'report.submit',
+      bodyHash,
+      (challenge) => integrityChallenge(challenge, actorToken),
+    );
     return request<ReportReceipt>('/v1/reports', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
-      body: JSON.stringify(body),
+      body: JSON.stringify(integrityProof ? { ...body, integrityProof } : body),
     });
   },
 
@@ -203,12 +227,18 @@ export const api = {
       };
     }
     const actorToken = await getReportActorToken();
+    const bodyHash = await reportConfirmationBodyHash(reportId, body);
+    const integrityProof = await createDeviceIntegrityProof(
+      'report.confirm',
+      bodyHash,
+      (challenge) => integrityChallenge(challenge, actorToken),
+    );
     return request<ReportConfirmationReceipt>(
       `/v1/reports/${encodeURIComponent(reportId)}/confirmations`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Report-Actor': actorToken },
-        body: JSON.stringify(body),
+        body: JSON.stringify(integrityProof ? { ...body, integrityProof } : body),
       },
     );
   },

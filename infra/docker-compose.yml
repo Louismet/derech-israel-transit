@@ -10,6 +10,7 @@ services:
       SCHEDULE_INDEX_ENABLED: "true"
       SIRI_AUDIT_PATH: /app/runtime/siri-audit.sqlite3
       REPORT_STORE_PATH: /app/runtime/passenger-reports.sqlite3
+      DEVICE_INTEGRITY_STORE_PATH: /app/runtime/device-integrity.sqlite3
       OUTCOME_STORE_PATH: /app/runtime/journey-outcomes.sqlite3
       PREDICTION_AUDIT_PATH: /app/runtime/prediction-audit.sqlite3
       ALERT_STORE_PATH: /app/runtime/journey-alerts.sqlite3

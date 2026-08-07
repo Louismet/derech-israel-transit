@@ -222,6 +222,25 @@ export interface IssuePatternSummary {
   areas: AreaIssuePattern[];
 }
 
+export type DeviceIntegrityAction = 'report.submit' | 'report.confirm';
+
+export interface DeviceIntegrityChallengeRequest {
+  action: DeviceIntegrityAction;
+  bodyHash: string;
+}
+
+export interface DeviceIntegrityChallengeResponse {
+  id: string;
+  challenge: string;
+  expiresAt: string;
+}
+
+export interface DeviceIntegrityProof {
+  platform: 'android';
+  challengeId: string;
+  token: string;
+}
+
 export interface ReportSubmission {
   journeyPointId: string;
   type: ReportType;
@@ -229,6 +248,7 @@ export interface ReportSubmission {
   location: Coordinate;
   horizontalAccuracyMeters: number;
   expectedAt?: string;
+  integrityProof?: DeviceIntegrityProof;
 }
 
 export interface ReportReceipt {
@@ -246,6 +266,7 @@ export interface ReportConfirmationSubmission {
   occurredAt: string;
   location: Coordinate;
   horizontalAccuracyMeters: number;
+  integrityProof?: DeviceIntegrityProof;
 }
 
 export interface ReportConfirmationReceipt {

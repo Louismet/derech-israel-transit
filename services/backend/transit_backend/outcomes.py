@@ -38,10 +38,24 @@ class PassengerReportEvidence:
     report_type: str
     agreeing_confirmations: int
     disagreeing_confirmations: int = 0
+    reporter_device_attested: bool = False
+    attested_agreeing_confirmations: int = 0
+    trusted_agreeing_confirmations: int = 0
+    reporter_history_eligible: bool = False
 
     @property
     def independently_corroborated(self) -> bool:
         return self.agreeing_confirmations >= 2 and self.disagreeing_confirmations == 0
+
+    @property
+    def strongly_corroborated(self) -> bool:
+        return (
+            self.independently_corroborated
+            and self.reporter_device_attested
+            and self.attested_agreeing_confirmations >= 2
+            and self.trusted_agreeing_confirmations >= 2
+            and self.reporter_history_eligible
+        )
 
 
 @dataclass(frozen=True)
@@ -107,6 +121,11 @@ def resolve_journey(
     official = evidence.official
     corroborated_arrival = _corroborated(evidence.passenger_reports, "arrived")
     corroborated_absence = _corroborated(evidence.passenger_reports, "did_not_arrive")
+    strong_absence = _corroborated(
+        evidence.passenger_reports,
+        "did_not_arrive",
+        require_strong=True,
+    )
     official_operated = official.observation_count > 0
     official_cancelled = official.explicit_cancellation_count > 0
     delay = (
@@ -130,7 +149,7 @@ def resolve_journey(
     elif corroborated_arrival:
         outcome, confidence, reason = ResolvedOutcome.OPERATED, 0.90, "passenger_corroborated"
     elif (
-        corroborated_absence
+        strong_absence
         and official.healthy_checks >= minimum_healthy_checks
         and official.healthy_coverage >= minimum_healthy_coverage
     ):
@@ -167,6 +186,7 @@ def resolve_journey(
             "passengerReports": len(evidence.passenger_reports),
             "corroboratedArrivals": int(corroborated_arrival),
             "corroboratedAbsences": int(corroborated_absence),
+            "strongAbsences": int(strong_absence),
         },
         evidence_references={
             "officialObservations": official.observation_refs,
@@ -245,8 +265,18 @@ def aggregate_reliability(
     return tuple(aggregates)
 
 
-def _corroborated(reports: Iterable[PassengerReportEvidence], report_type: str) -> bool:
+def _corroborated(
+    reports: Iterable[PassengerReportEvidence],
+    report_type: str,
+    *,
+    require_strong: bool = False,
+) -> bool:
     return any(
-        report.report_type == report_type and report.independently_corroborated
+        report.report_type == report_type
+        and (
+            report.strongly_corroborated
+            if require_strong
+            else report.independently_corroborated
+        )
         for report in reports
     )

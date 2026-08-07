@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -54,6 +55,28 @@ class ReportAgreementStatus(StrEnum):
     DISPUTED = "disputed"
 
 
+class DeviceIntegrityAction(StrEnum):
+    REPORT_SUBMIT = "report.submit"
+    REPORT_CONFIRM = "report.confirm"
+
+
+class DeviceIntegrityProof(BaseModel):
+    platform: Literal["android"]
+    challengeId: str = Field(min_length=32, max_length=64)
+    token: str = Field(min_length=64, max_length=20_000)
+
+
+class DeviceIntegrityChallengeRequest(BaseModel):
+    action: DeviceIntegrityAction
+    bodyHash: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class DeviceIntegrityChallengeResponse(BaseModel):
+    id: str
+    challenge: str
+    expiresAt: datetime
+
+
 class Coordinate(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
@@ -91,6 +114,7 @@ class ReportSubmission(BaseModel):
     location: Coordinate
     horizontalAccuracyMeters: float = Field(gt=0, le=5000)
     expectedAt: datetime | None = None
+    integrityProof: DeviceIntegrityProof | None = None
 
     @model_validator(mode="after")
     def occurred_near_now(self) -> "ReportSubmission":
@@ -119,6 +143,7 @@ class ReportConfirmationSubmission(BaseModel):
     occurredAt: datetime
     location: Coordinate
     horizontalAccuracyMeters: float = Field(gt=0, le=5000)
+    integrityProof: DeviceIntegrityProof | None = None
 
     @model_validator(mode="after")
     def occurred_near_now(self) -> "ReportConfirmationSubmission":
@@ -206,6 +231,8 @@ class HealthResponse(BaseModel):
     scheduleIndexConfigured: bool
     reportsEnabled: bool
     reportsConfigured: bool
+    deviceIntegrityMode: str
+    deviceIntegrityConfigured: bool
     accountabilityEnabled: bool
     accountabilityConfigured: bool
     predictionActivationEnabled: bool

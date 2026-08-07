@@ -8,6 +8,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from .accountability import OutcomeStore
 from .alert_store import AlertLimitError, AlertStore, AlertStoreError
 from .config import get_settings
+from .device_integrity import (
+    DeviceIntegrityChallengeError,
+    DeviceIntegrityNotConfiguredError,
+    DeviceIntegrityRateLimitError,
+    DeviceIntegrityRequiredError,
+    DeviceIntegrityService,
+    DeviceIntegrityStore,
+    DeviceIntegrityVerificationError,
+    GooglePlayIntegrityVerifier,
+    report_confirmation_body_hash,
+    report_submission_body_hash,
+)
 from .feed_sync import CURRENT_ARCHIVE, read_gtfs_metadata
 from .fixtures import capabilities, navigation_plan, nearby_points, reliability
 from .google_places import (
@@ -20,6 +32,10 @@ from .live_overlay import apply_siri_overlay
 from .models import (
     ActivePassengerReportResponse,
     ContributorReputationResponse,
+    DeviceIntegrityAction,
+    DeviceIntegrityChallengeRequest,
+    DeviceIntegrityChallengeResponse,
+    DeviceIntegrityProof,
     GtfsFeedStatus,
     HealthResponse,
     JourneyAlertReceipt,
@@ -92,6 +108,28 @@ report_store = (
     if settings.reports_configured
     else None
 )
+device_integrity_service = (
+    DeviceIntegrityService(
+        mode=settings.device_integrity_mode,
+        store=DeviceIntegrityStore(
+            settings.device_integrity_store_path,
+            actor_hash_key=settings.report_actor_hash_key or "",
+            challenge_ttl_seconds=settings.device_integrity_challenge_ttl_seconds,
+            maximum_challenges=settings.report_maximum_attempts,
+        ),
+        play_verifier=GooglePlayIntegrityVerifier(
+            package_name=settings.google_play_package_name,
+            service_account_file=settings.google_application_credentials or "",
+            timeout_seconds=settings.google_play_integrity_timeout_seconds,
+            maximum_token_age_seconds=(
+                settings.google_play_integrity_maximum_token_age_seconds
+            ),
+            require_licensed=settings.google_play_require_licensed,
+        ),
+    )
+    if settings.reports_configured and settings.device_integrity_configured
+    else None
+)
 outcome_store = OutcomeStore(settings.outcome_store_path) if settings.accountability_enabled else None
 alert_store = (
     AlertStore(
@@ -161,6 +199,8 @@ def health() -> HealthResponse:
         reportsConfigured=bool(
             settings.reports_configured and schedule_index_available and report_store
         ),
+        deviceIntegrityMode=settings.device_integrity_mode,
+        deviceIntegrityConfigured=bool(device_integrity_service),
         accountabilityEnabled=settings.accountability_enabled,
         accountabilityConfigured=bool(outcome_store and schedule_index_available),
         predictionActivationEnabled=settings.prediction_activation_enabled,
@@ -437,18 +477,56 @@ def submit_report(
         proximity_meters=proximity,
         now=received_at,
     )
+    device_attested = (
+        _verify_device_integrity(
+            actor_token=actor_token,
+            action=DeviceIntegrityAction.REPORT_SUBMIT,
+            body_hash=report_submission_body_hash(report),
+            proof=report.integrityProof,
+            now=received_at,
+        )
+        if decision.accepted
+        else False
+    )
     try:
         return store.submit(
             report,
             decision,
             actor_token=actor_token,
             received_at=received_at,
+            device_attested=device_attested,
             context=context,
         )
     except DuplicateReportError as error:
         raise HTTPException(status_code=409, detail="כבר התקבל דיווח מהמכשיר הזה לנסיעה") from error
     except ReportRateLimitError as error:
         raise HTTPException(status_code=429, detail="נשלחו יותר מדי דיווחים בזמן קצר") from error
+
+
+@app.post(
+    "/v1/integrity/challenges",
+    response_model=DeviceIntegrityChallengeResponse,
+)
+def create_device_integrity_challenge(
+    request: DeviceIntegrityChallengeRequest,
+    actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
+) -> DeviceIntegrityChallengeResponse:
+    if device_integrity_service is None:
+        raise HTTPException(status_code=503, detail="אימות האפליקציה עדיין אינו מוגדר בשרת")
+    try:
+        challenge = device_integrity_service.issue_challenge(
+            actor_token=actor_token,
+            action=request.action,
+            body_hash=request.bodyHash,
+            now=datetime.now(UTC),
+        )
+    except DeviceIntegrityRateLimitError as error:
+        raise HTTPException(status_code=429, detail="נשלחו יותר מדי בקשות אימות בזמן קצר") from error
+    return DeviceIntegrityChallengeResponse(
+        id=challenge.id,
+        challenge=challenge.challenge,
+        expiresAt=challenge.expires_at,
+    )
 
 
 @app.get("/v1/reports/active", response_model=list[ActivePassengerReportResponse])
@@ -519,12 +597,21 @@ def confirm_report(
             raise HTTPException(status_code=422, detail="דיוק המיקום אינו מספיק לאישור")
         if proximity > POLICY.maximum_proximity_meters:
             raise HTTPException(status_code=422, detail="אפשר לאשר רק כשנמצאים ליד התחנה")
+        received_at = datetime.now(UTC)
+        device_attested = _verify_device_integrity(
+            actor_token=actor_token,
+            action=DeviceIntegrityAction.REPORT_CONFIRM,
+            body_hash=report_confirmation_body_hash(report_id, confirmation),
+            proof=confirmation.integrityProof,
+            now=received_at,
+        )
         return store.confirm(
             report_id,
             confirmation,
             actor_token=actor_token,
             proximity_bucket=proximity_bucket(proximity),
-            received_at=datetime.now(UTC),
+            received_at=received_at,
+            device_attested=device_attested,
         )
     except ReportNotFoundError as error:
         raise HTTPException(status_code=404, detail="הדיווח לא נמצא") from error
@@ -536,6 +623,38 @@ def confirm_report(
         raise HTTPException(status_code=410, detail="תוקף הדיווח הסתיים") from error
     except ReportRateLimitError as error:
         raise HTTPException(status_code=429, detail="נשלחו יותר מדי דיווחים בזמן קצר") from error
+
+
+def _verify_device_integrity(
+    *,
+    actor_token: str,
+    action: DeviceIntegrityAction,
+    body_hash: str,
+    proof: DeviceIntegrityProof | None,
+    now: datetime,
+) -> bool:
+    if settings.device_integrity_mode == "disabled":
+        return False
+    if device_integrity_service is None:
+        if proof is not None or settings.device_integrity_mode == "enforced":
+            raise HTTPException(status_code=503, detail="אימות האפליקציה אינו זמין כרגע")
+        return False
+    try:
+        return device_integrity_service.verify_action(
+            actor_token=actor_token,
+            action=action,
+            body_hash=body_hash,
+            proof=proof,
+            now=now,
+        )
+    except DeviceIntegrityRequiredError as error:
+        raise HTTPException(status_code=403, detail="נדרש אימות של גרסת האפליקציה") from error
+    except DeviceIntegrityChallengeError as error:
+        raise HTTPException(status_code=409, detail="בקשת האימות פגה או כבר שומשה") from error
+    except DeviceIntegrityVerificationError as error:
+        raise HTTPException(status_code=403, detail="לא ניתן לאמת את גרסת האפליקציה") from error
+    except DeviceIntegrityNotConfiguredError as error:
+        raise HTTPException(status_code=503, detail="אימות האפליקציה אינו זמין כרגע") from error
 
 
 @app.get("/v1/meta/capabilities", response_model=list[SourceCapability])

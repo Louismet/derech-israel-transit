@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -41,6 +42,16 @@ class Settings(BaseSettings):
     report_store_path: Path = DEFAULT_DATA_DIR / "passenger-reports.sqlite3"
     report_maximum_attempts: int = Field(default=12, ge=3, le=100)
     report_reputation_retention_days: int = Field(default=365, ge=30, le=730)
+    device_integrity_mode: Literal["disabled", "shadow", "enforced"] = "disabled"
+    device_integrity_store_path: Path = DEFAULT_DATA_DIR / "device-integrity.sqlite3"
+    device_integrity_challenge_ttl_seconds: int = Field(default=120, ge=30, le=300)
+    google_application_credentials: Path | None = Field(default=None, repr=False)
+    google_play_package_name: str = "il.derech.transit"
+    google_play_integrity_timeout_seconds: float = Field(default=12, gt=0, le=30)
+    google_play_integrity_maximum_token_age_seconds: int = Field(
+        default=120, ge=30, le=300
+    )
+    google_play_require_licensed: bool = True
     accountability_enabled: bool = False
     outcome_store_path: Path = DEFAULT_DATA_DIR / "journey-outcomes.sqlite3"
     accountability_worker_interval_seconds: int = Field(default=900, ge=60, le=3600)
@@ -92,6 +103,15 @@ class Settings(BaseSettings):
             and self.report_actor_hash_key
             and len(self.report_actor_hash_key) >= 32
             and self.schedule_index_enabled
+        )
+
+    @property
+    def device_integrity_configured(self) -> bool:
+        return bool(
+            self.device_integrity_mode != "disabled"
+            and self.google_application_credentials
+            and self.google_application_credentials.is_file()
+            and self.google_play_package_name.strip()
         )
 
     @property

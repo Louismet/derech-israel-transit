@@ -26,6 +26,7 @@ ACTOR_A = "a" * 64
 ACTOR_B = "b" * 64
 ACTOR_C = "c" * 64
 ACTOR_D = "d" * 64
+ACTOR_E = "e" * 64
 
 
 def _submission(journey_point_id="jp:2026-08-07:trip-18:1", **overrides):
@@ -196,6 +197,7 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
     assert len(evidence) == 1
     assert evidence[0].agreeing_confirmations == 2
     assert evidence[0].independently_corroborated is True
+    assert evidence[0].strongly_corroborated is False
     supported = store.active_reports_for_actor(
         report.journeyPointId,
         actor_token=ACTOR_D,
@@ -258,6 +260,100 @@ def test_confirmation_must_be_independent_unique_and_unexpired(tmp_path) -> None
         now=NOW,
     )[0].agreement_status == "disputed"
 
+
+def test_strong_report_requires_attested_reporter_confirmers_and_verified_history(
+    tmp_path,
+) -> None:
+    path = tmp_path / "reports.sqlite3"
+    store = ReportStore(path, actor_hash_key="server-secret-" * 4)
+    report = _submission()
+    receipt = store.submit(
+        report,
+        _decision(report),
+        actor_token=ACTOR_A,
+        received_at=NOW,
+        device_attested=True,
+    )
+    reporter_hash = store.hash_actor_token(ACTOR_A)
+    with sqlite3.connect(path) as connection:
+        connection.executemany(
+            """
+            INSERT INTO contributor_reputation_events(
+              actor_hash, journey_key, verdict, source_reason_code,
+              subject_refs_json, resolved_at
+            ) VALUES (?, ?, 'correct', 'official_observation', '[]', ?)
+            """,
+            (
+                (reporter_hash, f"jp:history:{index}", NOW.isoformat())
+                for index in range(20)
+            ),
+        )
+
+    first = store.confirm(
+        receipt.id,
+        _confirmation(),
+        actor_token=ACTOR_B,
+        proximity_bucket="0-50",
+        received_at=NOW,
+        device_attested=True,
+    )
+    second = store.confirm(
+        receipt.id,
+        _confirmation(),
+        actor_token=ACTOR_C,
+        proximity_bucket="0-50",
+        received_at=NOW,
+        device_attested=True,
+    )
+    assert first.reportStrength == "eligible"
+    assert second.reportStrength == "eligible"
+    evidence = store.evidence_for_journey("jp:2026-08-07:trip-18")
+    assert evidence[0].attested_agreeing_confirmations == 2
+    assert evidence[0].trusted_agreeing_confirmations == 0
+    assert evidence[0].strongly_corroborated is False
+
+    trusted_confirmers = tuple(
+        store.hash_actor_token(actor)
+        for actor in (ACTOR_B, ACTOR_C)
+    )
+    with sqlite3.connect(path) as connection:
+        connection.executemany(
+            """
+            INSERT INTO contributor_reputation_events(
+              actor_hash, journey_key, verdict, source_reason_code,
+              subject_refs_json, resolved_at
+            ) VALUES (?, ?, 'correct', 'official_observation', '[]', ?)
+            """,
+            (
+                (actor_hash, f"jp:history:{index}", NOW.isoformat())
+                for actor_hash in trusted_confirmers
+                for index in range(20)
+            ),
+        )
+    evidence = store.evidence_for_journey("jp:2026-08-07:trip-18")
+    assert evidence[0].trusted_agreeing_confirmations == 2
+    assert evidence[0].strongly_corroborated is True
+
+    third = store.confirm(
+        receipt.id,
+        _confirmation(),
+        actor_token=ACTOR_D,
+        proximity_bucket="0-50",
+        received_at=NOW,
+        device_attested=True,
+    )
+    assert third.reportStrength == "strong"
+
+    disputed = store.confirm(
+        receipt.id,
+        _confirmation(agrees=False),
+        actor_token=ACTOR_E,
+        proximity_bucket="0-50",
+        received_at=NOW,
+        device_attested=True,
+    )
+    assert disputed.reportStrength == "eligible"
+    assert store.evidence_for_journey("jp:2026-08-07:trip-18")[0].strongly_corroborated is False
 
 def test_rate_limit_and_validation_fail_closed(tmp_path) -> None:
     store = ReportStore(

@@ -7,10 +7,21 @@ from fastapi.testclient import TestClient
 import transit_backend.main as main_module
 from transit_backend.accountability import OutcomeStore
 from transit_backend.alert_store import AlertStore
+from transit_backend.device_integrity import (
+    DeviceIntegrityService,
+    DeviceIntegrityStore,
+    GooglePlayIntegrityVerifier,
+    report_submission_body_hash,
+)
 from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE
 from transit_backend.google_places import PlaceSearchError, PlaceSearchRateLimitError
 from transit_backend.main import app
-from transit_backend.models import Coordinate, PlaceSearchItem, PlaceSearchResponse
+from transit_backend.models import (
+    Coordinate,
+    PlaceSearchItem,
+    PlaceSearchResponse,
+    ReportSubmission,
+)
 from transit_backend.otp import OtpClient, OtpPlanError
 from transit_backend.outcomes import JourneyEvidence, OfficialJourneyEvidence, resolve_journey
 from transit_backend.prediction_activation import OperationRiskAdvisory
@@ -31,6 +42,8 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["siriRawAuditEncrypted"] is False
     assert response.json()["reportsEnabled"] is False
     assert response.json()["reportsConfigured"] is False
+    assert response.json()["deviceIntegrityMode"] == "disabled"
+    assert response.json()["deviceIntegrityConfigured"] is False
     assert response.json()["accountabilityEnabled"] is False
     assert response.json()["accountabilityConfigured"] is False
     assert response.json()["predictionActivationEnabled"] is False
@@ -40,6 +53,16 @@ def test_health_discloses_fixture_mode() -> None:
     assert response.json()["alertsConfigured"] is False
     assert response.json()["placeSearchEnabled"] is False
     assert response.json()["placeSearchConfigured"] is False
+
+
+def test_device_integrity_challenge_is_fail_closed_until_configured() -> None:
+    response = client.post(
+        "/v1/integrity/challenges",
+        json={"action": "report.submit", "bodyHash": "a" * 64},
+        headers={"X-Report-Actor": "a" * 64},
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "אימות האפליקציה עדיין אינו מוגדר בשרת"
 
 
 def test_place_search_is_hebrew_device_limited_and_fail_closed(monkeypatch) -> None:
@@ -716,3 +739,110 @@ def test_report_is_server_validated_persisted_and_independently_confirmed(
     assert visible_after_confirmation[0]["independentConfirmations"] == 1
     assert "location" not in visible_after_confirmation[0]
     assert "actor" not in visible_after_confirmation[0]
+
+
+def test_report_integrity_challenge_is_bound_to_the_exact_api_request(
+    tmp_path, monkeypatch
+) -> None:
+    now = datetime.now(UTC)
+
+    class FakeIndex:
+        def __init__(self, path):
+            del path
+
+        def journey_point_context(self, journey_point_id):
+            return JourneyPointContext(
+                journey_point_id=journey_point_id,
+                trip_id="trip-18",
+                service_date=now.date(),
+                stop_sequence=1,
+                stop_id="near",
+                stop_code="100",
+                latitude=32.08,
+                longitude=34.78,
+                scheduled_at=now,
+            )
+
+    report_store = ReportStore(
+        tmp_path / "reports.sqlite3",
+        actor_hash_key="server-secret-" * 4,
+    )
+    integrity_store = DeviceIntegrityStore(
+        tmp_path / "integrity.sqlite3",
+        actor_hash_key="server-secret-" * 4,
+    )
+    expected = {"request_hash": ""}
+
+    def decoded_token(_token):
+        return {
+            "tokenPayloadExternal": {
+                "requestDetails": {
+                    "requestPackageName": "il.derech.transit",
+                    "requestHash": expected["request_hash"],
+                    "timestampMillis": str(round(datetime.now(UTC).timestamp() * 1000)),
+                },
+                "appIntegrity": {
+                    "appRecognitionVerdict": "PLAY_RECOGNIZED",
+                    "packageName": "il.derech.transit",
+                },
+                "deviceIntegrity": {
+                    "deviceRecognitionVerdict": ["MEETS_DEVICE_INTEGRITY"],
+                },
+                "accountDetails": {"appLicensingVerdict": "LICENSED"},
+            }
+        }
+
+    integrity_service = DeviceIntegrityService(
+        mode="enforced",
+        store=integrity_store,
+        play_verifier=GooglePlayIntegrityVerifier(
+            package_name="il.derech.transit",
+            service_account_file=tmp_path / "unused.json",
+            decoder=decoded_token,
+        ),
+    )
+    (tmp_path / INDEX_FILE).touch()
+    monkeypatch.setattr(main_module, "ScheduleIndex", FakeIndex)
+    monkeypatch.setattr(main_module.settings, "gtfs_data_dir", tmp_path)
+    monkeypatch.setattr(main_module.settings, "device_integrity_mode", "enforced")
+    monkeypatch.setattr(main_module, "report_store", report_store)
+    monkeypatch.setattr(main_module, "device_integrity_service", integrity_service)
+    actor = "a" * 64
+    body = {
+        "journeyPointId": f"jp:{now.date().isoformat()}:trip-18:1",
+        "type": "arrived",
+        "occurredAt": now.isoformat(),
+        "location": {"latitude": 32.0801, "longitude": 34.7801},
+        "horizontalAccuracyMeters": 20,
+    }
+    body_hash = report_submission_body_hash(ReportSubmission.model_validate(body))
+    challenge = client.post(
+        "/v1/integrity/challenges",
+        json={"action": "report.submit", "bodyHash": body_hash},
+        headers={"X-Report-Actor": actor},
+    )
+    assert challenge.status_code == 200
+    expected["request_hash"] = challenge.json()["challenge"]
+    proof = {
+        "platform": "android",
+        "challengeId": challenge.json()["id"],
+        "token": "t" * 64,
+    }
+
+    tampered = client.post(
+        "/v1/reports",
+        json={**body, "type": "completely_full", "integrityProof": proof},
+        headers={"X-Report-Actor": actor},
+    )
+    assert tampered.status_code == 409
+
+    accepted = client.post(
+        "/v1/reports",
+        json={**body, "integrityProof": proof},
+        headers={"X-Report-Actor": actor},
+    )
+    assert accepted.status_code == 200
+    evidence = report_store.evidence_for_journey(
+        f"jp:{now.date().isoformat()}:trip-18"
+    )
+    assert evidence[0].reporter_device_attested is True

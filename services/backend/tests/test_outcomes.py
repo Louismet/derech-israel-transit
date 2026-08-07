@@ -28,12 +28,16 @@ def _evidence(**overrides):
     return JourneyEvidence(**values)
 
 
-def _report(report_type, confirmations=2, disagreements=0):
+def _report(report_type, confirmations=2, disagreements=0, *, strong=False):
     return PassengerReportEvidence(
         report_id=f"report-{report_type}",
         report_type=report_type,
         agreeing_confirmations=confirmations,
         disagreeing_confirmations=disagreements,
+        reporter_device_attested=strong,
+        attested_agreeing_confirmations=confirmations if strong else 0,
+        trusted_agreeing_confirmations=confirmations if strong else 0,
+        reporter_history_eligible=strong,
     )
 
 
@@ -82,13 +86,20 @@ def test_one_report_or_an_unhealthy_feed_can_never_create_a_ghost_outcome() -> N
     assert outage.outcome == ResolvedOutcome.INSUFFICIENT_EVIDENCE
 
 
-def test_three_independent_devices_plus_healthy_feed_can_create_likely_not_operated() -> None:
-    outcome = resolve_journey(
+def test_only_strong_independent_devices_plus_healthy_feed_can_create_likely_not_operated() -> None:
+    unverified = resolve_journey(
         _evidence(
             official=OfficialJourneyEvidence(healthy_checks=4, total_checks=5),
             passenger_reports=(_report("did_not_arrive"),),
         )
     )
+    outcome = resolve_journey(
+        _evidence(
+            official=OfficialJourneyEvidence(healthy_checks=4, total_checks=5),
+            passenger_reports=(_report("did_not_arrive", strong=True),),
+        )
+    )
+    assert unverified.outcome == ResolvedOutcome.INSUFFICIENT_EVIDENCE
     assert outcome.outcome == ResolvedOutcome.LIKELY_NOT_OPERATED
     assert outcome.confidence == 0.95
 
@@ -112,7 +123,7 @@ def test_aggregates_keep_unknowns_in_coverage_denominator_and_gate_small_samples
         _evidence(
             journey_key="missing",
             official=OfficialJourneyEvidence(healthy_checks=2, total_checks=2),
-            passenger_reports=(_report("did_not_arrive"),),
+            passenger_reports=(_report("did_not_arrive", strong=True),),
         )
     )
     records = [replace(operated, journey_key=f"operated-{index}") for index in range(30)]
