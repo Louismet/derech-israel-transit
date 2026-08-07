@@ -69,6 +69,18 @@ GOOGLE_MAPS_IOS_API_KEY=replace-with-ios-key
 
 The server key belongs only in backend secrets. The Android/iOS keys are embedded by the native build and are safe only with the stated application and API restrictions. Without these credentials the fixture search and web review remain usable, while a production native map/search release stays unconfigured.
 
+### Native device and store builds
+
+`apps/mobile/eas.json` defines three isolated build paths: a development client for native debugging, an internally distributed preview build, and auto-incremented production binaries for TestFlight/Google Play. EAS is a paid service with free-tier limits; no cloud build or submission is triggered automatically by this repository.
+
+Create and link the Expo project from `apps/mobile`, then configure the matching EAS `development`, `preview`, and `production` environments. Native builds fail before compilation when a required value is missing, so a broken map or push configuration cannot silently reach testers. Set these values in EAS rather than committing an `.env` file:
+
+- `EXPO_PUBLIC_API_URL`: the deployed API URL; preview and production must use HTTPS.
+- `GOOGLE_MAPS_ANDROID_API_KEY` and `GOOGLE_MAPS_IOS_API_KEY`: sensitive visibility, with the package/SHA-1 or bundle-ID restrictions above. These values are embedded in the app and are not server secrets.
+- `EXPO_PUBLIC_GOOGLE_CLOUD_PROJECT_NUMBER`: the public numeric project number used by Play Integrity.
+
+EAS supplies its linked project ID during a cloud build. For local native development, copy that public UUID into `EXPO_PUBLIC_EAS_PROJECT_ID`. App Attest is enabled automatically in the development environment for development/preview builds and in production for TestFlight/App Store builds. Build from `apps/mobile` with `npx eas-cli@latest build --profile development`, `--profile preview`, or `--profile production`; do not submit until the corresponding real-device integrity, maps, notifications, and Hebrew RTL checks pass.
+
 ## Ministry SIRI live data
 
 The live gateway implements the Ministry's SIRI-SM 2.7 SOAP/XML contract for buses and Israel Railways. It batches nearby stops, caches each stop briefly, enforces the Ministry's one-request-per-second limit, records source health separately, and only upgrades a scheduled journey to `live` when a fresh observation can be conservatively matched. A stale, missing, disabled, or failed feed becomes `data_unavailable`; it never becomes a cancellation.

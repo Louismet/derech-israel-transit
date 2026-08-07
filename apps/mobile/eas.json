@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json.schemastore.org/eas.json",
+  "cli": {
+    "version": ">= 16.0.1",
+    "appVersionSource": "remote",
+    "requireCommit": true
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "environment": "development",
+      "env": {
+        "APP_ATTEST_ENVIRONMENT": "development",
+        "EXPO_PUBLIC_APP_ATTEST_ENABLED": "true"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "environment": "preview",
+      "env": {
+        "APP_ATTEST_ENVIRONMENT": "development",
+        "EXPO_PUBLIC_APP_ATTEST_ENABLED": "true"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "production": {
+      "environment": "production",
+      "autoIncrement": true,
+      "env": {
+        "APP_ATTEST_ENVIRONMENT": "production",
+        "EXPO_PUBLIC_APP_ATTEST_ENABLED": "true"
+      }
+    }
+  }
+}
