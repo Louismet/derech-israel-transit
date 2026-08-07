@@ -1,7 +1,11 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from transit_backend.issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
+from transit_backend.issue_patterns import (
+    aggregate_area_patterns,
+    aggregate_issue_patterns,
+    attach_participation_measurements,
+)
 from transit_backend.report_store import ReportIssueEvidence
 
 NOW = datetime(2026, 8, 7, 6, tzinfo=UTC)
@@ -107,3 +111,55 @@ def test_stop_patterns_never_merge_opposite_directions() -> None:
     assert all(pattern.report_count == 3 for pattern in patterns)
     assert all(pattern.corroborated_incidents == 3 for pattern in patterns)
     assert len({pattern.id for pattern in patterns}) == 2
+
+
+def test_participation_measurement_gates_the_incident_percentage() -> None:
+    pattern = aggregate_issue_patterns(tuple(_evidence(index) for index in range(3)))[0]
+    scope = (pattern.route_id, pattern.stop_id, 0)
+
+    learning = attach_participation_measurements(
+        (pattern,),
+        {scope: 100},
+        {scope: 20},
+    )[0]
+    assert learning.scheduled_stop_calls == 100
+    assert learning.scheduled_stop_calls_source == "current_gtfs_reconstruction"
+    assert learning.participating_stop_calls == 20
+    assert learning.participation_coverage_percent == 20
+    assert learning.corroborated_incident_percent_of_participating_calls is None
+    assert learning.rate_measurement_status == "learning"
+
+    eligible = attach_participation_measurements(
+        (pattern,),
+        {scope: 100},
+        {scope: 30},
+    )[0]
+    assert eligible.participation_coverage_percent == 30
+    assert eligible.corroborated_incident_percent_of_participating_calls == 10
+    assert eligible.rate_measurement_status == "eligible"
+
+
+def test_participation_measurement_fails_closed_for_missing_or_implausible_denominator() -> None:
+    pattern = aggregate_issue_patterns(tuple(_evidence(index) for index in range(3)))[0]
+    scope = (pattern.route_id, pattern.stop_id, 0)
+
+    unavailable = attach_participation_measurements((pattern,), None, {scope: 30})[0]
+    assert unavailable.scheduled_stop_calls is None
+    assert unavailable.scheduled_stop_calls_source is None
+    assert unavailable.participating_stop_calls == 30
+    assert unavailable.participation_coverage_percent is None
+    assert unavailable.rate_measurement_status == "unavailable"
+
+    inconsistent = attach_participation_measurements(
+        (pattern,),
+        {scope: 20},
+        {scope: 30},
+    )[0]
+    assert inconsistent.participation_coverage_percent is None
+    assert inconsistent.corroborated_incident_percent_of_participating_calls is None
+    assert inconsistent.rate_measurement_status == "unavailable"
+
+    legacy = replace(pattern, direction_id=None)
+    assert attach_participation_measurements((legacy,), {scope: 100}, {scope: 30}) == (
+        legacy,
+    )

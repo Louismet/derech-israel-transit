@@ -318,6 +318,85 @@ def test_enumerates_scheduled_journey_occurrences_without_boundary_duplicates(tm
         )
 
 
+def test_counts_exact_scheduled_stop_calls_with_exceptions_and_overnight_service(tmp_path):
+    source = tmp_path / "official.zip"
+    _write_source(source)
+    index = ScheduleIndex(build_schedule_index(source, tmp_path).path)
+    daytime_scopes = (
+        ("bus", "near", 0),
+        ("rail", "station", 0),
+        ("tram", "near", 0),
+        ("bus", "far", 0),
+    )
+
+    counts = index.scheduled_stop_call_counts(
+        datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+        datetime.fromisoformat("2026-08-10T08:30:00+03:00"),
+        daytime_scopes,
+    )
+
+    assert counts == {
+        ("bus", "near", 0): 1,
+        ("rail", "station", 0): 1,
+        ("tram", "near", 0): 1,
+        ("bus", "far", 0): 0,
+    }
+    assert index.scheduled_stop_call_counts(
+        datetime.fromisoformat("2026-08-10T01:00:00+03:00"),
+        datetime.fromisoformat("2026-08-10T01:20:00+03:00"),
+        (("bus", "near", 0),),
+    ) == {("bus", "near", 0): 1}
+    assert index.scheduled_stop_call_counts(
+        datetime.fromisoformat("2026-08-17T08:00:00+03:00"),
+        datetime.fromisoformat("2026-08-17T08:30:00+03:00"),
+        (("bus", "near", 0),),
+    ) == {("bus", "near", 0): 0}
+    with sqlite_connection(index.path) as connection:
+        connection.execute(
+            "UPDATE stop_times SET pickup_type = 1 WHERE trip_id = 'bus-trip' AND stop_id = 'far'"
+        )
+    assert index.scheduled_stop_call_counts(
+        datetime.fromisoformat("2026-08-10T08:30:00+03:00"),
+        datetime.fromisoformat("2026-08-10T09:00:00+03:00"),
+        (("bus", "far", 0),),
+    ) == {("bus", "far", 0): 0}
+    with pytest.raises(ScheduleIndexError, match="100 scopes"):
+        index.scheduled_stop_call_counts(
+            datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+            datetime.fromisoformat("2026-08-10T08:30:00+03:00"),
+            tuple((f"route-{value}", "near", 0) for value in range(101)),
+        )
+    assert index.scheduled_stop_call_counts(
+        datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+        datetime.fromisoformat("2026-08-10T08:30:00+03:00"),
+        (),
+    ) == {}
+    with pytest.raises(ScheduleIndexError, match="GTFS direction"):
+        index.scheduled_stop_call_counts(
+            datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+            datetime.fromisoformat("2026-08-10T08:30:00+03:00"),
+            (("bus", "near", 2),),
+        )
+    with pytest.raises(ScheduleIndexError, match="after start"):
+        index.scheduled_stop_call_counts(
+            datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+            datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+            (("bus", "near", 0),),
+        )
+    with pytest.raises(ScheduleIndexError, match="90 days"):
+        index.scheduled_stop_call_counts(
+            datetime.fromisoformat("2026-05-01T08:00:00+03:00"),
+            datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+            (("bus", "near", 0),),
+        )
+    with pytest.raises(ScheduleIndexError, match="not available"):
+        ScheduleIndex(tmp_path / "missing.sqlite3").scheduled_stop_call_counts(
+            datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+            datetime.fromisoformat("2026-08-10T08:30:00+03:00"),
+            (("bus", "near", 0),),
+        )
+
+
 def test_monitoring_refs_require_an_available_index(tmp_path):
     index = ScheduleIndex(tmp_path / "missing.sqlite3")
     assert index.monitoring_refs([]) == {}

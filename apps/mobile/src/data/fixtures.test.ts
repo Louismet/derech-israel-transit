@@ -117,12 +117,22 @@ describe('fixture navigation planning', () => {
     expect(outboundIssues.patterns[0]).toMatchObject({
       directionId: 0,
       directionLabel: 'ירושלים — התחנה המרכזית',
+      scheduledStopCalls: 140,
+      participatingStopCalls: 35,
+      participationCoveragePercent: 25,
+      corroboratedIncidentPercentOfParticipatingCalls: 14.3,
+      rateMeasurementStatus: 'eligible',
     });
     expect(inboundIssues.directionId).toBe(1);
     expect(inboundIssues.patterns).toHaveLength(1);
     expect(inboundIssues.patterns[0]).toMatchObject({
       directionId: 1,
       directionLabel: 'תל אביב — מסוף ארלוזורוב',
+      scheduledStopCalls: 112,
+      participatingStopCalls: 12,
+      participationCoveragePercent: 10.7,
+      corroboratedIncidentPercentOfParticipatingCalls: null,
+      rateMeasurementStatus: 'learning',
     });
   });
 

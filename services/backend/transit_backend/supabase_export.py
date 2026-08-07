@@ -8,11 +8,16 @@ import httpx
 
 from .accountability import OutcomeRevisionExport, OutcomeStore
 from .coordination_monitoring import CoordinationMonitoringStore
-from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
+from .issue_patterns import (
+    aggregate_area_patterns,
+    aggregate_issue_patterns,
+    attach_participation_measurements,
+)
 from .outcomes import aggregate_reliability
 from .prediction_activation import PredictionActivationStore
 from .prediction_shadow import PredictionAuditStore
 from .report_store import ReportStore
+from .schedule_index import ScheduleIndex
 
 ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
 OUTCOME_CHECKPOINT = "supabase_outcome_revision"
@@ -92,6 +97,7 @@ def export_accountability(
     client: SupabaseRestClient,
     *,
     report_store: ReportStore | None = None,
+    schedule_index: ScheduleIndex | None = None,
     prediction_audit_store: PredictionAuditStore | None = None,
     prediction_activation_store: PredictionActivationStore | None = None,
     coordination_monitoring_store: CoordinationMonitoringStore | None = None,
@@ -141,9 +147,43 @@ def export_accountability(
     if report_store is not None:
         issue_start = instant - timedelta(days=issue_period_days)
         issue_evidence = report_store.issue_evidence(issue_start, instant)
+        stop_patterns = aggregate_issue_patterns(issue_evidence)
+        scopes = tuple(
+            dict.fromkeys(
+                (item.route_id, item.stop_id, item.direction_id)
+                for item in stop_patterns
+                if item.direction_id in (0, 1)
+            )
+        )
+        participating_counts: dict[tuple[str, str, int], int] = {}
+        scheduled_counts: dict[tuple[str, str, int], int] | None = (
+            {} if schedule_index is not None else None
+        )
+        for offset in range(0, len(scopes), 100):
+            batch = scopes[offset : offset + 100]
+            participating_counts.update(
+                report_store.participating_stop_call_counts(
+                    issue_start,
+                    instant,
+                    batch,
+                )
+            )
+            if schedule_index is not None and scheduled_counts is not None:
+                scheduled_counts.update(
+                    schedule_index.scheduled_stop_call_counts(
+                        issue_start,
+                        instant,
+                        batch,
+                    )
+                )
+        stop_patterns = attach_participation_measurements(
+            stop_patterns,
+            scheduled_counts,
+            participating_counts,
+        )
         issue_rows = [
             _stop_pattern_payload(item, issue_start, instant)
-            for item in aggregate_issue_patterns(issue_evidence)
+            for item in stop_patterns
         ] + [
             _area_pattern_payload(item, issue_start, instant)
             for item in aggregate_area_patterns(issue_evidence)
@@ -304,6 +344,14 @@ def _stop_pattern_payload(item: Any, start: datetime, end: datetime) -> dict[str
         "independent_confirmations": item.independent_confirmations,
         "peak_hour": item.peak_hour,
         "measurement_status": item.measurement_status,
+        "scheduled_stop_calls": item.scheduled_stop_calls,
+        "scheduled_stop_calls_source": item.scheduled_stop_calls_source,
+        "participating_stop_calls": item.participating_stop_calls,
+        "participation_coverage_percent": item.participation_coverage_percent,
+        "corroborated_incident_percent_of_participating_calls": (
+            item.corroborated_incident_percent_of_participating_calls
+        ),
+        "rate_measurement_status": item.rate_measurement_status,
         "exported_at": end.isoformat(),
     }
 

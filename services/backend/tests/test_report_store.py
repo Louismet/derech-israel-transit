@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -697,6 +698,52 @@ def test_issue_evidence_keeps_public_stop_context_and_independent_counts(tmp_pat
             direction_id=1,
         )
     ) == 1
+
+    duplicate_call = _submission(type=ReportType.ARRIVED)
+    store.submit(
+        duplicate_call,
+        _decision(duplicate_call),
+        actor_token=ACTOR_D,
+        received_at=NOW,
+        context=context,
+    )
+    second_call = _submission(
+        "jp:2026-08-07:trip-19:1",
+        type=ReportType.WRONG_PREDICTION,
+    )
+    second_context = replace(
+        context,
+        journey_point_id=second_call.journeyPointId,
+        trip_id="trip-19",
+    )
+    store.submit(
+        second_call,
+        _decision(second_call),
+        actor_token=ACTOR_E,
+        received_at=NOW,
+        context=second_context,
+    )
+    scope = ("route-18", "stop-1", 1)
+    assert store.participating_stop_call_counts(
+        NOW - timedelta(minutes=1),
+        NOW + timedelta(minutes=1),
+        (scope,),
+    ) == {scope: 2}
+    assert store.participating_stop_call_counts(
+        NOW - timedelta(minutes=1), NOW + timedelta(minutes=1), ()
+    ) == {}
+    with pytest.raises(ValueError, match="GTFS direction"):
+        store.participating_stop_call_counts(
+            NOW - timedelta(minutes=1),
+            NOW + timedelta(minutes=1),
+            (("route-18", "stop-1", 2),),
+        )
+    with pytest.raises(ValueError, match="100 scopes"):
+        store.participating_stop_call_counts(
+            NOW - timedelta(minutes=1),
+            NOW + timedelta(minutes=1),
+            tuple((f"route-{value}", "stop-1", 0) for value in range(101)),
+        )
 
 
 def test_previous_report_schema_is_migrated_for_public_stop_context(tmp_path) -> None:

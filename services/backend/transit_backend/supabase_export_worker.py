@@ -9,6 +9,7 @@ from .coordination_monitoring import CoordinationMonitoringStore
 from .prediction_activation import PredictionActivationStore
 from .prediction_shadow import PredictionAuditStore
 from .report_store import ReportStore
+from .schedule_index import INDEX_FILE, ScheduleIndex
 from .supabase_export import SupabaseRestClient, export_accountability
 
 LOGGER = logging.getLogger("derech.supabase-export")
@@ -37,6 +38,12 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
         settings.supabase_url or "",
         settings.supabase_service_role_key or "",
     )
+    schedule_index_path = settings.gtfs_data_dir / INDEX_FILE
+    schedule_index = (
+        ScheduleIndex(schedule_index_path)
+        if settings.schedule_index_enabled and schedule_index_path.exists()
+        else None
+    )
     prediction_audit_store = (
         PredictionAuditStore(settings.prediction_audit_path)
         if settings.prediction_audit_path.exists()
@@ -58,6 +65,7 @@ def main() -> None:  # pragma: no cover - long-running operations entry point
                 outcome_store,
                 client,
                 report_store=report_store,
+                schedule_index=schedule_index,
                 prediction_audit_store=prediction_audit_store,
                 prediction_activation_store=prediction_activation_store,
                 coordination_monitoring_store=coordination_monitoring_store,

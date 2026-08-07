@@ -409,6 +409,12 @@ export interface IssuePattern {
   measurementStatus: 'learning' | 'eligible';
   directionId: TransitDirectionId | null;
   directionLabel: string | null;
+  scheduledStopCalls: number | null;
+  scheduledStopCallsSource: 'current_gtfs_reconstruction' | null;
+  participatingStopCalls: number;
+  participationCoveragePercent: number | null;
+  corroboratedIncidentPercentOfParticipatingCalls: number | null;
+  rateMeasurementStatus: 'unavailable' | 'learning' | 'eligible';
 }
 
 export interface AreaIssuePattern {

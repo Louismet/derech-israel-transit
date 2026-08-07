@@ -935,6 +935,95 @@ class ScheduleIndex:
                 service_date += timedelta(days=1)
         return sorted(occurrences, key=lambda item: item.scheduled_at)[:limit]
 
+    def scheduled_stop_call_counts(
+        self,
+        start: datetime,
+        end: datetime,
+        scopes: Iterable[tuple[str, str, int]],
+    ) -> dict[tuple[str, str, int], int]:
+        """Count official GTFS stop calls for exact route, stop, and direction scopes."""
+        requested = tuple(dict.fromkeys(scopes))
+        if not requested:
+            return {}
+        if len(requested) > 100:
+            raise ScheduleIndexError("Stop-call counts are limited to 100 scopes")
+        if any(
+            not route_id or not stop_id or direction_id not in (0, 1)
+            for route_id, stop_id, direction_id in requested
+        ):
+            raise ScheduleIndexError("Stop-call scopes require route, stop, and GTFS direction")
+        if not self.path.exists():
+            raise ScheduleIndexError("National schedule index is not available")
+        local_start = _israel_time(start)
+        local_end = _israel_time(end)
+        if local_end <= local_start:
+            raise ScheduleIndexError("Stop-call window end must be after start")
+        if local_end - local_start > timedelta(days=90):
+            raise ScheduleIndexError("Stop-call windows may not exceed 90 days")
+
+        route_ids = tuple(sorted({scope[0] for scope in requested}))
+        stop_ids = tuple(sorted({scope[1] for scope in requested}))
+        direction_ids = tuple(sorted({scope[2] for scope in requested}))
+        requested_set = set(requested)
+        counts = {scope: 0 for scope in requested}
+        route_placeholders = ",".join("?" for _ in route_ids)
+        stop_placeholders = ",".join("?" for _ in stop_ids)
+        direction_placeholders = ",".join("?" for _ in direction_ids)
+
+        with self._connect() as connection:
+            service_date = local_start.date() - timedelta(days=1)
+            while service_date <= local_end.date():
+                midnight = datetime.combine(service_date, time.min, tzinfo=ISRAEL_TZ)
+                start_seconds = max(0, math.floor((local_start - midnight).total_seconds()))
+                end_seconds = math.ceil((local_end - midnight).total_seconds())
+                if end_seconds > 0 and start_seconds <= 172_800:
+                    day_column = WEEKDAY_COLUMNS[service_date.weekday()]
+                    date_number = int(service_date.strftime("%Y%m%d"))
+                    rows = connection.execute(
+                        f"""
+                        SELECT t.route_id, st.stop_id, t.direction_id, COUNT(*)
+                        FROM stop_times st
+                        JOIN trips t ON t.trip_id = st.trip_id
+                        LEFT JOIN services c ON c.service_id = t.service_id
+                        WHERE st.departure_seconds >= ? AND st.departure_seconds < ?
+                          AND COALESCE(st.pickup_type, 0) = 0
+                          AND t.route_id IN ({route_placeholders})
+                          AND st.stop_id IN ({stop_placeholders})
+                          AND t.direction_id IN ({direction_placeholders})
+                          AND (
+                            (c.start_date <= ? AND c.end_date >= ? AND c.{day_column} = 1
+                             AND NOT EXISTS (
+                               SELECT 1 FROM service_exceptions x
+                               WHERE x.service_id = t.service_id AND x.service_date = ?
+                                 AND x.exception_type = 2
+                             ))
+                            OR EXISTS (
+                              SELECT 1 FROM service_exceptions x
+                              WHERE x.service_id = t.service_id AND x.service_date = ?
+                                AND x.exception_type = 1
+                            )
+                          )
+                        GROUP BY t.route_id, st.stop_id, t.direction_id
+                        """,
+                        (
+                            start_seconds,
+                            end_seconds,
+                            *route_ids,
+                            *stop_ids,
+                            *direction_ids,
+                            date_number,
+                            date_number,
+                            date_number,
+                            date_number,
+                        ),
+                    ).fetchall()
+                    for row in rows:
+                        scope = (row[0], row[1], row[2])
+                        if scope in requested_set:
+                            counts[scope] += row[3]
+                service_date += timedelta(days=1)
+        return counts
+
     def _occurrences_for_service_date(
         self,
         connection: sqlite3.Connection,

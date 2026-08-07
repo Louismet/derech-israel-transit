@@ -1,7 +1,7 @@
 import hashlib
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from zoneinfo import ZoneInfo
 
 from .report_store import ReportIssueEvidence
@@ -30,6 +30,12 @@ class IssuePattern:
     measurement_status: str
     direction_id: int | None
     direction_label: str | None
+    scheduled_stop_calls: int | None = None
+    scheduled_stop_calls_source: str | None = None
+    participating_stop_calls: int = 0
+    participation_coverage_percent: float | None = None
+    corroborated_incident_percent_of_participating_calls: float | None = None
+    rate_measurement_status: str = "unavailable"
 
 
 @dataclass(frozen=True)
@@ -171,6 +177,64 @@ def aggregate_area_patterns(
             ),
         )
     )
+
+
+def attach_participation_measurements(
+    patterns: tuple[IssuePattern, ...],
+    scheduled_counts: dict[tuple[str, str, int], int] | None,
+    participating_counts: dict[tuple[str, str, int], int],
+    *,
+    minimum_participating_calls: int = 30,
+    minimum_participation_coverage: float = 0.20,
+) -> tuple[IssuePattern, ...]:
+    """Attach an honest participation denominator without implying a service failure rate."""
+    measured = []
+    for pattern in patterns:
+        if pattern.direction_id not in (0, 1):
+            measured.append(pattern)
+            continue
+        scope = (pattern.route_id, pattern.stop_id, pattern.direction_id)
+        participating = participating_counts.get(scope, 0)
+        scheduled = scheduled_counts.get(scope) if scheduled_counts is not None else None
+        plausible = (
+            scheduled is not None
+            and scheduled > 0
+            and 0 <= participating <= scheduled
+            and pattern.corroborated_incidents <= participating
+        )
+        if not plausible:
+            measured.append(
+                replace(
+                    pattern,
+                    scheduled_stop_calls=scheduled,
+                    scheduled_stop_calls_source=(
+                        "current_gtfs_reconstruction" if scheduled is not None else None
+                    ),
+                    participating_stop_calls=participating,
+                )
+            )
+            continue
+        coverage = round(100 * participating / scheduled, 1)
+        eligible = (
+            participating >= minimum_participating_calls
+            and participating / scheduled >= minimum_participation_coverage
+        )
+        measured.append(
+            replace(
+                pattern,
+                scheduled_stop_calls=scheduled,
+                scheduled_stop_calls_source="current_gtfs_reconstruction",
+                participating_stop_calls=participating,
+                participation_coverage_percent=coverage,
+                corroborated_incident_percent_of_participating_calls=(
+                    round(100 * pattern.corroborated_incidents / participating, 1)
+                    if eligible
+                    else None
+                ),
+                rate_measurement_status="eligible" if eligible else "learning",
+            )
+        )
+    return tuple(measured)
 
 
 def _incidents(

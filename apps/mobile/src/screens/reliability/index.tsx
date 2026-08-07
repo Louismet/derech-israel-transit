@@ -388,10 +388,29 @@ export function ReliabilityScreen() {
                     {pattern.corroboratedIncidents} {pattern.corroboratedIncidents === 1 ? 'אירוע' : 'אירועים'} עם אישורים עצמאיים מתוך {pattern.affectedJourneys} נסיעות שונות
                     {pattern.peakHour === null ? '' : ` · שכיח יותר סביב ${pattern.peakHour}:00`}
                   </Text>
+                  {pattern.scheduledStopCalls !== null && pattern.participationCoveragePercent !== null ? (
+                    <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right', lineHeight: 18 }}>
+                      השתתפות נוסעים: {pattern.participatingStopCalls} מתוך {pattern.scheduledStopCalls} קריאות תחנה מתוכננות ({pattern.participationCoveragePercent}%) · שחזור לפי גרסת GTFS הפעילה
+                    </Text>
+                  ) : (
+                    <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right', lineHeight: 18 }}>
+                      מכנה קריאות התחנה הרשמי אינו זמין כרגע; לא מוצג אחוז.
+                    </Text>
+                  )}
+                  {pattern.rateMeasurementStatus === 'eligible'
+                    && pattern.corroboratedIncidentPercentOfParticipatingCalls !== null ? (
+                      <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '800', textAlign: 'right', lineHeight: 18 }}>
+                        {pattern.corroboratedIncidentPercentOfParticipatingCalls}% מהקריאות שבהן נוסעים השתתפו כללו אירוע מאומת מסוג זה
+                      </Text>
+                    ) : pattern.rateMeasurementStatus === 'learning' ? (
+                      <Text selectable style={{ color: colors.amber, fontSize: 12, fontWeight: '800', textAlign: 'right', lineHeight: 18 }}>
+                        אחוז האירוע עדיין בלמידה: נדרשות לפחות 30 קריאות עם השתתפות וכיסוי של 20%.
+                      </Text>
+                    ) : null}
                 </View>
               ))}
               <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
-                דיווח יחיד לעולם לא יוצר דפוס. אירועים חוזרים נספרים רק פעם אחת לכל רכב ותחנה.
+                דיווח יחיד לעולם לא יוצר דפוס. אירועים חוזרים נספרים רק פעם אחת לכל רכב ותחנה. אחוז, כשהוא זמין, מתאר רק קריאות שבהן הייתה השתתפות של נוסעים — לא את שיעור הכשל של הקו כולו.
               </Text>
               {selectedDirectionId !== undefined && data.selectedDirectionLabel ? (
                 <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '800', lineHeight: 18, textAlign: 'right' }}>

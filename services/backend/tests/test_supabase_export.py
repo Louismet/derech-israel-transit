@@ -82,6 +82,15 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
             assert start < end
             return tuple(_issue(index) for index in range(3))
 
+        def participating_stop_call_counts(self, start, end, scopes):
+            assert start < end
+            return {scope: 30 for scope in scopes}
+
+    class Schedule:
+        def scheduled_stop_call_counts(self, start, end, scopes):
+            assert start < end
+            return {scope: 100 for scope in scopes}
+
     class Activations:
         def export_activation_rows(self):
             return [{"id": "activation-1"}]
@@ -118,6 +127,7 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
         store,
         client,
         report_store=Reports(),
+        schedule_index=Schedule(),
         prediction_audit_store=prediction_audits,
         prediction_activation_store=Activations(),
         coordination_monitoring_store=CoordinationMonitoring(),
@@ -147,6 +157,12 @@ def test_export_is_checkpointed_idempotent_and_uses_checkpoint_consistent_aggreg
     stop_pattern = next(row for row in issue_rows if row["scope"] == "stop")
     assert stop_pattern["direction_id"] == 1
     assert stop_pattern["direction_label"] == "מסוף מערב"
+    assert stop_pattern["scheduled_stop_calls"] == 100
+    assert stop_pattern["scheduled_stop_calls_source"] == "current_gtfs_reconstruction"
+    assert stop_pattern["participating_stop_calls"] == 30
+    assert stop_pattern["participation_coverage_percent"] == 30
+    assert stop_pattern["corroborated_incident_percent_of_participating_calls"] == 10
+    assert stop_pattern["rate_measurement_status"] == "eligible"
     assert "direction_id" not in next(
         row for row in issue_rows if row["scope"] == "area"
     )

@@ -1993,7 +1993,21 @@ def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeyp
                 for index in range(3)
             )
 
+        def participating_stop_call_counts(self, start, end, scopes):
+            assert start < end
+            return {scope: 30 for scope in scopes}
+
+    class IssueScheduleIndex:
+        def __init__(self, path):
+            assert path.name == "schedule-index.sqlite3"
+
+        def scheduled_stop_call_counts(self, start, end, scopes):
+            assert start < end
+            return {scope: 100 for scope in scopes}
+
     monkeypatch.setattr(main_module, "report_store", IssueStore())
+    monkeypatch.setattr(main_module.settings, "schedule_index_enabled", True)
+    monkeypatch.setattr(main_module, "ScheduleIndex", IssueScheduleIndex)
 
     response = client.get("/v1/accountability/issues?routeId=route-18&days=28")
     body = response.json()
@@ -2007,6 +2021,15 @@ def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeyp
     assert body["patterns"][0]["measurementStatus"] == "eligible"
     assert body["patterns"][0]["directionId"] == 0
     assert body["patterns"][0]["directionLabel"] == "מרכז העיר"
+    assert body["patterns"][0]["scheduledStopCalls"] == 100
+    assert (
+        body["patterns"][0]["scheduledStopCallsSource"]
+        == "current_gtfs_reconstruction"
+    )
+    assert body["patterns"][0]["participatingStopCalls"] == 30
+    assert body["patterns"][0]["participationCoveragePercent"] == 30
+    assert body["patterns"][0]["corroboratedIncidentPercentOfParticipatingCalls"] == 10
+    assert body["patterns"][0]["rateMeasurementStatus"] == "eligible"
     assert body["areas"][0]["measurementStatus"] == "learning"
     assert body["areas"][0]["stopNames"] == ["תחנת מרכז"]
     assert body["areas"][0]["routeLabels"] == ["18"]

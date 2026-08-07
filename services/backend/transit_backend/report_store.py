@@ -571,6 +571,59 @@ class ReportStore:
             for row in rows
         )
 
+    def participating_stop_call_counts(
+        self,
+        start: datetime,
+        end: datetime,
+        scopes: Iterable[tuple[str, str, int]],
+    ) -> dict[tuple[str, str, int], int]:
+        """Count distinct official journey-points with any eligible passenger report."""
+        requested = tuple(dict.fromkeys(scopes))
+        if not requested:
+            return {}
+        if len(requested) > 100:
+            raise ValueError("Passenger participation counts are limited to 100 scopes")
+        if any(
+            not route_id or not stop_id or direction_id not in (0, 1)
+            for route_id, stop_id, direction_id in requested
+        ):
+            raise ValueError("Participation scopes require route, stop, and GTFS direction")
+        route_ids = tuple(sorted({scope[0] for scope in requested}))
+        stop_ids = tuple(sorted({scope[1] for scope in requested}))
+        direction_ids = tuple(sorted({scope[2] for scope in requested}))
+        route_placeholders = ",".join("?" for _ in route_ids)
+        stop_placeholders = ",".join("?" for _ in stop_ids)
+        direction_placeholders = ",".join("?" for _ in direction_ids)
+        requested_set = set(requested)
+        counts = {scope: 0 for scope in requested}
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT route_id, stop_id, direction_id,
+                       COUNT(DISTINCT journey_point_id)
+                FROM reports
+                WHERE occurred_at >= ? AND occurred_at < ?
+                  AND superseded_at IS NULL
+                  AND eligibility_strength IN ('eligible', 'strong')
+                  AND route_id IN ({route_placeholders})
+                  AND stop_id IN ({stop_placeholders})
+                  AND direction_id IN ({direction_placeholders})
+                GROUP BY route_id, stop_id, direction_id
+                """,
+                (
+                    _iso(start),
+                    _iso(end),
+                    *route_ids,
+                    *stop_ids,
+                    *direction_ids,
+                ),
+            ).fetchall()
+        for row in rows:
+            scope = (row[0], row[1], row[2])
+            if scope in requested_set:
+                counts[scope] = row[3]
+        return counts
+
     def confirm(
         self,
         report_id: str,

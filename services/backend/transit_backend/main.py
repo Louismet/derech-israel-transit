@@ -42,7 +42,11 @@ from .google_places import (
     PlaceSearchError,
     PlaceSearchRateLimitError,
 )
-from .issue_patterns import aggregate_area_patterns, aggregate_issue_patterns
+from .issue_patterns import (
+    aggregate_area_patterns,
+    aggregate_issue_patterns,
+    attach_participation_measurements,
+)
 from .live_overlay import apply_siri_overlay, strip_siri_match_fields
 from .models import (
     ActivePassengerReportResponse,
@@ -1343,6 +1347,32 @@ def accountability_issues(
         if store
         else ()
     )
+    patterns = aggregate_issue_patterns(evidence)[:limit]
+    scopes = tuple(
+        dict.fromkeys(
+            (item.route_id, item.stop_id, item.direction_id)
+            for item in patterns
+            if item.direction_id in (0, 1)
+        )
+    )
+    participating_counts = (
+        store.participating_stop_call_counts(start, end, scopes)
+        if store and scopes
+        else {}
+    )
+    scheduled_counts = None
+    if scopes and settings.schedule_index_enabled:
+        try:
+            scheduled_counts = ScheduleIndex(
+                settings.gtfs_data_dir / INDEX_FILE
+            ).scheduled_stop_call_counts(start, end, scopes)
+        except ScheduleIndexError:
+            LOGGER.warning("issue_pattern_stop_call_denominator_unavailable")
+    patterns = attach_participation_measurements(
+        patterns,
+        scheduled_counts,
+        participating_counts,
+    )
     return {
         "generatedAt": end,
         "periodLabel": f"{days} הימים האחרונים",
@@ -1350,7 +1380,8 @@ def accountability_issues(
         "directionId": direction_id,
         "available": store is not None,
         "measurementNote": (
-            "דפוס מאומת דורש אירועים נפרדים עם לפחות שני אישורים עצמאיים לכל אירוע"
+            "דפוס מאומת דורש אירועים נפרדים עם לפחות שני אישורים עצמאיים לכל אירוע. "
+            "אחוז אירוע מתפרסם רק מתוך קריאות תחנה שבהן נוסעים השתתפו, ולעולם אינו מוצג כשיעור כשל של השירות."
         ),
         "patterns": [
             {
@@ -1373,8 +1404,16 @@ def accountability_issues(
                 "measurementStatus": item.measurement_status,
                 "directionId": item.direction_id,
                 "directionLabel": item.direction_label,
+                "scheduledStopCalls": item.scheduled_stop_calls,
+                "scheduledStopCallsSource": item.scheduled_stop_calls_source,
+                "participatingStopCalls": item.participating_stop_calls,
+                "participationCoveragePercent": item.participation_coverage_percent,
+                "corroboratedIncidentPercentOfParticipatingCalls": (
+                    item.corroborated_incident_percent_of_participating_calls
+                ),
+                "rateMeasurementStatus": item.rate_measurement_status,
             }
-            for item in aggregate_issue_patterns(evidence)[:limit]
+            for item in patterns
         ],
         "areas": [
             {
