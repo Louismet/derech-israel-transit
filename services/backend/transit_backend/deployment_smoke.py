@@ -14,7 +14,7 @@ import httpx
 from .release_readiness import configure_utf8_console
 
 TransitProbeMode = Literal["bus", "rail"]
-SMOKE_VERSION = "production-siri-v2"
+SMOKE_VERSION = "production-siri-v3"
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,7 @@ class DeploymentSmokeReceipt:
     expires_at: datetime
     evidence_ref: str
     gtfs_sha256: str
+    trip_id_map_sha256: str
     siri_checked_at: datetime
     probe_count: int
     live_mode_counts: dict[str, int]
@@ -52,6 +53,7 @@ class DeploymentSmokeReceipt:
             "details": {
                 "smokeVersion": SMOKE_VERSION,
                 "gtfsSha256": self.gtfs_sha256,
+                "tripIdMapSha256": self.trip_id_map_sha256,
                 "siriCheckedAt": self.siri_checked_at.isoformat(),
                 "probeCount": self.probe_count,
                 "liveModeCounts": self.live_mode_counts,
@@ -92,7 +94,7 @@ def run_production_siri_smoke(
         health = _get_json(client, "/v1/health")
         _validate_health(health, now=instant)
         gtfs = _get_json(client, "/v1/meta/feeds/gtfs")
-        gtfs_sha256 = _validate_gtfs(gtfs, now=instant)
+        gtfs_sha256, trip_id_map_sha256 = _validate_gtfs(gtfs, now=instant)
         capabilities = _get_json(client, "/v1/meta/capabilities")
         _validate_capabilities(capabilities)
         nearby_payloads = [
@@ -125,6 +127,7 @@ def run_production_siri_smoke(
             "version": SMOKE_VERSION,
             "verifiedAt": instant.isoformat(),
             "gtfsSha256": gtfs_sha256,
+            "tripIdMapSha256": trip_id_map_sha256,
             "siriCheckedAt": siri_checked_at.isoformat(),
             "liveModeCounts": counts,
             "liveRefs": sorted(live_refs),
@@ -139,6 +142,7 @@ def run_production_siri_smoke(
         expires_at=instant + timedelta(days=7),
         evidence_ref=f"smoke/siri/{reference_time}-{digest}",
         gtfs_sha256=gtfs_sha256,
+        trip_id_map_sha256=trip_id_map_sha256,
         siri_checked_at=siri_checked_at,
         probe_count=len(probes),
         live_mode_counts=counts,
@@ -297,13 +301,15 @@ def _validate_health(payload: object, *, now: datetime) -> None:
         )
 
 
-def _validate_gtfs(payload: object, *, now: datetime) -> str:
+def _validate_gtfs(payload: object, *, now: datetime) -> tuple[str, str]:
     if not isinstance(payload, dict):
         raise _contract_error()
     fetched_at = _parse_timestamp(payload.get("fetchedAt"))
     sha256 = payload.get("sha256")
     counts = ("agencies", "routes", "stops", "trips", "stopTimes")
     route_types = payload.get("routeTypes")
+    trip_id_map_fetched_at = _parse_timestamp(payload.get("tripIdMapFetchedAt"))
+    trip_id_map_sha256 = payload.get("tripIdMapSha256")
     valid = (
         payload.get("available") is True
         and isinstance(sha256, str)
@@ -312,13 +318,20 @@ def _validate_gtfs(payload: object, *, now: datetime) -> str:
         and isinstance(route_types, dict)
         and all(_is_positive_int(route_types.get(mode)) for mode in ("0", "2", "3"))
         and _fresh(fetched_at, now=now, maximum_age_seconds=72 * 3600)
+        and payload.get("tripIdMapAvailable") is True
+        and isinstance(trip_id_map_sha256, str)
+        and bool(re.fullmatch(r"[0-9a-f]{64}", trip_id_map_sha256))
+        and _is_positive_int(payload.get("tripIdMapRecords"))
+        and _is_positive_int(payload.get("siriTripMappings"))
+        and payload.get("tripIdMapIndexed") is True
+        and _fresh(trip_id_map_fetched_at, now=now, maximum_age_seconds=72 * 3600)
     )
     if not valid:
         raise DeploymentSmokeError(
             "gtfs_not_current",
             "גרסת GTFS הארצית חסרה, ישנה או אינה כוללת אוטובוס, רכבת ורכבת קלה.",
         )
-    return sha256
+    return sha256, trip_id_map_sha256
 
 
 def _validate_capabilities(payload: object) -> None:

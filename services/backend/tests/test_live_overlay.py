@@ -6,9 +6,16 @@ from transit_backend.siri import SiriLiveResult, SiriStopVisit
 NOW = datetime.fromisoformat("2026-08-07T12:00:00+03:00")
 
 
-def _arrival(*, line="18", minutes=5, trip_ref="trip-18"):
+def _arrival(
+    *,
+    line="18",
+    minutes=5,
+    trip_ref="trip-18",
+    siri_ref=None,
+    match_policy=None,
+):
     scheduled = NOW + timedelta(minutes=minutes)
-    return {
+    arrival = {
         "id": f"jp-{minutes}",
         "journeyPointId": f"jp-{minutes}",
         "tripRef": trip_ref,
@@ -23,6 +30,11 @@ def _arrival(*, line="18", minutes=5, trip_ref="trip-18"):
         "sourceLabel": "לוח זמנים רשמי — אין אות חי",
         "crowding": "unknown",
     }
+    if siri_ref is not None:
+        arrival["siriJourneyRef"] = siri_ref
+    if match_policy is not None:
+        arrival["siriMatchPolicy"] = match_policy
+    return arrival
 
 
 def _visit(*, line="18", minutes=7, aimed=5, trip_ref="trip-18", age=20):
@@ -81,6 +93,46 @@ def test_exact_trip_reference_can_match_when_public_line_label_differs() -> None
         now=NOW,
     )
     assert result[0]["arrivals"][0]["status"] == "live"
+
+
+def test_official_trip_mapping_requires_the_exact_siri_journey() -> None:
+    arrival = _arrival(
+        line="18",
+        trip_ref="gtfs-trip",
+        siri_ref="7001",
+        match_policy="exact",
+    )
+    wrong = apply_siri_overlay(
+        [{"id": "p", "arrivals": [arrival]}],
+        {"p": "100"},
+        _live(visits=[_visit(line="18", trip_ref="7002")]),
+        now=NOW,
+    )
+    assert wrong[0]["arrivals"][0]["status"] == "scheduled_only"
+    assert "siriJourneyRef" not in wrong[0]["arrivals"][0]
+
+    exact = apply_siri_overlay(
+        [{"id": "p", "arrivals": [arrival]}],
+        {"p": "100"},
+        _live(visits=[_visit(line="different", trip_ref="7001")]),
+        now=NOW,
+    )
+    assert exact[0]["arrivals"][0]["status"] == "live"
+    assert exact[0]["arrivals"][0]["confidence"] >= 0.9
+
+
+def test_ambiguous_official_trip_mapping_fails_closed() -> None:
+    result = apply_siri_overlay(
+        [{
+            "id": "p",
+            "arrivals": [_arrival(match_policy="exact_unresolved")],
+        }],
+        {"p": "100"},
+        _live(visits=[_visit()]),
+        now=NOW,
+    )
+    assert result[0]["arrivals"][0]["status"] == "scheduled_only"
+    assert "siriMatchPolicy" not in result[0]["arrivals"][0]
 
 
 def test_stale_mismatched_or_far_observations_never_become_live() -> None:

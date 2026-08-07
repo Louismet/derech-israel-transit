@@ -13,9 +13,14 @@ from urllib.parse import urlparse
 from cryptography.fernet import Fernet
 
 from .config import Settings
-from .feed_sync import CURRENT_ARCHIVE
+from .feed_sync import (
+    CURRENT_ARCHIVE,
+    TRIP_ID_ARCHIVE,
+    TRIP_ID_METADATA_FILE,
+    read_trip_id_metadata,
+)
 from .gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
-from .schedule_index import INDEX_FILE, INDEX_METADATA_FILE
+from .schedule_index import INDEX_FILE, INDEX_METADATA_FILE, read_schedule_index_metadata
 
 CheckStatus = Literal["pass", "fail", "manual"]
 
@@ -154,6 +159,8 @@ def evaluate_beta_readiness(
 
     data_artifacts = (
         settings.gtfs_data_dir / CURRENT_ARCHIVE,
+        settings.gtfs_data_dir / TRIP_ID_ARCHIVE,
+        settings.gtfs_data_dir / TRIP_ID_METADATA_FILE,
         settings.gtfs_data_dir / OTP_ARCHIVE,
         settings.gtfs_data_dir / REPORT_FILE,
         settings.gtfs_data_dir / INDEX_FILE,
@@ -162,9 +169,10 @@ def evaluate_beta_readiness(
     _check(
         checks,
         code="national_data_artifacts",
-        passed=all(_nonempty_file(path) for path in data_artifacts),
-        title="קובצי GTFS והאינדקס הארצי מוכנים",
-        action="הריצו sync, normalize ו-build-schedule-index על נתוני המשרד העדכניים.",
+        passed=all(_nonempty_file(path) for path in data_artifacts)
+        and _trip_id_index_ready(settings.gtfs_data_dir),
+        title="קובצי GTFS, מיפוי SIRI והאינדקס הארצי מוכנים",
+        action="הריצו sync, normalize ו-build-schedule-index על נתוני המשרד העדכניים, כולל TripIdToDate.",
     )
     _check(
         checks,
@@ -281,6 +289,25 @@ def evaluate_beta_readiness(
         profile="hebrew-beta",
         generated_at=instant,
         checks=tuple(checks),
+    )
+
+
+def _trip_id_index_ready(data_dir: Path) -> bool:
+    trip_id_metadata = read_trip_id_metadata(data_dir)
+    index_metadata = read_schedule_index_metadata(data_dir)
+    trip_id_sha = trip_id_metadata.get("sha256")
+    records = trip_id_metadata.get("records")
+    mappings = index_metadata.get("siriTripMappings")
+    return bool(
+        isinstance(trip_id_sha, str)
+        and re.fullmatch(r"[0-9a-f]{64}", trip_id_sha)
+        and isinstance(records, int)
+        and not isinstance(records, bool)
+        and records > 0
+        and isinstance(mappings, int)
+        and not isinstance(mappings, bool)
+        and mappings > 0
+        and index_metadata.get("tripIdSourceSha256") == trip_id_sha
     )
 
 

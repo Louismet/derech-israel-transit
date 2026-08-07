@@ -18,7 +18,12 @@ from transit_backend.device_integrity import (
     IosAppAttestRegistrationReceipt,
     report_submission_body_hash,
 )
-from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE
+from transit_backend.feed_sync import (
+    CURRENT_ARCHIVE,
+    METADATA_FILE,
+    TRIP_ID_ARCHIVE,
+    TRIP_ID_METADATA_FILE,
+)
 from transit_backend.google_places import PlaceSearchError, PlaceSearchRateLimitError
 from transit_backend.main import app
 from transit_backend.models import (
@@ -35,7 +40,7 @@ from transit_backend.report_store import (
     ReportIssueEvidence,
     ReportStore,
 )
-from transit_backend.schedule_index import INDEX_FILE, JourneyPointContext
+from transit_backend.schedule_index import INDEX_FILE, INDEX_METADATA_FILE, JourneyPointContext
 from transit_backend.siri import SiriLiveResult, SiriStopVisit
 
 client = TestClient(app)
@@ -302,6 +307,12 @@ def test_gtfs_feed_status_discloses_version_without_local_path(tmp_path, monkeyp
         "trips": None,
         "stopTimes": None,
         "routeTypes": {},
+        "tripIdMapAvailable": False,
+        "tripIdMapFetchedAt": None,
+        "tripIdMapSha256": None,
+        "tripIdMapRecords": None,
+        "siriTripMappings": None,
+        "tripIdMapIndexed": False,
     }
 
     (tmp_path / CURRENT_ARCHIVE).write_bytes(b"validated elsewhere")
@@ -324,11 +335,37 @@ def test_gtfs_feed_status_discloses_version_without_local_path(tmp_path, monkeyp
         ),
         encoding="utf-8",
     )
+    trip_id_sha = "b" * 64
+    (tmp_path / TRIP_ID_ARCHIVE).write_bytes(b"validated elsewhere")
+    (tmp_path / TRIP_ID_METADATA_FILE).write_text(
+        json.dumps(
+            {
+                "fetched_at": "2026-08-06T20:09:59+00:00",
+                "sha256": trip_id_sha,
+                "size_bytes": 120,
+                "records": 1212050,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / INDEX_FILE).write_bytes(b"validated elsewhere")
+    (tmp_path / INDEX_METADATA_FILE).write_text(
+        json.dumps(
+            {
+                "siriTripMappings": 1212050,
+                "tripIdSourceSha256": trip_id_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
 
     status = client.get("/v1/meta/feeds/gtfs").json()
     assert status["available"] is True
     assert status["routes"] == 7184
     assert status["routeTypes"]["2"] == 987
+    assert status["tripIdMapRecords"] == 1212050
+    assert status["siriTripMappings"] == 1212050
+    assert status["tripIdMapIndexed"] is True
     assert "path" not in status
 
 

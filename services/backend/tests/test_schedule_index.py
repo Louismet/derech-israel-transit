@@ -15,6 +15,7 @@ from transit_backend.schedule_index import (
     _select_diverse_stops,
     _service_windows,
     build_schedule_index,
+    read_schedule_index_metadata,
 )
 from transit_backend.sqlite_runtime import sqlite_connection
 
@@ -66,19 +67,37 @@ def _write_source(path):
             archive.writestr(name, content)
 
 
+def _write_trip_ids(path, *trip_ids: str):
+    rows = "".join(
+        f"bus,101,1,#,01/08/2026 00:00:00,31/08/2026 00:00:00,{trip_id},2,08:05,\n"
+        for trip_id in trip_ids
+    )
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "TripIdToDate.txt",
+            "LineDetailRecordId,OfficeLineId,Direction,LineAlternative,FromDate,ToDate,TripId,DayInWeek,DepartureTime\n"
+            + rows,
+        )
+
+
 def test_builds_and_queries_real_nearby_schedules(tmp_path):
     source = tmp_path / "official.zip"
     _write_source(source)
+    trip_ids = tmp_path / "TripIdToDate.zip"
+    _write_trip_ids(trip_ids, "7001")
     original = source.read_bytes()
 
-    result = build_schedule_index(source, tmp_path)
+    result = build_schedule_index(source, tmp_path, trip_ids)
 
     assert source.read_bytes() == original
     assert result.stops == 3
     assert result.trips == 4
     assert result.stopTimes == 5
+    assert result.siriTripMappings == 1
+    assert result.tripIdSourceSha256
     metadata = json.loads((tmp_path / INDEX_METADATA_FILE).read_text(encoding="utf-8"))
     assert metadata["sourceSha256"] == result.sourceSha256
+    assert read_schedule_index_metadata(tmp_path) == metadata
 
     index = ScheduleIndex(result.path)
     points = index.nearby(
@@ -93,6 +112,8 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
     assert points[0]["modes"] == ["bus", "light_rail"]
     assert points[0]["arrivals"][0]["line"] == "18"
     assert points[0]["arrivals"][0]["tripRef"] == "bus-trip"
+    assert points[0]["arrivals"][0]["siriJourneyRef"] == "7001"
+    assert points[0]["arrivals"][0]["siriMatchPolicy"] == "exact"
     assert points[0]["arrivals"][0]["routeId"] == "bus"
     assert points[0]["arrivals"][0]["minutes"] == 5
     assert points[0]["arrivals"][0]["platform"] == "2"
@@ -174,11 +195,21 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
     }
     assert detail["arrival"]["journeyPointId"] == "jp:2026-08-10:bus-trip:1"
     assert detail["arrival"]["tripRef"] == "bus-trip"
+    assert detail["arrival"]["siriJourneyRef"] == "7001"
+    assert index.siri_journey_ref(detail["arrival"]["journeyPointId"]) == "7001"
     assert detail["arrival"]["routeId"] == "bus"
     assert detail["arrival"]["minutes"] == 0
     assert detail["arrival"]["platform"] == "2"
     assert index.journey_point_context("jp:2026-08-17:bus-trip:1") is None
     assert index.journey_point_detail("jp:2026-08-17:bus-trip:1") is None
+
+
+def test_schedule_index_metadata_fails_closed_when_missing_or_invalid(tmp_path):
+    assert read_schedule_index_metadata(tmp_path) == {}
+    (tmp_path / "schedule-index.sqlite3").write_bytes(b"index")
+    assert read_schedule_index_metadata(tmp_path) == {}
+    (tmp_path / INDEX_METADATA_FILE).write_text("not-json", encoding="utf-8")
+    assert read_schedule_index_metadata(tmp_path) == {}
 
 
 def test_overnight_service_exceptions_and_arrival_lookup(tmp_path):
@@ -262,6 +293,25 @@ def test_monitoring_refs_require_an_available_index(tmp_path):
             date(2026, 8, 10),
             datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
         )
+
+
+def test_ambiguous_trip_id_mapping_is_marked_unresolved(tmp_path):
+    source = tmp_path / "official.zip"
+    trip_ids = tmp_path / "TripIdToDate.zip"
+    _write_source(source)
+    _write_trip_ids(trip_ids, "7001", "7002")
+    index = ScheduleIndex(build_schedule_index(source, tmp_path, trip_ids).path)
+
+    point = index.nearby(
+        31.7800,
+        35.2200,
+        300,
+        at=datetime.fromisoformat("2026-08-10T08:00:00+03:00"),
+    )[0]
+    arrival = point["arrivals"][0]
+    assert arrival["siriMatchPolicy"] == "exact_unresolved"
+    assert "siriJourneyRef" not in arrival
+    assert index.siri_journey_ref(arrival["journeyPointId"]) is None
 
     legacy = tmp_path / "legacy.sqlite3"
     with sqlite_connection(legacy):

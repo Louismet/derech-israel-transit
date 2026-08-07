@@ -6,7 +6,15 @@ import zipfile
 import httpx
 import pytest
 
-from transit_backend.feed_sync import CURRENT_ARCHIVE, METADATA_FILE, sync_gtfs
+from transit_backend.feed_sync import (
+    CURRENT_ARCHIVE,
+    METADATA_FILE,
+    TRIP_ID_ARCHIVE,
+    TRIP_ID_METADATA_FILE,
+    inspect_trip_id_map,
+    sync_gtfs,
+    sync_trip_id_map,
+)
 
 
 def _gtfs_bytes() -> bytes:
@@ -21,6 +29,17 @@ def _gtfs_bytes() -> bytes:
     with zipfile.ZipFile(buffer, "w") as archive:
         for name, content in files.items():
             archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def _trip_id_bytes(*, departure="08:05") -> bytes:
+    buffer = io.BytesIO()
+    content = (
+        "LineDetailRecordId,OfficeLineId,Direction,LineAlternative,FromDate,ToDate,TripId,DayInWeek,DepartureTime\n"
+        f"r1,101,1,#,01/08/2026 00:00:00,31/08/2026 00:00:00,7001,2,{departure},\n"
+    )
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("TripIdToDate.txt", content)
     return buffer.getvalue()
 
 
@@ -119,3 +138,51 @@ def test_304_without_local_artifact_is_rejected(tmp_path):
 
     with pytest.raises(RuntimeError, match="local artifact is missing"):
         asyncio.run(run_sync())
+
+
+def test_syncs_and_conditionally_reuses_official_trip_id_map(tmp_path):
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) == 2:
+            return httpx.Response(304)
+        return httpx.Response(200, content=_trip_id_bytes(), headers={"etag": '"trips-v1"'})
+
+    async def run_syncs():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            first = await sync_trip_id_map(
+                "https://example.test/TripIdToDate.zip", tmp_path, client=client
+            )
+            second = await sync_trip_id_map(
+                "https://example.test/TripIdToDate.zip", tmp_path, client=client
+            )
+            return first, second
+
+    first, second = asyncio.run(run_syncs())
+    assert first.path.name == TRIP_ID_ARCHIVE
+    assert first.records == 1
+    assert first.changed is True
+    assert second.changed is False
+    assert requests[1].headers["if-none-match"] == '"trips-v1"'
+    metadata = json.loads((tmp_path / TRIP_ID_METADATA_FILE).read_text(encoding="utf-8"))
+    assert metadata["records"] == 1
+
+
+def test_invalid_trip_id_map_never_replaces_current_artifact(tmp_path):
+    current = tmp_path / TRIP_ID_ARCHIVE
+    current.write_bytes(_trip_id_bytes())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(200, content=_trip_id_bytes(departure="49:00"))
+
+    async def run_sync():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await sync_trip_id_map(
+                "https://example.test/TripIdToDate.zip", tmp_path, client=client
+            )
+
+    with pytest.raises(ValueError, match="invalid row"):
+        asyncio.run(run_sync())
+    assert inspect_trip_id_map(current) == 1

@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     mot_gtfs_url: str = (
         "https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip"
     )
+    mot_trip_id_url: str = "https://gtfs.mot.gov.il/gtfsfiles/TripIdToDate.zip"
     gtfs_data_dir: Path = DEFAULT_DATA_DIR
     osm_pbf_url: str = (
         "https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf"

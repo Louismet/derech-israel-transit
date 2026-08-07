@@ -20,6 +20,7 @@ from transit_backend.release_readiness import evaluate_beta_readiness
 NOW = datetime(2026, 8, 7, 9, tzinfo=UTC)
 BASE_URL = "https://api.derech.example"
 GTFS_SHA = "a" * 64
+TRIP_ID_SHA = "b" * 64
 
 
 def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
@@ -38,6 +39,7 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
     )
 
     assert receipt.gtfs_sha256 == GTFS_SHA
+    assert receipt.trip_id_map_sha256 == TRIP_ID_SHA
     assert receipt.live_mode_counts == {"bus": 1, "rail": 1}
     assert receipt.probe_count == len(DEFAULT_PROBES)
     assert receipt.expires_at == NOW + timedelta(days=7)
@@ -93,6 +95,7 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
         ("/v1/meta/feeds/gtfs", {"sha256": "short"}, "gtfs_not_current"),
         ("/v1/meta/feeds/gtfs", {"routes": True}, "gtfs_not_current"),
         ("/v1/meta/feeds/gtfs", {"routeTypes": {"2": 1, "3": 1}}, "gtfs_not_current"),
+        ("/v1/meta/feeds/gtfs", {"tripIdMapIndexed": False}, "gtfs_not_current"),
         ("/v1/meta/capabilities", [], "capabilities_failed"),
         ("/v1/meta/feeds/siri", {"health": "outage"}, "siri_health_failed"),
         ("/v1/meta/feeds/siri", {"rawRetentionDays": True}, "siri_health_failed"),
@@ -331,6 +334,12 @@ def _response_for(request: httpx.Request) -> httpx.Response:
                 "trips": 300000,
                 "stopTimes": 11000000,
                 "routeTypes": {"0": 20, "2": 900, "3": 6000},
+                "tripIdMapAvailable": True,
+                "tripIdMapFetchedAt": (NOW - timedelta(hours=2)).isoformat(),
+                "tripIdMapSha256": TRIP_ID_SHA,
+                "tripIdMapRecords": 1200000,
+                "siriTripMappings": 1200000,
+                "tripIdMapIndexed": True,
             },
         )
     if path == "/v1/meta/capabilities":
@@ -420,6 +429,7 @@ def _receipt() -> DeploymentSmokeReceipt:
         expires_at=NOW + timedelta(days=7),
         evidence_ref="smoke/siri/test-receipt",
         gtfs_sha256=GTFS_SHA,
+        trip_id_map_sha256=TRIP_ID_SHA,
         siri_checked_at=NOW,
         probe_count=4,
         live_mode_counts={"bus": 1, "rail": 1},

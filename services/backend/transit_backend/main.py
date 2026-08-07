@@ -21,7 +21,7 @@ from .device_integrity import (
     report_confirmation_body_hash,
     report_submission_body_hash,
 )
-from .feed_sync import CURRENT_ARCHIVE, read_gtfs_metadata
+from .feed_sync import CURRENT_ARCHIVE, read_gtfs_metadata, read_trip_id_metadata
 from .fixtures import (
     capabilities,
     navigation_plan,
@@ -85,6 +85,7 @@ from .schedule_index import (
     ScheduleIndex,
     ScheduleIndexError,
     distance_meters,
+    read_schedule_index_metadata,
 )
 from .siri import SiriClient, SiriGateway, SiriLiveResult
 from .siri_store import SiriAuditStore
@@ -261,6 +262,18 @@ def gtfs_feed_status() -> GtfsFeedStatus:
     if not metadata:
         return GtfsFeedStatus(available=False)
     summary = metadata["summary"]
+    trip_id_metadata = read_trip_id_metadata(settings.gtfs_data_dir)
+    index_metadata = read_schedule_index_metadata(settings.gtfs_data_dir)
+    trip_id_sha = trip_id_metadata.get("sha256")
+    siri_trip_mappings = index_metadata.get("siriTripMappings")
+    trip_id_map_indexed = bool(
+        isinstance(trip_id_sha, str)
+        and trip_id_sha
+        and index_metadata.get("tripIdSourceSha256") == trip_id_sha
+        and isinstance(siri_trip_mappings, int)
+        and not isinstance(siri_trip_mappings, bool)
+        and siri_trip_mappings > 0
+    )
     return GtfsFeedStatus(
         available=True,
         fetchedAt=metadata["fetched_at"],
@@ -273,6 +286,12 @@ def gtfs_feed_status() -> GtfsFeedStatus:
         trips=summary["trips"],
         stopTimes=summary["stop_times"],
         routeTypes=summary["route_types"],
+        tripIdMapAvailable=bool(trip_id_metadata),
+        tripIdMapFetchedAt=trip_id_metadata.get("fetched_at"),
+        tripIdMapSha256=trip_id_sha,
+        tripIdMapRecords=trip_id_metadata.get("records"),
+        siriTripMappings=siri_trip_mappings,
+        tripIdMapIndexed=trip_id_map_indexed,
     )
 
 

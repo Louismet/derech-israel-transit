@@ -16,7 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .config import get_settings
-from .feed_sync import CURRENT_ARCHIVE
+from .feed_sync import CURRENT_ARCHIVE, TRIP_ID_ARCHIVE, TRIP_ID_FILENAME
 from .sqlite_runtime import sqlite_connection
 
 INDEX_FILE = "schedule-index.sqlite3"
@@ -48,6 +48,8 @@ class ScheduleIndexBuild:
     stops: int
     trips: int
     stopTimes: int
+    siriTripMappings: int = 0
+    tripIdSourceSha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,9 @@ class JourneyPointContext:
     headsign: str | None = None
     stop_description: str | None = None
     location_type: int = 0
+    direction_id: int = 0
+    route_type: int | None = None
+    trip_start_seconds: int | None = None
 
 
 @dataclass(frozen=True)
@@ -89,10 +94,15 @@ class ScheduledJourneyOccurrence:
     scheduled_at: datetime
 
 
-def build_schedule_index(source: str | Path, output_dir: str | Path) -> ScheduleIndexBuild:
+def build_schedule_index(
+    source: str | Path,
+    output_dir: str | Path,
+    trip_id_source: str | Path | None = None,
+) -> ScheduleIndexBuild:
     source_path = Path(source)
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
+    trip_id_path = Path(trip_id_source) if trip_id_source else directory / TRIP_ID_ARCHIVE
     output_path = directory / INDEX_FILE
     partial_path = directory / f"{INDEX_FILE}.part"
     partial_path.unlink(missing_ok=True)
@@ -106,11 +116,17 @@ def build_schedule_index(source: str | Path, output_dir: str | Path) -> Schedule
             _prepare_database(connection)
             counts = _import_archive(connection, archive)
             source_sha = _sha256(source_path)
+            trip_id_sha: str | None = None
+            trip_id_count = 0
+            if trip_id_path.exists():
+                with zipfile.ZipFile(trip_id_path) as trip_id_archive:
+                    trip_id_count = _import_trip_id_archive(connection, trip_id_archive)
+                trip_id_sha = _sha256(trip_id_path)
             built_at = datetime.now(UTC).isoformat()
-            connection.execute(
-                "INSERT INTO metadata(key, value) VALUES (?, ?), (?, ?)",
-                ("source_sha256", source_sha, "built_at", built_at),
-            )
+            metadata = [("source_sha256", source_sha), ("built_at", built_at)]
+            if trip_id_sha:
+                metadata.append(("trip_id_source_sha256", trip_id_sha))
+            connection.executemany("INSERT INTO metadata(key, value) VALUES (?, ?)", metadata)
             connection.commit()
             connection.execute("PRAGMA optimize")
             connection.close()
@@ -125,6 +141,8 @@ def build_schedule_index(source: str | Path, output_dir: str | Path) -> Schedule
             stops=counts["stops"],
             trips=counts["trips"],
             stopTimes=counts["stop_times"],
+            siriTripMappings=trip_id_count,
+            tripIdSourceSha256=trip_id_sha,
         )
         _write_json(directory / INDEX_METADATA_FILE, asdict(result))
         return result
@@ -175,6 +193,16 @@ def _prepare_database(connection: sqlite3.Connection) -> None:
         ) WITHOUT ROWID;
         CREATE TABLE stop_modes(
           stop_id TEXT NOT NULL, mode TEXT NOT NULL, PRIMARY KEY(stop_id, mode)
+        ) WITHOUT ROWID;
+        CREATE TABLE siri_trip_mappings(
+          route_id TEXT NOT NULL, direction INTEGER NOT NULL,
+          from_date INTEGER NOT NULL, to_date INTEGER NOT NULL,
+          day_in_week INTEGER NOT NULL, departure_seconds INTEGER NOT NULL,
+          siri_trip_id TEXT NOT NULL,
+          PRIMARY KEY(
+            route_id, direction, from_date, to_date, day_in_week,
+            departure_seconds, siri_trip_id
+          )
         ) WITHOUT ROWID;
         """
     )
@@ -312,6 +340,58 @@ def _import_archive(connection: sqlite3.Connection, archive: zipfile.ZipFile) ->
         """
     )
     return {"stops": stop_count, "trips": len(trip_rows), "stop_times": stop_time_count}
+
+
+def _import_trip_id_archive(
+    connection: sqlite3.Connection,
+    archive: zipfile.ZipFile,
+) -> int:
+    member = next(
+        (name for name in archive.namelist() if Path(name).name == TRIP_ID_FILENAME),
+        None,
+    )
+    if member is None:
+        raise ScheduleIndexError(f"Trip ID archive is missing {TRIP_ID_FILENAME}")
+
+    def values() -> Iterator[tuple[Any, ...]]:
+        for row in _rows(archive, member):
+            try:
+                route_id = row["LineDetailRecordId"].strip()
+                direction = int(row["Direction"])
+                from_date = _parse_trip_id_date(row["FromDate"])
+                to_date = _parse_trip_id_date(row["ToDate"])
+                day_in_week = int(row["DayInWeek"])
+                siri_trip_id = row["TripId"].strip()
+                if (
+                    not route_id
+                    or not siri_trip_id
+                    or direction not in {1, 2, 3}
+                    or day_in_week not in range(1, 8)
+                    or to_date < from_date
+                ):
+                    raise ValueError("Invalid TripIdToDate values")
+                yield (
+                    route_id,
+                    direction,
+                    from_date,
+                    to_date,
+                    day_in_week,
+                    _parse_trip_id_time(row["DepartureTime"]),
+                    siri_trip_id,
+                )
+            except (KeyError, TypeError, ValueError) as error:
+                raise ScheduleIndexError("Trip ID archive contains an invalid mapping") from error
+
+    _insert_batches(
+        connection,
+        "INSERT OR IGNORE INTO siri_trip_mappings VALUES (?, ?, ?, ?, ?, ?, ?)",
+        values(),
+    )
+    connection.execute(
+        "CREATE INDEX siri_trip_lookup_idx ON siri_trip_mappings("
+        "route_id, direction, day_in_week, departure_seconds, from_date, to_date)"
+    )
+    return connection.execute("SELECT COUNT(*) FROM siri_trip_mappings").fetchone()[0]
 
 
 def _rows(archive: zipfile.ZipFile, filename: str) -> Iterator[dict[str, str]]:
@@ -565,12 +645,14 @@ class ScheduleIndex:
                        s.latitude, s.longitude, s.name AS stop_name,
                        s.description AS stop_description, s.location_type,
                        r.route_id, r.short_name, r.long_name, r.route_type,
-                       a.agency_id, a.name AS agency_name, t.headsign
+                       a.agency_id, a.name AS agency_name, t.headsign,
+                       t.direction_id, ts.departure_seconds AS trip_start_seconds
                 FROM stop_times st
                 JOIN stops s ON s.stop_id = st.stop_id
                 JOIN trips t ON t.trip_id = st.trip_id
                 JOIN routes r ON r.route_id = t.route_id
                 JOIN agencies a ON a.agency_id = r.agency_id
+                JOIN trip_starts ts ON ts.trip_id = t.trip_id
                 LEFT JOIN services c ON c.service_id = t.service_id
                 WHERE st.trip_id = ? AND st.stop_sequence = ?
                   AND (
@@ -620,6 +702,9 @@ class ScheduleIndex:
             headsign=row["headsign"],
             stop_description=row["stop_description"],
             location_type=row["location_type"],
+            direction_id=row["direction_id"],
+            route_type=row["route_type"],
+            trip_start_seconds=row["trip_start_seconds"],
         )
 
     def journey_point_detail(
@@ -669,7 +754,30 @@ class ScheduleIndex:
         }
         if platform := _platform_from_description(context.stop_description):
             arrival["platform"] = platform
+        arrival.update(self._siri_match_fields_for_context(context))
         return {"point": point, "arrival": arrival}
+
+    def siri_journey_ref(self, journey_point_id: str) -> str | None:
+        context = self.journey_point_context(journey_point_id)
+        if context is None:
+            return None
+        value = self._siri_match_fields_for_context(context).get("siriJourneyRef")
+        return value if isinstance(value, str) else None
+
+    def _siri_match_fields_for_context(
+        self, context: JourneyPointContext
+    ) -> dict[str, str]:
+        if context.route_id is None or context.trip_start_seconds is None:
+            return {}
+        with self._connect() as connection:
+            return _siri_match_fields(
+                connection,
+                route_id=context.route_id,
+                route_type=context.route_type,
+                direction_id=context.direction_id,
+                service_date=context.service_date,
+                trip_start_seconds=context.trip_start_seconds,
+            )
 
     def journey_occurrences(
         self,
@@ -827,12 +935,14 @@ class ScheduleIndex:
             rows = connection.execute(
                 f"""
                 SELECT st.trip_id, st.stop_sequence, st.departure_seconds, r.route_id,
-                       t.headsign, r.short_name, r.long_name, r.route_type, r.color,
-                       s.description
+                       t.headsign, t.direction_id, r.short_name, r.long_name,
+                       r.route_type, r.color, s.description,
+                       ts.departure_seconds AS trip_start_seconds
                 FROM stop_times st
                 JOIN trips t ON t.trip_id = st.trip_id
                 JOIN routes r ON r.route_id = t.route_id
                 JOIN stops s ON s.stop_id = st.stop_id
+                JOIN trip_starts ts ON ts.trip_id = t.trip_id
                 LEFT JOIN services c ON c.service_id = t.service_id
                 WHERE st.stop_id = ?
                   AND st.departure_seconds BETWEEN ? AND ?
@@ -867,13 +977,27 @@ class ScheduleIndex:
                     seconds=row["departure_seconds"]
                 )
                 if instant <= scheduled <= instant + timedelta(minutes=lookahead_minutes):
-                    results.append(_map_arrival(row, service_date, scheduled, instant))
+                    siri_match = _siri_match_fields(
+                        connection,
+                        route_id=row["route_id"],
+                        route_type=row["route_type"],
+                        direction_id=row["direction_id"],
+                        service_date=service_date,
+                        trip_start_seconds=row["trip_start_seconds"],
+                    )
+                    results.append(
+                        _map_arrival(row, service_date, scheduled, instant, siri_match)
+                    )
         results.sort(key=lambda arrival: arrival["scheduledAt"])
         return results[:limit]
 
 
 def _map_arrival(
-    row: sqlite3.Row, service_date: date, scheduled: datetime, instant: datetime
+    row: sqlite3.Row,
+    service_date: date,
+    scheduled: datetime,
+    instant: datetime,
+    siri_match: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     mode = _mode_for_route_type(row["route_type"])
     line = row["short_name"] or ("רכבת" if mode == "rail" else row["long_name"] or "—")
@@ -898,7 +1022,52 @@ def _map_arrival(
     }
     if platform := _platform_from_description(row["description"]):
         arrival["platform"] = platform
+    arrival.update(siri_match or {})
     return arrival
+
+
+def _siri_match_fields(
+    connection: sqlite3.Connection,
+    *,
+    route_id: str,
+    route_type: int | None,
+    direction_id: int,
+    service_date: date,
+    trip_start_seconds: int,
+) -> dict[str, str]:
+    if route_type is None or _mode_for_route_type(route_type) != "bus":
+        return {}
+    mapping_available = connection.execute(
+        "SELECT 1 FROM siri_trip_mappings LIMIT 1"
+    ).fetchone()
+    if mapping_available is None:
+        return {}
+    date_number = int(service_date.strftime("%Y%m%d"))
+    official_weekday = ((service_date.weekday() + 1) % 7) + 1
+    rows = connection.execute(
+        """
+        SELECT siri_trip_id
+        FROM siri_trip_mappings
+        WHERE route_id = ? AND direction = ? AND day_in_week = ?
+          AND from_date <= ? AND to_date >= ?
+          AND departure_seconds BETWEEN ? AND ?
+        ORDER BY ABS(departure_seconds - ?), siri_trip_id
+        LIMIT 2
+        """,
+        (
+            route_id,
+            int(direction_id) + 1,
+            official_weekday,
+            date_number,
+            date_number,
+            trip_start_seconds - 59,
+            trip_start_seconds + 59,
+            trip_start_seconds,
+        ),
+    ).fetchall()
+    if len(rows) == 1:
+        return {"siriMatchPolicy": "exact", "siriJourneyRef": rows[0]["siri_trip_id"]}
+    return {"siriMatchPolicy": "exact_unresolved"}
 
 
 def _map_route(row: sqlite3.Row) -> dict[str, Any]:
@@ -977,6 +1146,28 @@ def _parse_gtfs_time(value: str) -> int:
     if hours < 0 or minutes not in range(60) or seconds not in range(60):
         raise ScheduleIndexError(f"Invalid GTFS time: {value}")
     return hours * 3600 + minutes * 60 + seconds
+
+
+def _parse_trip_id_date(value: str) -> int:
+    try:
+        date_text, time_text = value.strip().split(" ", 1)
+        day, month, year = (int(part) for part in date_text.split("/"))
+        parsed = date(year, month, day)
+    except (AttributeError, TypeError, ValueError) as error:
+        raise ScheduleIndexError(f"Invalid TripIdToDate date: {value}") from error
+    if time_text != "00:00:00":
+        raise ScheduleIndexError(f"Invalid TripIdToDate date: {value}")
+    return int(parsed.strftime("%Y%m%d"))
+
+
+def _parse_trip_id_time(value: str) -> int:
+    try:
+        hours, minutes = (int(part) for part in value.strip().split(":"))
+    except (AttributeError, TypeError, ValueError) as error:
+        raise ScheduleIndexError(f"Invalid TripIdToDate time: {value}") from error
+    if hours < 0 or hours > 47 or minutes not in range(60):
+        raise ScheduleIndexError(f"Invalid TripIdToDate time: {value}")
+    return hours * 3600 + minutes * 60
 
 
 def _stop_id_from_point(point_id: str) -> str:
@@ -1064,14 +1255,33 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
+def read_schedule_index_metadata(data_dir: str | Path) -> dict[str, Any]:
+    directory = Path(data_dir)
+    if not (directory / INDEX_FILE).exists():
+        return {}
+    metadata_path = directory / INDEX_METADATA_FILE
+    if not metadata_path.exists():
+        return {}
+    try:
+        value = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def main() -> None:  # pragma: no cover - exercised through the installed command
     parser = argparse.ArgumentParser(description="Build the national scheduled-departure index")
     parser.add_argument("--source", type=Path)
+    parser.add_argument("--trip-id-source", type=Path)
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
     settings = get_settings()
     data_dir = args.output_dir or settings.gtfs_data_dir
-    result = build_schedule_index(args.source or data_dir / CURRENT_ARCHIVE, data_dir)
+    result = build_schedule_index(
+        args.source or data_dir / CURRENT_ARCHIVE,
+        data_dir,
+        args.trip_id_source,
+    )
     print(json.dumps(asdict(result), ensure_ascii=False, default=str))
 
 

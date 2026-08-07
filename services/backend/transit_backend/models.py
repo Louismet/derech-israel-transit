@@ -314,6 +314,12 @@ class GtfsFeedStatus(BaseModel):
     trips: int | None = None
     stopTimes: int | None = None
     routeTypes: dict[str, int] = Field(default_factory=dict)
+    tripIdMapAvailable: bool = False
+    tripIdMapFetchedAt: datetime | None = None
+    tripIdMapSha256: str | None = None
+    tripIdMapRecords: int | None = None
+    siriTripMappings: int | None = None
+    tripIdMapIndexed: bool = False
 
 
 class SiriFeedStatus(BaseModel):

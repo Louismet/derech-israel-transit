@@ -27,6 +27,7 @@ def apply_siri_overlay(
                     "outage": "לוח זמנים רשמי — מקור זמן אמת אינו זמין",
                     "unconfigured": "לוח זמנים רשמי — מקור זמן אמת טרם חובר",
                 }.get(live.health, "לוח זמנים רשמי — מקור זמן אמת ישן")
+        _strip_internal_match_fields(overlaid)
         return overlaid
 
     visits_by_ref: dict[str, list[SiriStopVisit]] = {}
@@ -37,9 +38,10 @@ def apply_siri_overlay(
         monitoring_ref = monitoring_refs.get(point["id"])
         available = list(visits_by_ref.get(monitoring_ref or "", []))
         for arrival in sorted(point["arrivals"], key=lambda item: item["scheduledAt"]):
-            visit = _best_match(arrival, available, instant)
-            if visit is None:
+            match = _best_match(arrival, available, instant)
+            if match is None:
                 continue
+            visit, exact_journey_match = match
             available.remove(visit)
             expected = visit.expected_arrival or visit.expected_departure
             recorded_at = visit.recorded_at
@@ -54,23 +56,39 @@ def apply_siri_overlay(
                     "feedHealth": "healthy",
                     "sourceLabel": "SIRI — משרד התחבורה",
                     "observedAt": recorded_at.isoformat(),
-                    "confidence": round(max(0.70, 0.98 - age_seconds / 300), 2),
+                    "confidence": round(
+                        max(
+                            0.90 if exact_journey_match else 0.70,
+                            (0.99 if exact_journey_match else 0.90)
+                            - age_seconds / 300,
+                        ),
+                        2,
+                    ),
                 }
             )
+    _strip_internal_match_fields(overlaid)
     return overlaid
 
 
 def _best_match(
     arrival: dict[str, Any], candidates: list[SiriStopVisit], instant: datetime
-) -> SiriStopVisit | None:
+) -> tuple[SiriStopVisit, bool] | None:
     scheduled = _parse_datetime(arrival["scheduledAt"])
     line = _normalize_line(arrival.get("line"))
-    trip_ref = _normalize_trip_ref(arrival.get("tripRef"))
+    official_trip_ref = _normalize_trip_ref(arrival.get("siriJourneyRef"))
+    fallback_trip_ref = _normalize_trip_ref(arrival.get("tripRef"))
+    match_policy = arrival.get("siriMatchPolicy")
+    if match_policy == "exact_unresolved":
+        return None
+    exact_required = match_policy == "exact" or bool(official_trip_ref)
+    trip_ref = official_trip_ref or fallback_trip_ref
     ranked: list[tuple[int, float, SiriStopVisit]] = []
     for visit in candidates:
         journey_match = bool(
             trip_ref and _normalize_trip_ref(visit.journey_ref) == trip_ref
         )
+        if exact_required and not journey_match:
+            continue
         if not journey_match and _normalize_line(visit.line_ref) != line:
             continue
         if visit.recorded_at is None:
@@ -85,7 +103,17 @@ def _best_match(
         schedule_delta = abs((aimed - scheduled).total_seconds())
         if schedule_delta <= MAX_SCHEDULE_MATCH_SECONDS:
             ranked.append((0 if journey_match else 1, schedule_delta, visit))
-    return min(ranked, key=lambda candidate: candidate[:2])[2] if ranked else None
+    if not ranked:
+        return None
+    best = min(ranked, key=lambda candidate: candidate[:2])
+    return best[2], best[0] == 0
+
+
+def _strip_internal_match_fields(points: list[dict[str, Any]]) -> None:
+    for point in points:
+        for arrival in point.get("arrivals", []):
+            arrival.pop("siriJourneyRef", None)
+            arrival.pop("siriMatchPolicy", None)
 
 
 def _normalize_line(value: object) -> str:

@@ -5,7 +5,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from transit_backend.config import Settings
-from transit_backend.feed_sync import CURRENT_ARCHIVE
+from transit_backend.feed_sync import CURRENT_ARCHIVE, TRIP_ID_ARCHIVE, TRIP_ID_METADATA_FILE
 from transit_backend.gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
 from transit_backend.release_readiness import (
     EVIDENCE_GATES,
@@ -79,6 +79,25 @@ def test_beta_rejects_enforcement_reused_secrets_and_unsafe_origins(tmp_path) ->
     assert statuses["cross_platform_integrity"] == "fail"
     assert statuses["secure_allowed_origins"] == "fail"
     assert statuses["secret_separation"] == "fail"
+
+
+def test_beta_rejects_schedule_index_built_from_another_trip_id_map(tmp_path) -> None:
+    settings = _complete_settings(tmp_path)
+    metadata_path = settings.gtfs_data_dir / INDEX_METADATA_FILE
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["tripIdSourceSha256"] = "c" * 64
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+
+    result = evaluate_beta_readiness(
+        settings,
+        mobile_environment=_complete_mobile_environment(),
+        now=NOW,
+    )
+
+    artifacts = next(
+        check for check in result.checks if check.code == "national_data_artifacts"
+    )
+    assert artifacts.status == "fail"
 
 
 def test_mobile_env_loader_reads_only_allowlisted_values_and_validates_mobile_gate(
@@ -195,8 +214,22 @@ def test_readiness_requires_timezone_aware_clock(tmp_path) -> None:
 def _complete_settings(tmp_path) -> Settings:
     data_dir = tmp_path / "data"
     data_dir.mkdir(exist_ok=True)
-    for name in (CURRENT_ARCHIVE, OTP_ARCHIVE, REPORT_FILE, INDEX_FILE, INDEX_METADATA_FILE):
+    for name in (CURRENT_ARCHIVE, TRIP_ID_ARCHIVE, OTP_ARCHIVE, REPORT_FILE, INDEX_FILE):
         (data_dir / name).write_bytes(b"verified-artifact")
+    trip_id_sha = "b" * 64
+    (data_dir / TRIP_ID_METADATA_FILE).write_text(
+        json.dumps({"sha256": trip_id_sha, "records": 1200000}),
+        encoding="utf-8",
+    )
+    (data_dir / INDEX_METADATA_FILE).write_text(
+        json.dumps(
+            {
+                "siriTripMappings": 1200000,
+                "tripIdSourceSha256": trip_id_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
     reports = data_dir / "passenger-reports.sqlite3"
     outcomes = data_dir / "journey-outcomes.sqlite3"
     reports.write_bytes(b"reports")
