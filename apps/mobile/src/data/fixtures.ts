@@ -591,11 +591,12 @@ function orderFixtureItineraries(
 export const fixtureReliability: ReliabilitySummary = {
   lineId: 'route-480', lineLabel: '480', operator: 'אגד', mode: 'bus',
   periodLabel: '28 הימים האחרונים', sampleSize: 1248, coveragePercent: 96.4,
+  comparisonPeriodLabel: 'לעומת 28 הימים שקדמו להם',
   metrics: [
-    { label: 'נסיעות שנצפו', value: 94.1, unit: 'percent', trend: 1.2 },
-    { label: 'איחור חציוני', value: 4.2, unit: 'minutes', trend: -0.6 },
-    { label: 'מועמדות לרפאים', value: 17, unit: 'count', trend: -3 },
-    { label: 'דיווחי עומס מלא', value: 23, unit: 'count', trend: 4 },
+    { label: 'נסיעות שנצפו', value: 94.1, unit: 'percent', trend: 1.2, trendDirection: 'higher_is_better' },
+    { label: 'איחור חציוני', value: 4.2, unit: 'minutes', trend: 0.6, trendDirection: 'lower_is_better' },
+    { label: 'מועמדות לרפאים', value: 17, unit: 'count' },
+    { label: 'דיווחי עומס מלא', value: 23, unit: 'count' },
   ],
   byHour: [
     { hour: 7, observedPercent: 96, medianDelayMinutes: 3.1 },

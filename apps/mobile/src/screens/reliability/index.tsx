@@ -272,6 +272,14 @@ export function ReliabilityScreen() {
           <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 10 }}>
             {data.metrics.map((metric) => <MetricCard key={metric.label} metric={metric} />)}
           </View>
+          {data.comparisonPeriodLabel && data.metrics.some((metric) => metric.trend !== undefined) ? (
+            <Text
+              selectable
+              style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right', writingDirection: 'rtl' }}
+            >
+              {data.comparisonPeriodLabel}. מגמה מוצגת רק כשבשתי התקופות יש מדגם וכיסוי ראיות מספיקים.
+            </Text>
+          ) : null}
 
           {data.byHour.length ? (
             <SectionCard title="מה קורה בשעות העומס?" eyebrow="אחוז נסיעות שנצפו">

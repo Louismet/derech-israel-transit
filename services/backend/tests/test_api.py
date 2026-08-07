@@ -1591,6 +1591,24 @@ def test_real_reliability_keeps_unknowns_and_coverage_receipts(tmp_path, monkeyp
             )
         )
         store.save(resolution, resolved_at=now)
+    for index in range(20):
+        resolution = resolve_journey(
+            JourneyEvidence(
+                journey_key=f"previous-{index}",
+                scheduled_at=now - timedelta(days=29),
+                route_id="route-18",
+                route_label="18",
+                operator_id="operator-1",
+                operator_name="מפעיל",
+                mode="bus",
+                official=OfficialJourneyEvidence(
+                    observation_count=1,
+                    actual_delay_seconds=(60,),
+                    observation_refs=(f"previous-visit-{index}",),
+                ),
+            )
+        )
+        store.save(resolution, resolved_at=now)
     monkeypatch.setattr(main_module, "outcome_store", store)
 
     response = client.get("/v1/reliability/route-18")
@@ -1602,7 +1620,76 @@ def test_real_reliability_keeps_unknowns_and_coverage_receipts(tmp_path, monkeyp
     assert body["metrics"][0]["value"] == 100
     assert body["metrics"][1]["value"] == 2
     assert body["measurementStatus"] == "eligible"
+    assert "comparisonPeriodLabel" not in body
+    assert all("trend" not in metric for metric in body["metrics"])
     assert client.get("/v1/reliability/missing").status_code == 404
+
+
+def test_real_reliability_compares_two_eligible_periods(tmp_path, monkeypatch) -> None:
+    store = OutcomeStore(tmp_path / "outcomes.sqlite3")
+    now = datetime.now(UTC)
+    current = tuple(
+        resolve_journey(
+            JourneyEvidence(
+                journey_key=f"current-{index}",
+                scheduled_at=now - timedelta(days=1, hours=index % 2),
+                route_id="route-18",
+                route_label="18",
+                operator_id="operator-1",
+                operator_name="מפעיל",
+                mode="bus",
+                official=OfficialJourneyEvidence(
+                    observation_count=1,
+                    actual_delay_seconds=(60,),
+                    observation_refs=(f"current-visit-{index}",),
+                ),
+            )
+        )
+        for index in range(40)
+    )
+    previous = tuple(
+        resolve_journey(
+            JourneyEvidence(
+                journey_key=f"previous-{index}",
+                scheduled_at=now - timedelta(days=29, hours=index % 2),
+                route_id="route-18",
+                route_label="18",
+                operator_id="operator-1",
+                operator_name="מפעיל",
+                mode="bus",
+                official=OfficialJourneyEvidence(
+                    observation_count=int(index < 30),
+                    explicit_cancellation_count=int(index >= 30),
+                    actual_delay_seconds=(180,) if index < 30 else (),
+                    observation_refs=(f"previous-visit-{index}",) if index < 30 else (),
+                ),
+            )
+        )
+        for index in range(60)
+    )
+    store.save_many(current + previous, resolved_at=now)
+    monkeypatch.setattr(main_module, "outcome_store", store)
+
+    response = client.get("/v1/reliability/route-18")
+    body = response.json()
+
+    assert response.status_code == 200
+    assert body["measurementStatus"] == "eligible"
+    assert body["comparisonPeriodLabel"] == "לעומת 28 הימים שקדמו להם"
+    assert body["metrics"][0] == {
+        "label": "נסיעות שפעלו מתוך המדגם שנפתר",
+        "value": 100,
+        "unit": "percent",
+        "trend": 50,
+        "trendDirection": "higher_is_better",
+    }
+    assert body["metrics"][1] == {
+        "label": "איחור חציוני שנצפה",
+        "value": 1,
+        "unit": "minutes",
+        "trend": -2,
+        "trendDirection": "lower_is_better",
+    }
 
 
 def test_accountability_issues_exposes_confirmed_patterns_not_raw_claims(monkeypatch) -> None:

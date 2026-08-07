@@ -299,6 +299,7 @@ export interface ReliabilityMetric {
   value: number | null;
   unit: 'percent' | 'minutes' | 'count';
   trend?: number;
+  trendDirection?: 'higher_is_better' | 'lower_is_better';
 }
 
 export interface ReliabilitySummary {
@@ -307,6 +308,7 @@ export interface ReliabilitySummary {
   operator: string;
   mode: Exclude<TransitMode, 'walk'>;
   periodLabel: string;
+  comparisonPeriodLabel?: string;
   sampleSize: number;
   coveragePercent: number;
   measurementStatus?: 'learning' | 'eligible';

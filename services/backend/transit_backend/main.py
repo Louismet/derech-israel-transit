@@ -1,5 +1,6 @@
 import logging
 import statistics
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI, Header, HTTPException, Path, Query, Response
@@ -73,7 +74,7 @@ from .models import (
     StopSearchResponse,
 )
 from .otp import OtpClient, OtpPlanError
-from .outcomes import aggregate_reliability
+from .outcomes import JourneyResolution, ReliabilityAggregate, aggregate_reliability
 from .prediction_activation import ActivationPolicy, PredictionActivationStore
 from .report_store import (
     ActivePassengerReport,
@@ -100,6 +101,46 @@ from .siri import SiriClient, SiriGateway, SiriLiveResult
 from .siri_store import SiriAuditStore
 
 LOGGER = logging.getLogger("derech.api")
+
+_RELIABILITY_PERIOD_DAYS = 28
+_RELIABILITY_MINIMUM_SCHEDULED = 30
+_RELIABILITY_MINIMUM_COVERAGE = 0.30
+_RELIABILITY_MINIMUM_DELAY_SAMPLES = 30
+
+
+@dataclass(frozen=True)
+class _RouteReliabilityPeriod:
+    hours: tuple[ReliabilityAggregate, ...]
+    scheduled: int
+    resolved: int
+    operated: int
+    ghost_candidates: int
+    unknown: int
+    conflicting: int
+    delay_samples: tuple[int, ...]
+
+    @property
+    def coverage_percent(self) -> float:
+        return round(self.resolved / self.scheduled * 100, 2) if self.scheduled else 0
+
+    @property
+    def observed_operation_percent(self) -> float | None:
+        return round(self.operated / self.resolved * 100, 2) if self.resolved else None
+
+    @property
+    def median_delay_minutes(self) -> float | None:
+        return (
+            round(statistics.median(self.delay_samples) / 60, 1)
+            if self.delay_samples
+            else None
+        )
+
+    @property
+    def eligible(self) -> bool:
+        return (
+            self.scheduled >= _RELIABILITY_MINIMUM_SCHEDULED
+            and self.resolved / self.scheduled >= _RELIABILITY_MINIMUM_COVERAGE
+        )
 
 settings = get_settings()
 siri_audit_store = (
@@ -714,49 +755,88 @@ async def plan_route(request: NavigationPlanRequest) -> dict:
 def line_reliability(line_id: str = Path(min_length=1, max_length=128)) -> dict:
     if outcome_store is not None:
         end = datetime.now(UTC)
-        start = end - timedelta(days=28)
-        records = outcome_store.latest(start, end, route_id=line_id)
-        if not records:
+        current_start = end - timedelta(days=_RELIABILITY_PERIOD_DAYS)
+        previous_start = current_start - timedelta(days=_RELIABILITY_PERIOD_DAYS)
+        current_records = outcome_store.latest(current_start, end, route_id=line_id)
+        if not current_records:
             return _unmeasured_route_reliability(line_id)
-        hours = aggregate_reliability(records)
-        scheduled = sum(item.scheduled_count for item in hours)
-        resolved = sum(item.resolved_count for item in hours)
-        operated = sum(item.operated_count for item in hours)
-        ghost_candidates = sum(item.likely_not_operated_count for item in hours)
-        delay_samples = [
-            record.actual_delay_seconds
-            for record in records
-            if record.actual_delay_seconds is not None
-        ]
-        measurement_status = (
-            "eligible" if all(item.measurement_status == "eligible" for item in hours) else "learning"
+        previous_records = outcome_store.latest(
+            previous_start,
+            current_start,
+            route_id=line_id,
         )
+        current = _route_reliability_period(current_records)
+        previous = _route_reliability_period(previous_records) if previous_records else None
+        comparison_eligible = bool(previous and current.eligible and previous.eligible)
+        operation_metric = {
+            "label": "נסיעות שפעלו מתוך המדגם שנפתר",
+            "value": current.observed_operation_percent,
+            "unit": "percent",
+        }
+        delay_metric = {
+            "label": "איחור חציוני שנצפה",
+            "value": current.median_delay_minutes,
+            "unit": "minutes",
+        }
+        if (
+            comparison_eligible
+            and previous
+            and current.observed_operation_percent is not None
+            and previous.observed_operation_percent is not None
+        ):
+            operation_metric.update(
+                trend=_rounded_difference(
+                    current.observed_operation_percent,
+                    previous.observed_operation_percent,
+                    digits=2,
+                ),
+                trendDirection="higher_is_better",
+            )
+        if (
+            comparison_eligible
+            and previous
+            and len(current.delay_samples) >= _RELIABILITY_MINIMUM_DELAY_SAMPLES
+            and len(previous.delay_samples) >= _RELIABILITY_MINIMUM_DELAY_SAMPLES
+            and current.median_delay_minutes is not None
+            and previous.median_delay_minutes is not None
+        ):
+            delay_metric.update(
+                trend=_rounded_difference(
+                    current.median_delay_minutes,
+                    previous.median_delay_minutes,
+                    digits=1,
+                ),
+                trendDirection="lower_is_better",
+            )
         return {
             "lineId": line_id,
-            "lineLabel": records[0].route_label,
-            "operator": records[0].operator_name,
-            "mode": records[0].mode,
+            "lineLabel": current_records[0].route_label,
+            "operator": current_records[0].operator_name,
+            "mode": current_records[0].mode,
             "periodLabel": "28 הימים האחרונים",
-            "sampleSize": scheduled,
-            "coveragePercent": round(resolved / scheduled * 100, 2) if scheduled else 0,
-            "measurementStatus": measurement_status,
-            "unknownCount": sum(item.unknown_count for item in hours),
-            "conflictingCount": sum(item.conflicting_count for item in hours),
+            **(
+                {"comparisonPeriodLabel": "לעומת 28 הימים שקדמו להם"}
+                if comparison_eligible
+                else {}
+            ),
+            "sampleSize": current.scheduled,
+            "coveragePercent": current.coverage_percent,
+            "measurementStatus": "eligible" if current.eligible else "learning",
+            "unknownCount": current.unknown,
+            "conflictingCount": current.conflicting,
             "metrics": [
+                operation_metric,
+                delay_metric,
                 {
-                    "label": "נסיעות שפעלו מתוך המדגם שנפתר",
-                    "value": round(operated / resolved * 100, 2) if resolved else None,
-                    "unit": "percent",
+                    "label": "מועמדות לאי-הפעלה",
+                    "value": current.ghost_candidates,
+                    "unit": "count",
                 },
                 {
-                    "label": "איחור חציוני שנצפה",
-                    "value": round(statistics.median(delay_samples) / 60, 1)
-                    if delay_samples
-                    else None,
-                    "unit": "minutes",
+                    "label": "נסיעות ללא מספיק ראיות",
+                    "value": current.scheduled - current.resolved,
+                    "unit": "count",
                 },
-                {"label": "מועמדות לאי-הפעלה", "value": ghost_candidates, "unit": "count"},
-                {"label": "נסיעות ללא מספיק ראיות", "value": scheduled - resolved, "unit": "count"},
             ],
             "byHour": [
                 {
@@ -768,13 +848,38 @@ def line_reliability(line_id: str = Path(min_length=1, max_length=128)) -> dict:
                     "coveragePercent": item.evidence_coverage_percent,
                     "sampleSize": item.scheduled_count,
                 }
-                for item in hours
+                for item in current.hours
             ],
         }
     if settings.schedule_index_enabled:
         return _unmeasured_route_reliability(line_id)
     route = fixture_route_detail(line_id)
     return _learning_reliability(route) if route else reliability(line_id)
+
+
+def _route_reliability_period(
+    records: tuple[JourneyResolution, ...],
+) -> _RouteReliabilityPeriod:
+    hours = aggregate_reliability(records)
+    return _RouteReliabilityPeriod(
+        hours=hours,
+        scheduled=sum(item.scheduled_count for item in hours),
+        resolved=sum(item.resolved_count for item in hours),
+        operated=sum(item.operated_count for item in hours),
+        ghost_candidates=sum(item.likely_not_operated_count for item in hours),
+        unknown=sum(item.unknown_count for item in hours),
+        conflicting=sum(item.conflicting_count for item in hours),
+        delay_samples=tuple(
+            record.actual_delay_seconds
+            for record in records
+            if record.actual_delay_seconds is not None
+        ),
+    )
+
+
+def _rounded_difference(current: float, previous: float, *, digits: int) -> float:
+    difference = round(current - previous, digits)
+    return 0.0 if difference == 0 else difference
 
 
 def _unmeasured_route_reliability(route_id: str) -> dict:
