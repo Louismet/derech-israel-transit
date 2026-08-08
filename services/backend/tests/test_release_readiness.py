@@ -17,6 +17,12 @@ from transit_backend.release_readiness import (
     render_text,
 )
 from transit_backend.schedule_index import INDEX_FILE, INDEX_METADATA_FILE
+from transit_backend.supabase_contract import (
+    SUPABASE_SMOKE_VERSION,
+    SUPABASE_TABLE_CONTRACT,
+    supabase_project_ref_hash,
+    supabase_schema_contract_hash,
+)
 
 NOW = datetime(2026, 8, 7, 9, tzinfo=UTC)
 
@@ -98,6 +104,41 @@ def test_strict_readiness_rejects_unpaired_or_malformed_smoke_receipts(tmp_path)
         assert statuses["siri_authorized_live"] == "manual"
         assert statuses["service_alerts_authorized_feed"] == "manual"
         assert result.deployment_ready is False
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    (
+        ("smokeVersion", "old-version"),
+        ("schemaContractHash", "short"),
+        ("projectRefHash", "d" * 64),
+        ("writeReceiptHash", "short"),
+        ("tableCount", 1),
+        ("writeVerified", False),
+    ),
+)
+def test_strict_readiness_rejects_invalid_supabase_machine_receipt(
+    tmp_path,
+    field,
+    value,
+) -> None:
+    evidence_path = _write_evidence(tmp_path, verified_at=NOW - timedelta(hours=1))
+    payload = json.loads(evidence_path.read_text(encoding="utf-8"))
+    payload["checks"]["supabase_migrations_applied"]["details"][field] = value
+    evidence_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    result = evaluate_beta_readiness(
+        _complete_settings(tmp_path),
+        mobile_environment=_complete_mobile_environment(),
+        evidence_path=evidence_path,
+        now=NOW,
+    )
+    gate = next(
+        check for check in result.checks if check.code == "supabase_migrations_applied"
+    )
+
+    assert gate.status == "manual"
+    assert result.deployment_ready is False
 
 
 def test_beta_rejects_enforcement_reused_secrets_and_unsafe_origins(tmp_path) -> None:
@@ -372,6 +413,23 @@ def _write_evidence(
                         "feedTimestamp": (verified_at - timedelta(minutes=2)).isoformat(),
                         "payloadHash": "c" * 64,
                         "currentAlerts": 0,
+                    },
+                }
+            )
+        elif code == "supabase_migrations_applied":
+            entry.update(
+                {
+                    "expiresAt": (verified_at + timedelta(days=30)).isoformat(),
+                    "evidenceRef": "smoke/supabase/test-run",
+                    "details": {
+                        "smokeVersion": SUPABASE_SMOKE_VERSION,
+                        "schemaContractHash": supabase_schema_contract_hash(),
+                        "projectRefHash": supabase_project_ref_hash(
+                            "https://project.supabase.co"
+                        ),
+                        "writeReceiptHash": "d" * 64,
+                        "tableCount": len(SUPABASE_TABLE_CONTRACT),
+                        "writeVerified": True,
                     },
                 }
             )

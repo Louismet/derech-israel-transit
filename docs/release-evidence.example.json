@@ -32,6 +32,20 @@
         "payloadHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "currentAlerts": 0
       }
+    },
+    "supabase_migrations_applied": {
+      "status": "passed",
+      "verifiedAt": "2026-08-07T09:00:00+03:00",
+      "expiresAt": "2026-09-06T09:00:00+03:00",
+      "evidenceRef": "smoke/supabase/20260807T060000Z-example",
+      "details": {
+        "smokeVersion": "supabase-accountability-v1",
+        "schemaContractHash": "9f169eea72b6256892def0a9d4b0e066ef62f82b5f972a4ac99509497339575c",
+        "projectRefHash": "a42564f4f131f196b56bfb5dcbe66d0910230bcc789711faf923c2e446ac5efd",
+        "writeReceiptHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "tableCount": 10,
+        "writeVerified": true
+      }
     }
   }
 }

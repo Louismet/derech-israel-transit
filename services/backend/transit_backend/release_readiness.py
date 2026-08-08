@@ -22,6 +22,12 @@ from .feed_sync import (
 from .gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
 from .release_contracts import OFFICIAL_DATA_ENVIRONMENT, PRODUCTION_SMOKE_VERSION
 from .schedule_index import INDEX_FILE, INDEX_METADATA_FILE, read_schedule_index_metadata
+from .supabase_contract import (
+    SUPABASE_SMOKE_VERSION,
+    SUPABASE_TABLE_CONTRACT,
+    supabase_project_ref_hash,
+    supabase_schema_contract_hash,
+)
 
 CheckStatus = Literal["pass", "fail", "manual"]
 
@@ -281,6 +287,14 @@ def evaluate_beta_readiness(
     _mobile_checks(checks, mobile)
     evidence, evidence_error = _load_evidence(evidence_path)
     production_smoke_pair_valid = _production_smoke_pair_valid(evidence)
+    supabase_smoke_receipt_valid = _valid_supabase_smoke_receipt(
+        evidence.get("supabase_migrations_applied"),
+        expected_project_ref_hash=(
+            supabase_project_ref_hash(settings.supabase_url)
+            if settings.supabase_url
+            else None
+        ),
+    )
     if evidence_error:
         checks.append(
             ReadinessCheck(
@@ -300,6 +314,8 @@ def evaluate_beta_readiness(
                     maximum_age=timedelta(days=maximum_age_days),
                     production_smoke_required=code in PRODUCTION_SMOKE_GATE_CODES,
                     production_smoke_pair_valid=production_smoke_pair_valid,
+                    supabase_smoke_required=code == "supabase_migrations_applied",
+                    supabase_smoke_receipt_valid=supabase_smoke_receipt_valid,
                 ),
                 title=title,
                 action=action,
@@ -513,6 +529,8 @@ def _evidence_status(
     maximum_age: timedelta,
     production_smoke_required: bool = False,
     production_smoke_pair_valid: bool = False,
+    supabase_smoke_required: bool = False,
+    supabase_smoke_receipt_valid: bool = False,
 ) -> CheckStatus:
     if not isinstance(value, dict) or value.get("status") != "passed":
         return "manual"
@@ -526,6 +544,8 @@ def _evidence_status(
     if expires_at is not None and (expires_at < verified_at or now > expires_at):
         return "manual"
     if production_smoke_required and not production_smoke_pair_valid:
+        return "manual"
+    if supabase_smoke_required and not supabase_smoke_receipt_valid:
         return "manual"
     return "pass"
 
@@ -601,6 +621,34 @@ def _valid_common_smoke_details(value: object) -> bool:
         isinstance(value, dict)
         and value.get("smokeVersion") == PRODUCTION_SMOKE_VERSION
         and value.get("dataEnvironment") == OFFICIAL_DATA_ENVIRONMENT
+    )
+
+
+def _valid_supabase_smoke_receipt(
+    value: object,
+    *,
+    expected_project_ref_hash: str | None,
+) -> bool:
+    if not isinstance(value, dict) or expected_project_ref_hash is None:
+        return False
+    verified_at = _parse_timestamp(value.get("verifiedAt"))
+    expires_at = _parse_timestamp(value.get("expiresAt"))
+    reference = value.get("evidenceRef")
+    details = value.get("details")
+    return bool(
+        value.get("status") == "passed"
+        and verified_at is not None
+        and expires_at is not None
+        and expires_at - verified_at == timedelta(days=30)
+        and isinstance(reference, str)
+        and reference.startswith("smoke/supabase/")
+        and isinstance(details, dict)
+        and details.get("smokeVersion") == SUPABASE_SMOKE_VERSION
+        and details.get("schemaContractHash") == supabase_schema_contract_hash()
+        and details.get("projectRefHash") == expected_project_ref_hash
+        and _valid_sha256(details.get("writeReceiptHash"))
+        and details.get("tableCount") == len(SUPABASE_TABLE_CONTRACT)
+        and details.get("writeVerified") is True
     )
 
 
