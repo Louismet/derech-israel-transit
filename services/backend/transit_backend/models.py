@@ -251,6 +251,7 @@ class ActivePassengerReportResponse(BaseModel):
 
 
 class ContributorReputationResponse(BaseModel):
+    activeContributions: int
     verifiedEvents: int
     correctEvents: int
     incorrectEvents: int
@@ -258,6 +259,7 @@ class ContributorReputationResponse(BaseModel):
     status: str
     statusLabel: str
     historyEligible: bool
+    historyMinimumEvents: int
     canStrengthenReports: bool = False
     measurementNote: str
 

@@ -8,6 +8,7 @@ import {
 } from '@/api/data-environment';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
+import { contributorImpactCopy } from '@/contribution/contributor-impact';
 import { useFavoriteStops } from '@/hooks/use-favorite-stops';
 import { useFavoriteLines } from '@/hooks/use-favorite-lines';
 import { useSavedJourneys } from '@/hooks/use-saved-journeys';
@@ -50,6 +51,9 @@ export function SettingsScreen() {
   const favoriteStops = useFavoriteStops();
   const favoriteLines = useFavoriteLines();
   const reputation = useContributorReputation();
+  const contributionImpact = reputation.data
+    ? contributorImpactCopy(reputation.data)
+    : undefined;
 
   async function clearOfflineData() {
     await clearTransitCache(queryClient);
@@ -76,26 +80,42 @@ export function SettingsScreen() {
       </SectionCard>
 
       <SectionCard title="התרומה שלי" eyebrow="לא נקודות ולא תחרות">
-        {reputation.data ? (
+        {reputation.data && contributionImpact ? (
           <>
             <Text selectable style={{ color: colors.label, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>
               {reputation.data.statusLabel}
             </Text>
+            {contributionImpact.activeText ? (
+              <View
+                accessibilityLiveRegion="polite"
+                style={{ backgroundColor: colors.primarySoft, borderRadius: 14, padding: 11 }}
+              >
+                <Text selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+                  {contributionImpact.activeText}
+                </Text>
+              </View>
+            ) : null}
             <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 20, textAlign: 'right' }}>
-              {reputation.data.verifiedEvents
-                ? `${reputation.data.correctEvents} מתוך ${reputation.data.verifiedEvents} תרומות נבדקו והתאימו לראיה רשמית מאוחרת${reputation.data.verifiedAccuracyPercent != null ? ` (${reputation.data.verifiedAccuracyPercent}%)` : ''}.`
-                : 'עדיין אין תרומות שניתן היה לבדוק מול ראיה רשמית מאוחרת.'}
+              {contributionImpact.verifiedText}
+            </Text>
+            <Text selectable style={{ color: colors.label, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
+              {contributionImpact.eligibilityText}
             </Text>
             <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
               {reputation.data.measurementNote}
             </Text>
           </>
         ) : reputation.error ? (
-          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
-            היסטוריית התרומות עדיין אינה זמינה בשרת הזה.
-          </Text>
+          <>
+            <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
+              היסטוריית התרומות עדיין אינה זמינה בשרת הזה.
+            </Text>
+            <PrimaryButton secondary onPress={() => void reputation.refetch()}>
+              ניסיון נוסף
+            </PrimaryButton>
+          </>
         ) : (
-          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>בודקים תרומות שהוכרעו…</Text>
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>בודקים את סיכום התרומה…</Text>
         )}
       </SectionCard>
 

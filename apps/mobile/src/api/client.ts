@@ -316,6 +316,7 @@ export const api = {
   async contributorReputation(signal?: AbortSignal): Promise<ContributorReputation> {
     if (!API_URL) {
       return {
+        activeContributions: 0,
         verifiedEvents: 0,
         correctEvents: 0,
         incorrectEvents: 0,
@@ -323,12 +324,14 @@ export const api = {
         status: 'learning',
         statusLabel: 'היסטוריה בבנייה',
         historyEligible: false,
+        historyMinimumEvents: 20,
         canStrengthenReports: false,
         measurementNote: 'נתוני ההדגמה אינם יוצרים מוניטין אמיתי.',
       };
     }
     const actorToken = await getReportActorToken();
     return request<ContributorReputation>('/v1/contributors/me/reputation', {
+      cache: 'no-store',
       headers: { 'X-Report-Actor': actorToken },
       signal,
     });

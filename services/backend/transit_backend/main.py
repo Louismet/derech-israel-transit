@@ -98,6 +98,7 @@ from .report_store import (
     DuplicateConfirmationError,
     DuplicateReportError,
     ExpiredReportError,
+    MINIMUM_REPUTATION_EVENTS,
     OwnReportConfirmationError,
     ReportNotFoundError,
     ReportRateLimitError,
@@ -1675,10 +1676,13 @@ def current_active_passenger_reports(
 
 @app.get("/v1/contributors/me/reputation", response_model=ContributorReputationResponse)
 def contributor_reputation(
+    response: Response,
     actor_token: str = Header(alias="X-Report-Actor", min_length=32, max_length=256),
 ) -> ContributorReputationResponse:
+    response.headers["Cache-Control"] = "no-store"
     reputation = _require_report_store().contributor_reputation(actor_token)
     return ContributorReputationResponse(
+        activeContributions=reputation.active_contributions,
         verifiedEvents=reputation.verified_events,
         correctEvents=reputation.correct_events,
         incorrectEvents=reputation.incorrect_events,
@@ -1686,6 +1690,7 @@ def contributor_reputation(
         status=reputation.status,
         statusLabel=reputation.status_label,
         historyEligible=reputation.history_eligible,
+        historyMinimumEvents=MINIMUM_REPUTATION_EVENTS,
         canStrengthenReports=False,
         measurementNote=(
             "רק התאמה לראיה רשמית מאוחרת נספרת. ההיסטוריה לא מחזקת דיווח "

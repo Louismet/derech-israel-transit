@@ -37,6 +37,8 @@ describe('transit cache privacy', () => {
   it('fails closed for an unknown query even if it opts into persistence', () => {
     expect(isPersistablePublicTransitQueryKey(['future-personalized-query'])).toBe(false);
     expect(shouldPersistTransitQuery(query(['future-personalized-query']))).toBe(false);
+    expect(isPersistablePublicTransitQueryKey(['contributor-reputation'])).toBe(false);
+    expect(shouldPersistTransitQuery(query(['contributor-reputation']))).toBe(false);
   });
 
   it('never persists mutation variables such as report coordinates', () => {

@@ -182,6 +182,7 @@ export function useSubmitReport() {
   return useMutation({
     mutationFn: (report: ReportSubmission) => api.submitReport(report),
     onSuccess: (_receipt, report) => {
+      void queryClient.invalidateQueries({ queryKey: ['contributor-reputation'] });
       if (api.hasConfiguredServer) {
         void invalidatePassengerEvidenceQueries(queryClient, report.journeyPointId);
       }
@@ -223,6 +224,7 @@ export function useConfirmReport() {
       api.confirmReport(reportId, confirmation)
     ),
     onSuccess: (_receipt, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['contributor-reputation'] });
       queryClient.setQueryData<ActivePassengerReport[]>(
         ['active-passenger-reports', variables.journeyPointId],
         (current) => current?.filter((report) => report.id !== variables.reportId) ?? [],

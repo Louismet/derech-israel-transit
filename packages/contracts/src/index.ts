@@ -535,6 +535,7 @@ export interface ActivePassengerReport {
 }
 
 export interface ContributorReputation {
+  activeContributions: number;
   verifiedEvents: number;
   correctEvents: number;
   incorrectEvents: number;
@@ -542,6 +543,7 @@ export interface ContributorReputation {
   status: 'learning' | 'reliable' | 'mixed';
   statusLabel: string;
   historyEligible: boolean;
+  historyMinimumEvents: number;
   canStrengthenReports: boolean;
   measurementNote: string;
 }

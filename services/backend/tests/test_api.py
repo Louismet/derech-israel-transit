@@ -291,7 +291,9 @@ def test_contributor_reputation_exposes_only_the_calling_device_history(
         headers={"X-Report-Actor": "a" * 64},
     )
     assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
     assert response.json() == {
+        "activeContributions": 0,
         "verifiedEvents": 0,
         "correctEvents": 0,
         "incorrectEvents": 0,
@@ -299,6 +301,7 @@ def test_contributor_reputation_exposes_only_the_calling_device_history(
         "status": "learning",
         "statusLabel": "היסטוריה בבנייה",
         "historyEligible": False,
+        "historyMinimumEvents": 20,
         "canStrengthenReports": False,
         "measurementNote": (
             "רק התאמה לראיה רשמית מאוחרת נספרת. ההיסטוריה לא מחזקת דיווח "

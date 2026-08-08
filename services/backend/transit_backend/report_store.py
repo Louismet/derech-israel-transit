@@ -24,6 +24,9 @@ class ReportStoreError(RuntimeError):
     pass
 
 
+MINIMUM_REPUTATION_EVENTS = 20
+
+
 class DuplicateReportError(ReportStoreError):
     pass
 
@@ -99,6 +102,7 @@ class PassengerEvidenceSummary:
 
 @dataclass(frozen=True)
 class ContributorReputation:
+    active_contributions: int
     verified_events: int
     correct_events: int
     incorrect_events: int
@@ -729,8 +733,14 @@ class ReportStore:
             raise ValueError("Report actor token must contain 32 to 256 characters")
         return hmac.new(self.actor_hash_key, actor_token.encode(), hashlib.sha256).hexdigest()
 
-    def contributor_reputation(self, actor_token: str) -> ContributorReputation:
+    def contributor_reputation(
+        self,
+        actor_token: str,
+        *,
+        now: datetime | None = None,
+    ) -> ContributorReputation:
         actor_hash = self.hash_actor_token(actor_token)
+        instant = _aware_utc(now or datetime.now(UTC))
         with self._connect() as connection:
             correct, incorrect = connection.execute(
                 """
@@ -741,6 +751,20 @@ class ReportStore:
                 """,
                 (actor_hash,),
             ).fetchone()
+            active_contributions = connection.execute(
+                """
+                SELECT COUNT(*) FROM (
+                  SELECT COALESCE(journey_key, journey_point_id) AS contribution_key
+                  FROM reports
+                  WHERE actor_hash = ? AND expires_at > ? AND superseded_at IS NULL
+                  UNION
+                  SELECT COALESCE(r.journey_key, r.journey_point_id) AS contribution_key
+                  FROM confirmations c JOIN reports r ON r.id = c.report_id
+                  WHERE c.actor_hash = ? AND r.expires_at > ? AND r.superseded_at IS NULL
+                )
+                """,
+                (actor_hash, _iso(instant), actor_hash, _iso(instant)),
+            ).fetchone()[0]
         total = correct + incorrect
         accuracy = round(correct / total * 100, 1) if total else None
         posterior_accuracy = (correct + 2) / (total + 4)
@@ -752,6 +776,7 @@ class ReportStore:
         else:
             status, label = "mixed", "היסטוריה מעורבת"
         return ContributorReputation(
+            active_contributions=active_contributions,
             verified_events=total,
             correct_events=correct,
             incorrect_events=incorrect,
@@ -1064,7 +1089,7 @@ def _journey_key(journey_point_id: str) -> str:
 
 def _history_is_eligible(correct: int, incorrect: int) -> bool:
     total = correct + incorrect
-    if total < 20:
+    if total < MINIMUM_REPUTATION_EVENTS:
         return False
     posterior_accuracy = (correct + 2) / (total + 4)
     return posterior_accuracy >= 0.85 and incorrect / total <= 0.10

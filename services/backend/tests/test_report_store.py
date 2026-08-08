@@ -589,7 +589,16 @@ def test_reputation_uses_only_later_official_truth_and_one_event_per_journey(tmp
         received_at=NOW,
     )
 
-    assert store.contributor_reputation(ACTOR_A).verified_events == 0
+    pending_reporter = store.contributor_reputation(ACTOR_A, now=NOW)
+    pending_agreeing = store.contributor_reputation(ACTOR_B, now=NOW)
+    assert pending_reporter.verified_events == 0
+    assert pending_reporter.active_contributions == 1
+    assert pending_agreeing.active_contributions == 1
+    assert store.contributor_reputation(ACTOR_D, now=NOW).active_contributions == 0
+    assert store.contributor_reputation(
+        ACTOR_A,
+        now=NOW + timedelta(hours=1),
+    ).active_contributions == 0
     store.reconcile_official_reputation((_resolution(),), resolved_at=NOW + timedelta(hours=1))
     store.reconcile_official_reputation((_resolution(),), resolved_at=NOW + timedelta(hours=2))
 
