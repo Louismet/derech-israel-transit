@@ -22,6 +22,7 @@ BASE_URL = "https://api.derech.example"
 GTFS_SHA = "a" * 64
 TRIP_ID_SHA = "b" * 64
 SERVICE_ALERT_SHA = "c" * 64
+OFFICIAL_ENVIRONMENT_HEADERS = {"X-Derech-Data-Environment": "official"}
 
 
 def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
@@ -48,6 +49,8 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
     assert receipt.expires_at == NOW + timedelta(days=7)
     assert receipt.evidence_ref.startswith("smoke/siri/20260807T090000Z-")
     assert BASE_URL not in json.dumps(receipt.as_evidence())
+    assert receipt.as_evidence()["details"]["dataEnvironment"] == "official"
+    assert receipt.as_service_alert_evidence()["details"]["dataEnvironment"] == "official"
     assert len([request for request in requests if request.url.path == "/v1/nearby"]) == 4
     exact_requests = [
         request for request in requests
@@ -99,6 +102,28 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
     assert service_alert_gate.status == "pass"
 
 
+@pytest.mark.parametrize("header_value", (None, "demo", "OFFICIAL", " official "))
+def test_smoke_requires_exact_official_environment_receipt(header_value) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        response = _response_for(request)
+        if request.url.path != "/v1/health":
+            return response
+        headers = dict(response.headers)
+        headers.pop("x-derech-data-environment", None)
+        if header_value is not None:
+            headers["X-Derech-Data-Environment"] = header_value
+        return httpx.Response(200, json=response.json(), headers=headers)
+
+    with pytest.raises(DeploymentSmokeError) as captured:
+        run_production_siri_smoke(
+            BASE_URL,
+            now=NOW,
+            transport=httpx.MockTransport(handler),
+        )
+
+    assert captured.value.code == "data_environment_unverified"
+
+
 @pytest.mark.parametrize(
     ("endpoint", "override", "expected_code"),
     (
@@ -130,10 +155,10 @@ def test_smoke_refuses_fixture_stale_incomplete_or_unhealthy_evidence(
         if request.url.path != endpoint:
             return response
         if isinstance(override, list):
-            return httpx.Response(200, json=override)
+            return httpx.Response(200, json=override, headers=response.headers)
         payload = response.json()
         payload.update(override)
-        return httpx.Response(200, json=payload)
+        return httpx.Response(200, json=payload, headers=response.headers)
 
     with pytest.raises(DeploymentSmokeError) as captured:
         run_production_siri_smoke(
@@ -154,7 +179,7 @@ def test_smoke_rejects_stale_live_observation() -> None:
         for point in payload:
             for arrival in point["arrivals"]:
                 arrival["observedAt"] = (NOW - timedelta(minutes=10)).isoformat()
-        return httpx.Response(200, json=payload)
+        return httpx.Response(200, json=payload, headers=response.headers)
 
     with pytest.raises(DeploymentSmokeError) as captured:
         run_production_siri_smoke(
@@ -190,7 +215,7 @@ def test_smoke_rejects_stale_live_observation() -> None:
 def test_smoke_rejects_broken_or_privacy_expansive_exact_target(payload) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.startswith("/v1/journey-points/"):
-            return httpx.Response(200, json=payload)
+            return httpx.Response(200, json=payload, headers=OFFICIAL_ENVIRONMENT_HEADERS)
         return _response_for(request)
 
     with pytest.raises(DeploymentSmokeError) as captured:
@@ -227,7 +252,14 @@ def test_smoke_validates_bounded_probe_and_timeout_inputs(probes, timeout) -> No
 def test_http_and_json_failures_are_redacted() -> None:
     scenarios = (
         (lambda request: httpx.Response(503, text="secret-token"), "unexpected_http_status"),
-        (lambda request: httpx.Response(200, text="secret-token"), "invalid_json"),
+        (
+            lambda request: httpx.Response(
+                200,
+                text="secret-token",
+                headers=OFFICIAL_ENVIRONMENT_HEADERS,
+            ),
+            "invalid_json",
+        ),
         (
             lambda request: (_ for _ in ()).throw(httpx.ConnectError("secret-token")),
             "transport_failed",
@@ -320,6 +352,12 @@ def test_smoke_requires_timezone_aware_clock() -> None:
 
 
 def _response_for(request: httpx.Request) -> httpx.Response:
+    response = _response_without_environment_receipt(request)
+    response.headers.update(OFFICIAL_ENVIRONMENT_HEADERS)
+    return response
+
+
+def _response_without_environment_receipt(request: httpx.Request) -> httpx.Response:
     path = request.url.path
     if path == "/v1/health":
         return httpx.Response(

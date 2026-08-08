@@ -14,7 +14,9 @@ import httpx
 from .release_readiness import configure_utf8_console
 
 TransitProbeMode = Literal["bus", "rail"]
-SMOKE_VERSION = "production-transit-feeds-v4"
+DATA_ENVIRONMENT_HEADER = "X-Derech-Data-Environment"
+OFFICIAL_DATA_ENVIRONMENT = "official"
+SMOKE_VERSION = "production-transit-feeds-v5"
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,7 @@ class DeploymentSmokeReceipt:
             "evidenceRef": self.evidence_ref,
             "details": {
                 "smokeVersion": SMOKE_VERSION,
+                "dataEnvironment": OFFICIAL_DATA_ENVIRONMENT,
                 "gtfsSha256": self.gtfs_sha256,
                 "tripIdMapSha256": self.trip_id_map_sha256,
                 "siriCheckedAt": self.siri_checked_at.isoformat(),
@@ -74,6 +77,7 @@ class DeploymentSmokeReceipt:
             ),
             "details": {
                 "smokeVersion": SMOKE_VERSION,
+                "dataEnvironment": OFFICIAL_DATA_ENVIRONMENT,
                 "checkedAt": self.service_alert_checked_at.isoformat(),
                 "feedTimestamp": self.service_alert_feed_timestamp.isoformat(),
                 "payloadHash": self.service_alert_payload_hash,
@@ -153,6 +157,7 @@ def run_production_siri_smoke(
     digest_payload = json.dumps(
         {
             "version": SMOKE_VERSION,
+            "dataEnvironment": OFFICIAL_DATA_ENVIRONMENT,
             "verifiedAt": instant.isoformat(),
             "gtfsSha256": gtfs_sha256,
             "tripIdMapSha256": trip_id_map_sha256,
@@ -302,6 +307,11 @@ def _get_json(
         raise DeploymentSmokeError(
             "unexpected_http_status",
             "אחת מבדיקות השרת לא החזירה תשובת 200 תקינה.",
+        )
+    if response.headers.get(DATA_ENVIRONMENT_HEADER) != OFFICIAL_DATA_ENVIRONMENT:
+        raise DeploymentSmokeError(
+            "data_environment_unverified",
+            "השרת לא החזיר קבלה מפורשת של סביבת נתונים רשמית.",
         )
     try:
         return response.json()
