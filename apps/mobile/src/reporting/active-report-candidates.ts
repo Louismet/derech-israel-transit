@@ -2,6 +2,14 @@ import type { ActivePassengerReport } from '@derech/contracts';
 
 export const MAXIMUM_ACTIVE_REPORT_JOURNEYS = 32;
 
+export function activeReportIsFresh(
+  report: ActivePassengerReport,
+  now = new Date(),
+): boolean {
+  const expiresAt = Date.parse(report.expiresAt);
+  return Number.isFinite(expiresAt) && expiresAt > now.getTime();
+}
+
 export function boundedJourneyPointIds(journeyPointIds: string[]): string[] {
   return [...new Set(journeyPointIds)]
     .filter((value) => value.length >= 3 && value.length <= 128)
@@ -14,10 +22,8 @@ export function activeReportsByJourney(
   now = new Date(),
 ): Map<string, ActivePassengerReport> {
   const result = new Map<string, ActivePassengerReport>();
-  const nowTime = now.getTime();
   for (const report of reports ?? []) {
-    const expiresAt = Date.parse(report.expiresAt);
-    if (!Number.isFinite(expiresAt) || expiresAt <= nowTime) continue;
+    if (!activeReportIsFresh(report, now)) continue;
     if (!result.has(report.journeyPointId)) {
       result.set(report.journeyPointId, report);
     }
@@ -30,11 +36,7 @@ export function prioritizedActiveReports(
   focusReportId: string | undefined,
   now = new Date(),
 ): ActivePassengerReport[] {
-  const nowTime = now.getTime();
-  const visible = (reports ?? []).filter((report) => {
-    const expiresAt = Date.parse(report.expiresAt);
-    return Number.isFinite(expiresAt) && expiresAt > nowTime;
-  });
+  const visible = (reports ?? []).filter((report) => activeReportIsFresh(report, now));
   if (!focusReportId) return visible;
   return [...visible].sort((left, right) => {
     if (left.id === focusReportId) return -1;

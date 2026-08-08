@@ -8,6 +8,10 @@ export interface ReportFeedback {
   locksSubmission?: boolean;
 }
 
+export interface ConfirmationFeedback extends ReportFeedback {
+  dismissesReport?: boolean;
+}
+
 export function locationFailureFeedback(reason: PassengerLocationFailureReason): ReportFeedback {
   if (reason === 'permission_blocked') {
     return {
@@ -65,6 +69,78 @@ export function offlineReportFeedback(): ReportFeedback {
   };
 }
 
+export function offlineConfirmationFeedback(): ConfirmationFeedback {
+  return {
+    title: 'אין חיבור לרשת',
+    detail: 'אפשר לאשר או לסתור דיווח רק בזמן אמת, כל עוד הוא בתוקף. האישור לא נשמר לתור מאוחר יותר.',
+    tone: 'warning',
+  };
+}
+
+export function expiredConfirmationFeedback(): ConfirmationFeedback {
+  return {
+    title: 'תוקף הדיווח הסתיים',
+    detail: 'הדיווח הוסר מרשימת האימות ולא נשלחה תגובה מאוחרת.',
+    tone: 'warning',
+    dismissesReport: true,
+  };
+}
+
+export function activeReportsLoadFeedback(error: unknown): ReportFeedback {
+  return {
+    title: 'לא הצלחנו לטעון דיווחים פעילים',
+    detail: safeHebrewErrorDetail(error, 'נסו לרענן בעוד רגע. היעדר הרשימה אינו אומר שאין דיווחים או שהשירות פועל כרגיל.'),
+    tone: 'error',
+  };
+}
+
+export function confirmationApiErrorFeedback(error: unknown): ConfirmationFeedback {
+  const status = apiErrorStatus(error);
+  if (status === 404) {
+    return {
+      title: 'הדיווח כבר אינו זמין',
+      detail: 'ייתכן שהדיווח הוסר לפני שהאישור נשלח. הוא לא יוצג שוב במכשיר הזה.',
+      tone: 'warning',
+      dismissesReport: true,
+    };
+  }
+  if (status === 409) {
+    return {
+      title: 'לא ניתן לאשר את הדיווח מהמכשיר הזה',
+      detail: safeHebrewErrorDetail(error, 'ייתכן שכבר הגבתם לדיווח או שהוא נשלח מאותו מכשיר.'),
+      tone: 'warning',
+      dismissesReport: true,
+    };
+  }
+  if (status === 410) return expiredConfirmationFeedback();
+  if (status === 429) {
+    return {
+      title: 'נשלחו יותר מדי תגובות בזמן קצר',
+      detail: 'המתינו דקה לפני ניסיון נוסף. ההגבלה מגינה על עצמאות האימותים.',
+      tone: 'warning',
+    };
+  }
+  if (status === 403) {
+    return {
+      title: 'לא ניתן לאמת את גרסת האפליקציה',
+      detail: 'ודאו שהאפליקציה הותקנה מהחנות ושהחיבור פעיל, ואז נסו שוב.',
+      tone: 'error',
+    };
+  }
+  if (status === 503) {
+    return {
+      title: 'שירות אימות המכשיר אינו זמין',
+      detail: 'התגובה לא נשלחה בלי אימות. נסו שוב בעוד כמה דקות.',
+      tone: 'error',
+    };
+  }
+  return {
+    title: 'התגובה לדיווח לא נשלחה',
+    detail: safeHebrewErrorDetail(error, 'אירעה תקלה זמנית. נסו שוב כל עוד הדיווח עדיין מופיע.'),
+    tone: 'error',
+  };
+}
+
 export function reportApiErrorFeedback(error: unknown): ReportFeedback {
   const status = apiErrorStatus(error);
   if (status === 409) {
@@ -91,7 +167,7 @@ export function reportApiErrorFeedback(error: unknown): ReportFeedback {
   }
   return {
     title: 'הדיווח לא נשלח',
-    detail: error instanceof Error ? error.message : 'אירעה תקלה זמנית. נסו שוב.',
+    detail: safeHebrewErrorDetail(error, 'אירעה תקלה זמנית. נסו שוב.'),
     tone: 'error',
   };
 }
@@ -99,4 +175,11 @@ export function reportApiErrorFeedback(error: unknown): ReportFeedback {
 function apiErrorStatus(error: unknown) {
   if (!error || typeof error !== 'object' || !('status' in error)) return undefined;
   return typeof error.status === 'number' ? error.status : undefined;
+}
+
+function safeHebrewErrorDetail(error: unknown, fallback: string) {
+  if (!(error instanceof Error)) return fallback;
+  const message = error.message.trim().replace(/\s+/g, ' ');
+  if (!/[\u0590-\u05FF]/.test(message) || /[A-Za-z]/.test(message)) return fallback;
+  return message;
 }

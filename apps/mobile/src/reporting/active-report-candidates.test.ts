@@ -2,6 +2,7 @@ import type { ActivePassengerReport } from '@derech/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
+  activeReportIsFresh,
   activeReportsByJourney,
   boundedJourneyPointIds,
   MAXIMUM_ACTIVE_REPORT_JOURNEYS,
@@ -27,6 +28,12 @@ function report(
 }
 
 describe('active report candidates', () => {
+  it('treats an invalid or boundary expiry as no longer actionable', () => {
+    expect(activeReportIsFresh(report('fresh', 'jp-a'), NOW)).toBe(true);
+    expect(activeReportIsFresh(report('boundary', 'jp-a', NOW.toISOString()), NOW)).toBe(false);
+    expect(activeReportIsFresh(report('invalid', 'jp-a', 'invalid'), NOW)).toBe(false);
+  });
+
   it('deduplicates, validates, sorts and bounds journey IDs before one batch request', () => {
     const values = Array.from(
       { length: MAXIMUM_ACTIVE_REPORT_JOURNEYS + 4 },

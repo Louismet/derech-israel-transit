@@ -9,11 +9,12 @@ import { activeReportStatusLabel, confirmationCountLabel } from './active-report
 
 interface ActiveReportCardProps {
   report: ActivePassengerReport;
+  disabled: boolean;
   pending: boolean;
   onRespond: (agrees: boolean) => void;
 }
 
-export function ActiveReportCard({ report, pending, onRespond }: ActiveReportCardProps) {
+export function ActiveReportCard({ report, disabled, pending, onRespond }: ActiveReportCardProps) {
   const disputed = report.agreementStatus === 'disputed';
   return (
     <View
@@ -43,13 +44,15 @@ export function ActiveReportCard({ report, pending, onRespond }: ActiveReportCar
       <View style={{ flexDirection: 'row-reverse', gap: 8 }}>
         <ResponseButton
           label="גם אני ראיתי כך"
-          disabled={pending}
+          disabled={disabled}
+          pending={pending}
           onPress={() => onRespond(true)}
           primary
         />
         <ResponseButton
           label="ראיתי אחרת"
-          disabled={pending}
+          disabled={disabled}
+          pending={pending}
           onPress={() => onRespond(false)}
         />
       </View>
@@ -60,11 +63,13 @@ export function ActiveReportCard({ report, pending, onRespond }: ActiveReportCar
 function ResponseButton({
   label,
   disabled,
+  pending,
   onPress,
   primary = false,
 }: {
   label: string;
   disabled: boolean;
+  pending: boolean;
   onPress: () => void;
   primary?: boolean;
 }) {
@@ -72,6 +77,7 @@ function ResponseButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ busy: pending, disabled }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({
@@ -88,7 +94,7 @@ function ResponseButton({
       })}
     >
       <Text style={{ color: primary ? colors.white : colors.label, fontSize: 12, fontWeight: '900', textAlign: 'center' }}>
-        {disabled ? 'שומרים…' : label}
+        {pending ? 'שומרים…' : label}
       </Text>
     </Pressable>
   );

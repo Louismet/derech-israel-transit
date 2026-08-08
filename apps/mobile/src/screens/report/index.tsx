@@ -1,6 +1,6 @@
-import type { Arrival, ReportType } from '@derech/contracts';
+import type { ActivePassengerReport, Arrival, ReportType } from '@derech/contracts';
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { ArrivalRow } from '@/components/arrival-row';
@@ -18,7 +18,7 @@ import {
 } from '@/hooks/use-transit-data';
 import { usePassengerLocation } from '@/location/passenger-location';
 import { ActiveReportCard } from '@/reporting/active-report-card';
-import { prioritizedActiveReports } from '@/reporting/active-report-candidates';
+import { activeReportIsFresh, prioritizedActiveReports } from '@/reporting/active-report-candidates';
 import {
   includeExactReportChoice,
   resolveReportChoice,
@@ -26,9 +26,13 @@ import {
 import { reportJourneyChoiceCopy } from '@/reporting/report-journey-choice';
 import { reportTypeAvailable, reportTypeParam } from '@/reporting/quick-report';
 import {
+  activeReportsLoadFeedback,
+  confirmationApiErrorFeedback,
   distantLocationFeedback,
+  expiredConfirmationFeedback,
   inaccurateLocationFeedback,
   locationFailureFeedback,
+  offlineConfirmationFeedback,
   offlineReportFeedback,
   outsideReportWindowFeedback,
   reportApiErrorFeedback,
@@ -69,7 +73,12 @@ export function ReportScreen() {
     : requestedReportType ?? 'arrived';
   const [selection, setSelection] = useState<{ context: string; arrivalId: string }>();
   const [localFeedback, setLocalFeedback] = useState<ReportFeedback>();
-  const [confirmationError, setConfirmationError] = useState<string>();
+  const [confirmationFeedback, setConfirmationFeedback] = useState<ReportFeedback>();
+  const [dismissedReportIds, setDismissedReportIds] = useState<string[]>([]);
+  const evidenceActionRef = useRef(false);
+  const [evidenceAction, setEvidenceAction] = useState<
+    { kind: 'submit' } | { kind: 'confirmation'; reportId: string }
+  >();
   const online = useOnlineStatus();
 
   const choices = useMemo(
@@ -102,8 +111,9 @@ export function ReportScreen() {
   }), [choices, explicitArrivalId, journeyPointId]);
   const activeReports = useActiveReports(online ? selected?.arrival.journeyPointId : undefined);
   const displayedActiveReports = useMemo(
-    () => prioritizedActiveReports(activeReports.data, focusReportId),
-    [activeReports.data, focusReportId],
+    () => prioritizedActiveReports(activeReports.data, focusReportId)
+      .filter((report) => !dismissedReportIds.includes(report.id)),
+    [activeReports.data, dismissedReportIds, focusReportId],
   );
   const confirmationMutation = useConfirmReport();
   const exactTargetPending = Boolean(
@@ -114,9 +124,32 @@ export function ReportScreen() {
   );
   const apiFeedback = mutation.error ? reportApiErrorFeedback(mutation.error) : undefined;
   const submissionLocked = Boolean(mutation.data?.accepted || apiFeedback?.locksSubmission);
+  const evidenceBusy = Boolean(
+    evidenceAction || mutation.isPending || confirmationMutation.isPending,
+  );
+
+  function beginEvidenceAction(
+    action: { kind: 'submit' } | { kind: 'confirmation'; reportId: string },
+  ) {
+    if (evidenceActionRef.current) return false;
+    evidenceActionRef.current = true;
+    setEvidenceAction(action);
+    return true;
+  }
+
+  function endEvidenceAction() {
+    evidenceActionRef.current = false;
+    setEvidenceAction(undefined);
+  }
+
+  function dismissActiveReport(reportId: string) {
+    setDismissedReportIds((current) => current.includes(reportId)
+      ? current
+      : [...current, reportId]);
+  }
 
   async function submit() {
-    if (!selected) return;
+    if (!selected || submissionLocked || evidenceActionRef.current) return;
     setLocalFeedback(undefined);
     if (!submissionLocked) mutation.reset();
     if (!online) {
@@ -127,65 +160,89 @@ export function ReportScreen() {
       setLocalFeedback(outsideReportWindowFeedback(selectedType === 'did_not_arrive'));
       return;
     }
-    const located = await passengerLocation.locate();
-    if (!located.ok) {
-      setLocalFeedback(locationFailureFeedback(located.reason));
-      return;
-    }
-    if (located.accuracyMeters > 100) {
-      setLocalFeedback(inaccurateLocationFeedback(located.accuracyMeters));
-      return;
-    }
-    const proximity = distanceMeters(located.coordinate, selected.pointCoordinate);
-    if (proximity > 250) {
-      setLocalFeedback(distantLocationFeedback(proximity));
-      return;
-    }
-    mutation.mutate({
-      journeyPointId: selected.arrival.journeyPointId,
-      type: selectedType,
-      occurredAt: new Date().toISOString(),
-      expectedAt: selected.arrival.expectedAt,
-      location: located.coordinate,
-      horizontalAccuracyMeters: located.accuracyMeters,
-    });
-  }
-
-  async function confirmActiveReport(reportId: string, agrees: boolean) {
-    if (!selected) return;
-    setConfirmationError(undefined);
-    confirmationMutation.reset();
-    if (!online) {
-      setConfirmationError('צריך חיבור לרשת כדי לאשר דיווח בזמן שהוא עדיין בתוקף.');
-      return;
-    }
-    const located = await passengerLocation.locate();
-    if (!located.ok) {
-      const feedback = locationFailureFeedback(located.reason);
-      setConfirmationError(`${feedback.title}. ${feedback.detail}`);
-      return;
-    }
-    if (located.accuracyMeters > 100) {
-      const feedback = inaccurateLocationFeedback(located.accuracyMeters);
-      setConfirmationError(`${feedback.title}. ${feedback.detail}`);
-      return;
-    }
-    const proximity = distanceMeters(located.coordinate, selected.pointCoordinate);
-    if (proximity > 250) {
-      const feedback = distantLocationFeedback(proximity);
-      setConfirmationError(`${feedback.title}. ${feedback.detail}`);
-      return;
-    }
-    confirmationMutation.mutate({
-      reportId,
-      journeyPointId: selected.arrival.journeyPointId,
-      confirmation: {
-        agrees,
+    if (!beginEvidenceAction({ kind: 'submit' })) return;
+    try {
+      const located = await passengerLocation.locate();
+      if (!located.ok) {
+        setLocalFeedback(locationFailureFeedback(located.reason));
+        return;
+      }
+      if (located.accuracyMeters > 100) {
+        setLocalFeedback(inaccurateLocationFeedback(located.accuracyMeters));
+        return;
+      }
+      const proximity = distanceMeters(located.coordinate, selected.pointCoordinate);
+      if (proximity > 250) {
+        setLocalFeedback(distantLocationFeedback(proximity));
+        return;
+      }
+      await mutation.mutateAsync({
+        journeyPointId: selected.arrival.journeyPointId,
+        type: selectedType,
         occurredAt: new Date().toISOString(),
+        expectedAt: selected.arrival.expectedAt,
         location: located.coordinate,
         horizontalAccuracyMeters: located.accuracyMeters,
-      },
-    });
+      });
+    } catch {
+      // The mutation retains its localized error for the structured feedback card.
+    } finally {
+      endEvidenceAction();
+    }
+  }
+
+  async function confirmActiveReport(report: ActivePassengerReport, agrees: boolean) {
+    if (!selected || evidenceActionRef.current) return;
+    setConfirmationFeedback(undefined);
+    confirmationMutation.reset();
+    if (!online) {
+      setConfirmationFeedback(offlineConfirmationFeedback());
+      return;
+    }
+    if (!activeReportIsFresh(report)) {
+      setConfirmationFeedback(expiredConfirmationFeedback());
+      dismissActiveReport(report.id);
+      return;
+    }
+    if (!beginEvidenceAction({ kind: 'confirmation', reportId: report.id })) return;
+    try {
+      const located = await passengerLocation.locate();
+      if (!located.ok) {
+        setConfirmationFeedback(locationFailureFeedback(located.reason));
+        return;
+      }
+      if (located.accuracyMeters > 100) {
+        setConfirmationFeedback(inaccurateLocationFeedback(located.accuracyMeters));
+        return;
+      }
+      const proximity = distanceMeters(located.coordinate, selected.pointCoordinate);
+      if (proximity > 250) {
+        setConfirmationFeedback(distantLocationFeedback(proximity));
+        return;
+      }
+      const receipt = await confirmationMutation.mutateAsync({
+        reportId: report.id,
+        journeyPointId: selected.arrival.journeyPointId,
+        confirmation: {
+          agrees,
+          occurredAt: new Date().toISOString(),
+          location: located.coordinate,
+          horizontalAccuracyMeters: located.accuracyMeters,
+        },
+      });
+      dismissActiveReport(report.id);
+      setConfirmationFeedback({
+        title: agrees ? 'האישור נשמר' : 'המידע הסותר נשמר',
+        detail: receipt.message,
+        tone: 'success',
+      });
+    } catch (error) {
+      const feedback = confirmationApiErrorFeedback(error);
+      setConfirmationFeedback(feedback);
+      if (feedback.dismissesReport) dismissActiveReport(report.id);
+    } finally {
+      endEvidenceAction();
+    }
   }
 
   return (
@@ -203,7 +260,8 @@ export function ReportScreen() {
 
       <Pressable
         accessibilityRole="button"
-        disabled={passengerLocation.locating}
+        accessibilityState={{ busy: passengerLocation.locating, disabled: passengerLocation.locating || evidenceBusy }}
+        disabled={passengerLocation.locating || evidenceBusy}
         onPress={() => void passengerLocation.locate()}
         style={{ alignSelf: 'flex-end', paddingVertical: 7, paddingHorizontal: 4 }}
       >
@@ -278,11 +336,12 @@ export function ReportScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={choiceCopy.accessibilityLabel}
-                accessibilityState={{ selected: isSelected }}
+                accessibilityState={{ disabled: evidenceBusy, selected: isSelected }}
+                disabled={evidenceBusy}
                 onPress={() => {
                   setSelection({ context: selectionContext, arrivalId: arrival.id });
                   setLocalFeedback(undefined);
-                  setConfirmationError(undefined);
+                  setConfirmationFeedback(undefined);
                   mutation.reset();
                   confirmationMutation.reset();
                 }}
@@ -293,7 +352,7 @@ export function ReportScreen() {
                   borderTopWidth: 1,
                   justifyContent: 'center',
                   minHeight: 44,
-                  opacity: pressed ? 0.72 : 1,
+                  opacity: evidenceBusy ? 0.55 : pressed ? 0.72 : 1,
                   paddingHorizontal: 10,
                   paddingVertical: 8,
                 })}
@@ -320,8 +379,9 @@ export function ReportScreen() {
           <ActiveReportCard
             key={report.id}
             report={report}
-            pending={confirmationMutation.isPending && confirmationMutation.variables?.reportId === report.id}
-            onRespond={(agrees) => void confirmActiveReport(report.id, agrees)}
+            disabled={evidenceBusy}
+            pending={evidenceAction?.kind === 'confirmation' && evidenceAction.reportId === report.id}
+            onRespond={(agrees) => void confirmActiveReport(report, agrees)}
           />
         ))}
         {selected && !online ? (
@@ -339,27 +399,16 @@ export function ReportScreen() {
             בחרו נסיעה כדי לראות אם נוסעים אחרים דיווחו עליה.
           </Text>
         ) : null}
-        {confirmationError ? (
-          <Text accessibilityRole="alert" selectable style={{ color: colors.red, textAlign: 'right' }}>
-            {confirmationError}
-          </Text>
-        ) : null}
-        {confirmationMutation.error ? (
-          <Text accessibilityRole="alert" selectable style={{ color: colors.red, textAlign: 'right' }}>
-            {confirmationMutation.error.message}
-          </Text>
-        ) : null}
         {activeReports.error ? (
-          <Text accessibilityRole="alert" selectable style={{ color: colors.red, textAlign: 'right' }}>
-            {activeReports.error.message}
-          </Text>
+          <ReportFeedbackCard feedback={activeReportsLoadFeedback(activeReports.error)} />
         ) : null}
-        {confirmationMutation.data ? (
-          <View style={{ backgroundColor: colors.primarySoft, borderRadius: 14, padding: 11 }}>
-            <Text selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
-              {confirmationMutation.data.message}
-            </Text>
-          </View>
+        {confirmationFeedback ? (
+          <ReportFeedbackCard
+            feedback={confirmationFeedback}
+            onOpenSettings={confirmationFeedback.action === 'open_settings'
+              ? () => void Linking.openSettings()
+              : undefined}
+          />
         ) : null}
       </SectionCard>
 
@@ -381,8 +430,8 @@ export function ReportScreen() {
                 key={type}
                 accessibilityRole="radio"
                 aria-checked={active}
-                accessibilityState={{ checked: active, disabled: submissionLocked }}
-                disabled={submissionLocked}
+                accessibilityState={{ checked: active, disabled: submissionLocked || evidenceBusy }}
+                disabled={submissionLocked || evidenceBusy}
                 onPress={() => {
                   setReportTypeSelection({ context: reportTypeContext, type });
                   setLocalFeedback(undefined);
@@ -397,7 +446,7 @@ export function ReportScreen() {
                   borderWidth: active ? 2 : 1,
                   borderColor: active ? colors.primary : colors.separator,
                   backgroundColor: active ? colors.primarySoft : colors.elevated,
-                  opacity: submissionLocked ? 0.58 : pressed ? 0.8 : 1,
+                  opacity: submissionLocked || evidenceBusy ? 0.58 : pressed ? 0.8 : 1,
                   gap: 5,
                 })}>
                 <Text selectable style={{ color: active ? colors.primary : colors.label, fontWeight: '800', textAlign: 'right' }}>
@@ -410,8 +459,8 @@ export function ReportScreen() {
             );
           })}
         </View>
-        <PrimaryButton disabled={!selected || mutation.isPending || !online || submissionLocked} onPress={() => void submit()}>
-          {mutation.isPending
+        <PrimaryButton disabled={!selected || !online || submissionLocked || evidenceBusy} onPress={() => void submit()}>
+          {evidenceAction?.kind === 'submit' || mutation.isPending
             ? 'בודקים מיקום…'
             : submissionLocked ? 'הדיווח לנסיעה הזו כבר נרשם' : 'שליחת דיווח'}
         </PrimaryButton>
@@ -420,7 +469,9 @@ export function ReportScreen() {
             דיווחים אינם נשמרים בתור ללא חיבור, כדי שלא יגיעו מאוחר וייראו כאירוע נוכחי.
           </Text>
         ) : null}
-        {mutation.isPending ? <ActivityIndicator color={colors.primary} /> : null}
+        {evidenceAction?.kind === 'submit' || mutation.isPending
+          ? <ActivityIndicator color={colors.primary} />
+          : null}
         {localFeedback ? (
           <ReportFeedbackCard
             feedback={localFeedback}
