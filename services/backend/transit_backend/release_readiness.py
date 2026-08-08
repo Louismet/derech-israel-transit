@@ -20,6 +20,7 @@ from .feed_sync import (
     read_trip_id_metadata,
 )
 from .gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
+from .release_contracts import OFFICIAL_DATA_ENVIRONMENT, PRODUCTION_SMOKE_VERSION
 from .schedule_index import INDEX_FILE, INDEX_METADATA_FILE, read_schedule_index_metadata
 
 CheckStatus = Literal["pass", "fail", "manual"]
@@ -95,6 +96,9 @@ EVIDENCE_GATES = {
         365,
     ),
 }
+PRODUCTION_SMOKE_GATE_CODES = frozenset(
+    {"siri_authorized_live", "service_alerts_authorized_feed"}
+)
 
 
 @dataclass(frozen=True)
@@ -276,6 +280,7 @@ def evaluate_beta_readiness(
 
     _mobile_checks(checks, mobile)
     evidence, evidence_error = _load_evidence(evidence_path)
+    production_smoke_pair_valid = _production_smoke_pair_valid(evidence)
     if evidence_error:
         checks.append(
             ReadinessCheck(
@@ -293,6 +298,8 @@ def evaluate_beta_readiness(
                     evidence.get(code),
                     now=instant,
                     maximum_age=timedelta(days=maximum_age_days),
+                    production_smoke_required=code in PRODUCTION_SMOKE_GATE_CODES,
+                    production_smoke_pair_valid=production_smoke_pair_valid,
                 ),
                 title=title,
                 action=action,
@@ -504,6 +511,8 @@ def _evidence_status(
     *,
     now: datetime,
     maximum_age: timedelta,
+    production_smoke_required: bool = False,
+    production_smoke_pair_valid: bool = False,
 ) -> CheckStatus:
     if not isinstance(value, dict) or value.get("status") != "passed":
         return "manual"
@@ -516,7 +525,96 @@ def _evidence_status(
         return "manual"
     if expires_at is not None and (expires_at < verified_at or now > expires_at):
         return "manual"
+    if production_smoke_required and not production_smoke_pair_valid:
+        return "manual"
     return "pass"
+
+
+def _production_smoke_pair_valid(evidence: Mapping[str, object]) -> bool:
+    siri = evidence.get("siri_authorized_live")
+    alerts = evidence.get("service_alerts_authorized_feed")
+    if not isinstance(siri, dict) or not isinstance(alerts, dict):
+        return False
+    siri_verified = _parse_timestamp(siri.get("verifiedAt"))
+    alerts_verified = _parse_timestamp(alerts.get("verifiedAt"))
+    siri_expires = _parse_timestamp(siri.get("expiresAt"))
+    alerts_expires = _parse_timestamp(alerts.get("expiresAt"))
+    siri_reference = siri.get("evidenceRef")
+    alerts_reference = alerts.get("evidenceRef")
+    if (
+        siri_verified is None
+        or siri_verified != alerts_verified
+        or siri_expires is None
+        or siri_expires != alerts_expires
+        or siri_expires - siri_verified != timedelta(days=7)
+        or not isinstance(siri_reference, str)
+        or not isinstance(alerts_reference, str)
+        or not siri_reference.startswith("smoke/siri/")
+        or not alerts_reference.startswith("smoke/service-alerts/")
+        or siri_reference.removeprefix("smoke/siri/")
+        != alerts_reference.removeprefix("smoke/service-alerts/")
+    ):
+        return False
+    return _valid_siri_smoke_details(siri.get("details"), verified_at=siri_verified) and (
+        _valid_service_alert_smoke_details(
+            alerts.get("details"),
+            verified_at=siri_verified,
+        )
+    )
+
+
+def _valid_siri_smoke_details(value: object, *, verified_at: datetime) -> bool:
+    if not _valid_common_smoke_details(value) or not isinstance(value, dict):
+        return False
+    checked_at = _parse_timestamp(value.get("siriCheckedAt"))
+    live_counts = value.get("liveModeCounts")
+    return bool(
+        _valid_sha256(value.get("gtfsSha256"))
+        and _valid_sha256(value.get("tripIdMapSha256"))
+        and checked_at is not None
+        and abs(verified_at - checked_at) <= timedelta(minutes=5)
+        and _is_int_between(value.get("probeCount"), minimum=1, maximum=20)
+        and isinstance(live_counts, dict)
+        and _is_int_between(live_counts.get("bus"), minimum=1)
+        and _is_int_between(live_counts.get("rail"), minimum=1)
+    )
+
+
+def _valid_service_alert_smoke_details(value: object, *, verified_at: datetime) -> bool:
+    if not _valid_common_smoke_details(value) or not isinstance(value, dict):
+        return False
+    checked_at = _parse_timestamp(value.get("checkedAt"))
+    feed_timestamp = _parse_timestamp(value.get("feedTimestamp"))
+    return bool(
+        checked_at is not None
+        and abs(verified_at - checked_at) <= timedelta(minutes=5)
+        and feed_timestamp is not None
+        and feed_timestamp <= verified_at + timedelta(minutes=5)
+        and verified_at - feed_timestamp <= timedelta(minutes=30)
+        and _valid_sha256(value.get("payloadHash"))
+        and _is_int_between(value.get("currentAlerts"), minimum=0)
+    )
+
+
+def _valid_common_smoke_details(value: object) -> bool:
+    return bool(
+        isinstance(value, dict)
+        and value.get("smokeVersion") == PRODUCTION_SMOKE_VERSION
+        and value.get("dataEnvironment") == OFFICIAL_DATA_ENVIRONMENT
+    )
+
+
+def _valid_sha256(value: object) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{64}", value))
+
+
+def _is_int_between(value: object, *, minimum: int, maximum: int | None = None) -> bool:
+    return bool(
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and value >= minimum
+        and (maximum is None or value <= maximum)
+    )
 
 
 def _parse_timestamp(value: object) -> datetime | None:

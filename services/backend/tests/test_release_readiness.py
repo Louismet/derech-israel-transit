@@ -7,6 +7,7 @@ from cryptography.fernet import Fernet
 from transit_backend.config import Settings
 from transit_backend.feed_sync import CURRENT_ARCHIVE, TRIP_ID_ARCHIVE, TRIP_ID_METADATA_FILE
 from transit_backend.gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
+from transit_backend.release_contracts import PRODUCTION_SMOKE_VERSION
 from transit_backend.release_readiness import (
     EVIDENCE_GATES,
     evaluate_beta_readiness,
@@ -65,6 +66,38 @@ def test_complete_config_and_fresh_receipts_pass_strict_readiness(tmp_path) -> N
     assert result.deployment_ready is True
     assert {check.status for check in result.checks} == {"pass"}
     assert "הבטא מוכנה לפריסה" in render_text(result)
+
+
+def test_strict_readiness_rejects_unpaired_or_malformed_smoke_receipts(tmp_path) -> None:
+    evidence_path = _write_evidence(tmp_path, verified_at=NOW - timedelta(hours=1))
+    original = json.loads(evidence_path.read_text(encoding="utf-8"))
+    mutations = (
+        ("siri_authorized_live", "details", "dataEnvironment", "demo"),
+        ("service_alerts_authorized_feed", "details", "smokeVersion", "old-version"),
+        ("siri_authorized_live", "details", "gtfsSha256", "short"),
+        ("service_alerts_authorized_feed", "details", "payloadHash", "short"),
+        ("service_alerts_authorized_feed", None, "evidenceRef", "smoke/service-alerts/other-run"),
+    )
+
+    for code, container, field, value in mutations:
+        payload = json.loads(json.dumps(original))
+        target = payload["checks"][code]
+        if container is not None:
+            target = target[container]
+        target[field] = value
+        evidence_path.write_text(json.dumps(payload), encoding="utf-8")
+
+        result = evaluate_beta_readiness(
+            _complete_settings(tmp_path),
+            mobile_environment=_complete_mobile_environment(),
+            evidence_path=evidence_path,
+            now=NOW,
+        )
+        statuses = {check.code: check.status for check in result.checks}
+
+        assert statuses["siri_authorized_live"] == "manual"
+        assert statuses["service_alerts_authorized_feed"] == "manual"
+        assert result.deployment_ready is False
 
 
 def test_beta_rejects_enforcement_reused_secrets_and_unsafe_origins(tmp_path) -> None:
@@ -301,7 +334,7 @@ def _write_evidence(
     tmp_path,
     *,
     verified_at: datetime,
-    overrides: dict[str, dict[str, str]] | None = None,
+    overrides: dict[str, dict[str, object]] | None = None,
 ):
     checks = {}
     for code in EVIDENCE_GATES:
@@ -311,6 +344,37 @@ def _write_evidence(
             "expiresAt": (NOW + timedelta(days=2)).isoformat(),
             "evidenceRef": f"ops/{code}/run-001",
         }
+        if code == "siri_authorized_live":
+            entry.update(
+                {
+                    "expiresAt": (verified_at + timedelta(days=7)).isoformat(),
+                    "evidenceRef": "smoke/siri/test-run",
+                    "details": {
+                        "smokeVersion": PRODUCTION_SMOKE_VERSION,
+                        "dataEnvironment": "official",
+                        "gtfsSha256": "a" * 64,
+                        "tripIdMapSha256": "b" * 64,
+                        "siriCheckedAt": verified_at.isoformat(),
+                        "probeCount": 4,
+                        "liveModeCounts": {"bus": 1, "rail": 1},
+                    },
+                }
+            )
+        elif code == "service_alerts_authorized_feed":
+            entry.update(
+                {
+                    "expiresAt": (verified_at + timedelta(days=7)).isoformat(),
+                    "evidenceRef": "smoke/service-alerts/test-run",
+                    "details": {
+                        "smokeVersion": PRODUCTION_SMOKE_VERSION,
+                        "dataEnvironment": "official",
+                        "checkedAt": verified_at.isoformat(),
+                        "feedTimestamp": (verified_at - timedelta(minutes=2)).isoformat(),
+                        "payloadHash": "c" * 64,
+                        "currentAlerts": 0,
+                    },
+                }
+            )
         entry.update((overrides or {}).get(code, {}))
         checks[code] = entry
     path = tmp_path / "evidence.json"

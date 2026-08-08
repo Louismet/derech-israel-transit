@@ -11,12 +11,15 @@ from urllib.parse import quote, urlparse
 
 import httpx
 
+from .release_contracts import (
+    DATA_ENVIRONMENT_HEADER,
+    OFFICIAL_DATA_ENVIRONMENT,
+    PRODUCTION_SMOKE_VERSION,
+)
 from .release_readiness import configure_utf8_console
 
 TransitProbeMode = Literal["bus", "rail"]
-DATA_ENVIRONMENT_HEADER = "X-Derech-Data-Environment"
-OFFICIAL_DATA_ENVIRONMENT = "official"
-SMOKE_VERSION = "production-transit-feeds-v5"
+SMOKE_VERSION = PRODUCTION_SMOKE_VERSION
 
 
 @dataclass(frozen=True)

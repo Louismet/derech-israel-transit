@@ -92,6 +92,7 @@ from .outcomes import (
     aggregate_reliability_by_weekday,
 )
 from .prediction_activation import ActivationPolicy, PredictionActivationStore
+from .release_contracts import DATA_ENVIRONMENT_HEADER
 from .report_store import (
     ActivePassengerReport,
     DuplicateConfirmationError,
@@ -117,8 +118,6 @@ from .siri import SiriClient, SiriGateway, SiriLiveResult
 from .siri_store import SiriAuditStore
 
 LOGGER = logging.getLogger("derech.api")
-
-DATA_ENVIRONMENT_HEADER = "X-Derech-Data-Environment"
 _RELIABILITY_PERIOD_DAYS = 28
 _RELIABILITY_MINIMUM_SCHEDULED = 30
 _RELIABILITY_MINIMUM_COVERAGE = 0.30
