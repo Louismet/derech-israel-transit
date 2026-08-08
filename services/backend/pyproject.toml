@@ -49,6 +49,7 @@ derech-coordination-monitoring-worker = "transit_backend.coordination_monitoring
 derech-release-readiness = "transit_backend.release_readiness:main"
 derech-deployment-smoke = "transit_backend.deployment_smoke:main"
 derech-supabase-smoke = "transit_backend.supabase_smoke:main"
+derech-google-key-smoke = "transit_backend.google_key_smoke:main"
 derech-service-alert-worker = "transit_backend.service_alert_worker:main"
 
 [tool.setuptools.packages.find]

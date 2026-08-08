@@ -9,6 +9,10 @@ from transit_backend.config import Settings
 from transit_backend.feed_sync import CURRENT_ARCHIVE, TRIP_ID_ARCHIVE, TRIP_ID_METADATA_FILE
 from transit_backend.gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
 from transit_backend.release_contracts import (
+    GOOGLE_KEY_API_TARGETS,
+    GOOGLE_KEY_APPLICATION_ID,
+    GOOGLE_KEY_RESTRICTION_KINDS,
+    GOOGLE_KEY_SMOKE_VERSION,
     OTP_ROUTE_PROBE_RESULTS,
     PRODUCTION_SMOKE_VERSION,
 )
@@ -144,6 +148,43 @@ def test_strict_readiness_rejects_invalid_supabase_machine_receipt(
     gate = next(
         check for check in result.checks if check.code == "supabase_migrations_applied"
     )
+
+    assert gate.status == "manual"
+    assert result.deployment_ready is False
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    (
+        ("smokeVersion", "old-version"),
+        ("distinctKeys", False),
+        ("projectNumberHash", "short"),
+        ("keyResourceHashes", {"android": "b" * 64}),
+        (
+            "keyResourceHashes",
+            {"android": "b" * 64, "ios": "b" * 64, "server": "d" * 64},
+        ),
+        ("apiTargets", {"server": "places.googleapis.com"}),
+        ("restrictionKinds", {"server": "serverKeyRestrictions"}),
+    ),
+)
+def test_strict_readiness_rejects_invalid_google_key_machine_receipt(
+    tmp_path,
+    field,
+    value,
+) -> None:
+    evidence_path = _write_evidence(tmp_path, verified_at=NOW - timedelta(hours=1))
+    payload = json.loads(evidence_path.read_text(encoding="utf-8"))
+    payload["checks"]["google_key_restrictions"]["details"][field] = value
+    evidence_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    result = evaluate_beta_readiness(
+        _complete_settings(tmp_path),
+        mobile_environment=_complete_mobile_environment(),
+        evidence_path=evidence_path,
+        now=NOW,
+    )
+    gate = next(check for check in result.checks if check.code == "google_key_restrictions")
 
     assert gate.status == "manual"
     assert result.deployment_ready is False
@@ -478,6 +519,34 @@ def _write_evidence(
                         "tripIdMapSha256": "b" * 64,
                         "routeProbeAt": (verified_at + timedelta(days=2)).isoformat(),
                         "routeProbeResults": OTP_ROUTE_PROBE_RESULTS,
+                    },
+                }
+            )
+        elif code == "google_key_restrictions":
+            entry.update(
+                {
+                    "expiresAt": (verified_at + timedelta(days=30)).isoformat(),
+                    "evidenceRef": "smoke/google-api-keys/test-run",
+                    "details": {
+                        "smokeVersion": GOOGLE_KEY_SMOKE_VERSION,
+                        "verifiedKeyCount": 3,
+                        "distinctKeys": True,
+                        "applicationId": GOOGLE_KEY_APPLICATION_ID,
+                        "projectNumberHash": "a" * 64,
+                        "keyResourceHashes": {
+                            "android": "b" * 64,
+                            "ios": "c" * 64,
+                            "server": "d" * 64,
+                        },
+                        "restrictionHashes": {
+                            "android": "e" * 64,
+                            "ios": "f" * 64,
+                            "server": "1" * 64,
+                        },
+                        "androidCertificateHash": "2" * 64,
+                        "serverIpHash": "3" * 64,
+                        "apiTargets": GOOGLE_KEY_API_TARGETS,
+                        "restrictionKinds": GOOGLE_KEY_RESTRICTION_KINDS,
                     },
                 }
             )

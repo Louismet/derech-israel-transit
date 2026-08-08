@@ -53,6 +53,41 @@
         }
       }
     },
+    "google_key_restrictions": {
+      "status": "passed",
+      "verifiedAt": "2026-08-07T09:00:00+03:00",
+      "expiresAt": "2026-09-06T09:00:00+03:00",
+      "evidenceRef": "smoke/google-api-keys/20260807T060000Z-example",
+      "details": {
+        "smokeVersion": "google-api-key-restrictions-v1",
+        "verifiedKeyCount": 3,
+        "distinctKeys": true,
+        "applicationId": "il.derech.transit",
+        "projectNumberHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "keyResourceHashes": {
+          "android": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "ios": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "server": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "restrictionHashes": {
+          "android": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "ios": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "server": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "androidCertificateHash": "2222222222222222222222222222222222222222222222222222222222222222",
+        "serverIpHash": "3333333333333333333333333333333333333333333333333333333333333333",
+        "apiTargets": {
+          "android": "maps-android-backend.googleapis.com",
+          "ios": "maps-ios-backend.googleapis.com",
+          "server": "places.googleapis.com"
+        },
+        "restrictionKinds": {
+          "android": "androidKeyRestrictions",
+          "ios": "iosKeyRestrictions",
+          "server": "serverKeyRestrictions"
+        }
+      }
+    },
     "supabase_migrations_applied": {
       "status": "passed",
       "verifiedAt": "2026-08-07T09:00:00+03:00",

@@ -21,6 +21,10 @@ from .feed_sync import (
 )
 from .gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
 from .release_contracts import (
+    GOOGLE_KEY_API_TARGETS,
+    GOOGLE_KEY_APPLICATION_ID,
+    GOOGLE_KEY_RESTRICTION_KINDS,
+    GOOGLE_KEY_SMOKE_VERSION,
     OFFICIAL_DATA_ENVIRONMENT,
     OTP_ROUTE_PROBE_RESULTS,
     PRODUCTION_SMOKE_VERSION,
@@ -87,8 +91,8 @@ EVIDENCE_GATES = {
     ),
     "google_key_restrictions": (
         "שלושת מפתחות Google מוגבלים כראוי",
-        "אמתו הגבלת IP לשרת, package ו-SHA-1 ל-Android ו-bundle ID ל-iOS.",
-        90,
+        "הריצו קבלת smoke שקוראת מ-Google Cloud את הגבלות IP, Android ו-iOS בפועל.",
+        30,
     ),
     "android_device_qa": (
         "בדיקת Android ממסלול Play הושלמה",
@@ -299,6 +303,9 @@ def evaluate_beta_readiness(
             else None
         ),
     )
+    google_key_smoke_receipt_valid = _valid_google_key_smoke_receipt(
+        evidence.get("google_key_restrictions")
+    )
     if evidence_error:
         checks.append(
             ReadinessCheck(
@@ -320,6 +327,8 @@ def evaluate_beta_readiness(
                     production_smoke_pair_valid=production_smoke_pair_valid,
                     supabase_smoke_required=code == "supabase_migrations_applied",
                     supabase_smoke_receipt_valid=supabase_smoke_receipt_valid,
+                    google_key_smoke_required=code == "google_key_restrictions",
+                    google_key_smoke_receipt_valid=google_key_smoke_receipt_valid,
                 ),
                 title=title,
                 action=action,
@@ -535,6 +544,8 @@ def _evidence_status(
     production_smoke_pair_valid: bool = False,
     supabase_smoke_required: bool = False,
     supabase_smoke_receipt_valid: bool = False,
+    google_key_smoke_required: bool = False,
+    google_key_smoke_receipt_valid: bool = False,
 ) -> CheckStatus:
     if not isinstance(value, dict) or value.get("status") != "passed":
         return "manual"
@@ -550,6 +561,8 @@ def _evidence_status(
     if production_smoke_required and not production_smoke_pair_valid:
         return "manual"
     if supabase_smoke_required and not supabase_smoke_receipt_valid:
+        return "manual"
+    if google_key_smoke_required and not google_key_smoke_receipt_valid:
         return "manual"
     return "pass"
 
@@ -698,6 +711,47 @@ def _valid_supabase_smoke_receipt(
         and _valid_sha256(details.get("writeReceiptHash"))
         and details.get("tableCount") == len(SUPABASE_TABLE_CONTRACT)
         and details.get("writeVerified") is True
+    )
+
+
+def _valid_google_key_smoke_receipt(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    verified_at = _parse_timestamp(value.get("verifiedAt"))
+    expires_at = _parse_timestamp(value.get("expiresAt"))
+    reference = value.get("evidenceRef")
+    details = value.get("details")
+    if not isinstance(details, dict):
+        return False
+    resource_hashes = details.get("keyResourceHashes")
+    restriction_hashes = details.get("restrictionHashes")
+    return bool(
+        value.get("status") == "passed"
+        and verified_at is not None
+        and expires_at is not None
+        and expires_at - verified_at == timedelta(days=30)
+        and isinstance(reference, str)
+        and reference.startswith("smoke/google-api-keys/")
+        and details.get("smokeVersion") == GOOGLE_KEY_SMOKE_VERSION
+        and details.get("verifiedKeyCount") == 3
+        and details.get("distinctKeys") is True
+        and details.get("applicationId") == GOOGLE_KEY_APPLICATION_ID
+        and _valid_sha256(details.get("projectNumberHash"))
+        and _valid_role_hashes(resource_hashes)
+        and len(set(resource_hashes.values())) == 3
+        and _valid_role_hashes(restriction_hashes)
+        and _valid_sha256(details.get("androidCertificateHash"))
+        and _valid_sha256(details.get("serverIpHash"))
+        and details.get("apiTargets") == GOOGLE_KEY_API_TARGETS
+        and details.get("restrictionKinds") == GOOGLE_KEY_RESTRICTION_KINDS
+    )
+
+
+def _valid_role_hashes(value: object) -> bool:
+    return bool(
+        isinstance(value, dict)
+        and set(value) == {"android", "ios", "server"}
+        and all(_valid_sha256(item) for item in value.values())
     )
 
 

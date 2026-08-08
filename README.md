@@ -140,6 +140,19 @@ services/backend/.venv/Scripts/python.exe -m transit_backend.supabase_smoke `
 
 The Supabase smoke checks the exact columns used by accountability, prediction, activation and private coordination exports. It then writes and reads a non-personal private receipt, removes expired receipts, and stores only hashes of the schema contract, project URL and write identifier in release evidence. The service-role key is read from the backend environment, never accepted as a command-line argument, response bodies are never echoed on failure, and the release gate rejects receipts from another project or schema version.
 
+After creating the three production Google keys, enable the [API Keys API](https://docs.cloud.google.com/api-keys/docs/reference/rest/v2/projects.locations.keys). Prefer a custom audit role containing only `apikeys.keys.lookup` and `apikeys.keys.get`; the broader predefined `roles/serviceusage.apiKeysViewer` also works when a custom role is unavailable. Then verify the exact keys loaded by the backend and native build environments:
+
+```powershell
+services/backend/.venv/Scripts/python.exe -m transit_backend.google_key_smoke `
+  --backend-env-file services/backend/.env `
+  --mobile-env-file apps/mobile/.env.production `
+  --android-sha1 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD `
+  --server-ip 1.2.3.4 `
+  --output docs/release-evidence.local.json
+```
+
+Use the real Google Play release-certificate SHA-1 and the backend's fixed public IPv4 address. The runner uses Application Default Credentials or the backend's `GOOGLE_APPLICATION_CREDENTIALS` file only to read API-key metadata. In line with [Google Maps Platform's key-security guidance](https://developers.google.com/maps/api-security-best-practices), it requires three distinct standard keys in one project: Android must allow only `il.derech.transit` plus that certificate and Maps SDK for Android; iOS must allow only the same bundle ID and Maps SDK for iOS; the server key must allow only the fixed `/32` address and Places API (New). The receipt contains hashes of the project, key resources, certificate, IP and restrictions—never a key string, access token, raw credential, or response body.
+
 ## Ministry SIRI live data
 
 The live gateway implements the Ministry's SIRI-SM 2.7 SOAP/XML contract for buses and Israel Railways. It batches nearby stops, caches each stop briefly, enforces the Ministry's one-request-per-second limit, records source health separately, and only upgrades a scheduled journey to `live` when a fresh observation can be conservatively matched. For buses, SIRI's `DatedVehicleJourneyRef` is resolved through the Ministry's `TripIdToDate.txt` `TripId`; it is not assumed to equal `trips.txt.trip_id`. The lookup binds route, direction, service date, official weekday, and origin departure time. Exactly one mapping is required: no match or multiple matches stays unresolved, and the line/time fallback is disabled whenever the official map is available. A stale, missing, disabled, failed, or unresolved feed becomes `data_unavailable`; it never becomes a cancellation.
