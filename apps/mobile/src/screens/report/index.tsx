@@ -1,7 +1,7 @@
 import type { Arrival, ReportType } from '@derech/contracts';
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { ArrivalRow } from '@/components/arrival-row';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
@@ -24,8 +24,18 @@ import {
   resolveReportChoice,
 } from '@/reporting/report-choice-selection';
 import { reportJourneyChoiceCopy } from '@/reporting/report-journey-choice';
-import { reportTypeParam } from '@/reporting/quick-report';
+import { reportTypeAvailable, reportTypeParam } from '@/reporting/quick-report';
+import {
+  distantLocationFeedback,
+  inaccurateLocationFeedback,
+  locationFailureFeedback,
+  offlineReportFeedback,
+  outsideReportWindowFeedback,
+  reportApiErrorFeedback,
+  type ReportFeedback,
+} from '@/reporting/report-submit-feedback';
 import { colors } from '@/theme/colors';
+import { distanceMeters } from '@/utils/geo';
 
 const reportTypes: ReportType[] = [
   'arrived', 'did_not_arrive', 'passed_without_stopping', 'completely_full',
@@ -58,7 +68,7 @@ export function ReportScreen() {
     ? reportTypeSelection.type
     : requestedReportType ?? 'arrived';
   const [selection, setSelection] = useState<{ context: string; arrivalId: string }>();
-  const [localError, setLocalError] = useState<string>();
+  const [localFeedback, setLocalFeedback] = useState<ReportFeedback>();
   const [confirmationError, setConfirmationError] = useState<string>();
   const online = useOnlineStatus();
 
@@ -66,9 +76,13 @@ export function ReportScreen() {
     () => includeExactReportChoice(
       nearby.data?.flatMap((point) => point.arrivals.map((arrival) => ({
         arrival: arrivalWithoutLiveEvidence(arrival, online),
+        pointCoordinate: point.coordinate,
       }))) ?? [],
       journeyPoint.data
-        ? { arrival: arrivalWithoutLiveEvidence(journeyPoint.data.arrival, online) }
+        ? {
+            arrival: arrivalWithoutLiveEvidence(journeyPoint.data.arrival, online),
+            pointCoordinate: journeyPoint.data.point.coordinate,
+          }
         : undefined,
     ),
     [journeyPoint.data, nearby.data, online],
@@ -98,17 +112,33 @@ export function ReportScreen() {
   const exactTargetFailed = Boolean(
     journeyPointId && journeyPoint.isError && !requestedChoice,
   );
+  const apiFeedback = mutation.error ? reportApiErrorFeedback(mutation.error) : undefined;
+  const submissionLocked = Boolean(mutation.data?.accepted || apiFeedback?.locksSubmission);
 
   async function submit() {
     if (!selected) return;
-    setLocalError(undefined);
+    setLocalFeedback(undefined);
+    if (!submissionLocked) mutation.reset();
     if (!online) {
-      setLocalError('צריך חיבור לרשת בזמן הדיווח כדי לאמת שעה, נסיעה וקרבה לתחנה.');
+      setLocalFeedback(offlineReportFeedback());
+      return;
+    }
+    if (!reportTypeAvailable(selected.arrival, selectedType)) {
+      setLocalFeedback(outsideReportWindowFeedback(selectedType === 'did_not_arrive'));
       return;
     }
     const located = await passengerLocation.locate();
-    if (!located) {
-      setLocalError('נדרש מיקום בזמן הדיווח. המיקום המדויק לא נשמר.');
+    if (!located.ok) {
+      setLocalFeedback(locationFailureFeedback(located.reason));
+      return;
+    }
+    if (located.accuracyMeters > 100) {
+      setLocalFeedback(inaccurateLocationFeedback(located.accuracyMeters));
+      return;
+    }
+    const proximity = distanceMeters(located.coordinate, selected.pointCoordinate);
+    if (proximity > 250) {
+      setLocalFeedback(distantLocationFeedback(proximity));
       return;
     }
     mutation.mutate({
@@ -130,8 +160,20 @@ export function ReportScreen() {
       return;
     }
     const located = await passengerLocation.locate();
-    if (!located) {
-      setConfirmationError('נדרש מיקום מדויק ליד התחנה. המיקום עצמו לא יישמר.');
+    if (!located.ok) {
+      const feedback = locationFailureFeedback(located.reason);
+      setConfirmationError(`${feedback.title}. ${feedback.detail}`);
+      return;
+    }
+    if (located.accuracyMeters > 100) {
+      const feedback = inaccurateLocationFeedback(located.accuracyMeters);
+      setConfirmationError(`${feedback.title}. ${feedback.detail}`);
+      return;
+    }
+    const proximity = distanceMeters(located.coordinate, selected.pointCoordinate);
+    if (proximity > 250) {
+      const feedback = distantLocationFeedback(proximity);
+      setConfirmationError(`${feedback.title}. ${feedback.detail}`);
       return;
     }
     confirmationMutation.mutate({
@@ -239,7 +281,7 @@ export function ReportScreen() {
                 accessibilityState={{ selected: isSelected }}
                 onPress={() => {
                   setSelection({ context: selectionContext, arrivalId: arrival.id });
-                  setLocalError(undefined);
+                  setLocalFeedback(undefined);
                   setConfirmationError(undefined);
                   mutation.reset();
                   confirmationMutation.reset();
@@ -339,8 +381,13 @@ export function ReportScreen() {
                 key={type}
                 accessibilityRole="radio"
                 aria-checked={active}
-                accessibilityState={{ checked: active }}
-                onPress={() => setReportTypeSelection({ context: reportTypeContext, type })}
+                accessibilityState={{ checked: active, disabled: submissionLocked }}
+                disabled={submissionLocked}
+                onPress={() => {
+                  setReportTypeSelection({ context: reportTypeContext, type });
+                  setLocalFeedback(undefined);
+                  if (!mutation.data?.accepted) mutation.reset();
+                }}
                 style={({ pressed }) => ({
                   width: '48%',
                   minHeight: 78,
@@ -350,7 +397,7 @@ export function ReportScreen() {
                   borderWidth: active ? 2 : 1,
                   borderColor: active ? colors.primary : colors.separator,
                   backgroundColor: active ? colors.primarySoft : colors.elevated,
-                  opacity: pressed ? 0.8 : 1,
+                  opacity: submissionLocked ? 0.58 : pressed ? 0.8 : 1,
                   gap: 5,
                 })}>
                 <Text selectable style={{ color: active ? colors.primary : colors.label, fontWeight: '800', textAlign: 'right' }}>
@@ -363,8 +410,10 @@ export function ReportScreen() {
             );
           })}
         </View>
-        <PrimaryButton disabled={!selected || mutation.isPending || !online} onPress={() => void submit()}>
-          {mutation.isPending ? 'בודקים מיקום…' : 'שליחת דיווח'}
+        <PrimaryButton disabled={!selected || mutation.isPending || !online || submissionLocked} onPress={() => void submit()}>
+          {mutation.isPending
+            ? 'בודקים מיקום…'
+            : submissionLocked ? 'הדיווח לנסיעה הזו כבר נרשם' : 'שליחת דיווח'}
         </PrimaryButton>
         {!online ? (
           <Text selectable style={{ color: colors.amber, fontWeight: '800', textAlign: 'right' }}>
@@ -372,16 +421,56 @@ export function ReportScreen() {
           </Text>
         ) : null}
         {mutation.isPending ? <ActivityIndicator color={colors.primary} /> : null}
-        {localError ? <Text selectable style={{ color: colors.red, textAlign: 'right' }}>{localError}</Text> : null}
-        {mutation.data ? (
-          <View style={{ backgroundColor: mutation.data.accepted ? colors.primarySoft : colors.redSoft, borderRadius: 16, padding: 13 }}>
-            <Text selectable style={{ color: mutation.data.accepted ? colors.primary : colors.red, fontWeight: '800', textAlign: 'right' }}>
-              {mutation.data.message}
-            </Text>
-          </View>
+        {localFeedback ? (
+          <ReportFeedbackCard
+            feedback={localFeedback}
+            onOpenSettings={localFeedback.action === 'open_settings'
+              ? () => void Linking.openSettings()
+              : undefined}
+          />
         ) : null}
-        {mutation.error ? <Text selectable style={{ color: colors.red, textAlign: 'right' }}>{mutation.error.message}</Text> : null}
+        {mutation.data ? (
+          <ReportFeedbackCard feedback={{
+            title: mutation.data.accepted ? 'הדיווח התקבל' : 'הדיווח לא נקלט',
+            detail: mutation.data.message,
+            tone: mutation.data.accepted ? 'success' : 'error',
+          }} />
+        ) : null}
+        {apiFeedback ? <ReportFeedbackCard feedback={apiFeedback} /> : null}
       </SectionCard>
     </ScrollView>
+  );
+}
+
+function ReportFeedbackCard({
+  feedback,
+  onOpenSettings,
+}: {
+  feedback: ReportFeedback;
+  onOpenSettings?: () => void;
+}) {
+  const tone = feedback.tone === 'success'
+    ? { background: colors.primarySoft, foreground: colors.primary }
+    : feedback.tone === 'warning'
+      ? { background: colors.amberSoft, foreground: colors.amber }
+      : { background: colors.redSoft, foreground: colors.red };
+  return (
+    <View accessibilityRole="alert" style={{ backgroundColor: tone.background, borderRadius: 16, gap: 5, padding: 13 }}>
+      <Text selectable style={{ color: tone.foreground, fontWeight: '900', textAlign: 'right' }}>
+        {feedback.title}
+      </Text>
+      <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>
+        {feedback.detail}
+      </Text>
+      {onOpenSettings ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={onOpenSettings}
+          style={{ alignSelf: 'flex-end', justifyContent: 'center', minHeight: 44, paddingHorizontal: 2 }}
+        >
+          <Text style={{ color: tone.foreground, fontWeight: '900' }}>פתיחת הגדרות המכשיר</Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }

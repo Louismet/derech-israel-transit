@@ -4,6 +4,7 @@ import {
   detailedReportAvailable,
   quickReportAvailability,
   quickReportType,
+  reportTypeAvailable,
   reportTypeParam,
 } from './quick-report';
 
@@ -62,5 +63,13 @@ describe('quick report actions', () => {
       { scheduledAt },
       new Date('2026-08-07T08:15:01+03:00'),
     )).toBe(false);
+  });
+
+  it('applies the exact server window to the final selected report type', () => {
+    expect(reportTypeAvailable({ scheduledAt }, 'arrived', atMinute(15))).toBe(true);
+    expect(reportTypeAvailable({ scheduledAt }, 'arrived', new Date('2026-08-07T08:15:01+03:00'))).toBe(false);
+    expect(reportTypeAvailable({ scheduledAt }, 'did_not_arrive', atMinute(4))).toBe(false);
+    expect(reportTypeAvailable({ scheduledAt }, 'did_not_arrive', atMinute(5))).toBe(true);
+    expect(reportTypeAvailable({ scheduledAt }, 'completely_full', atMinute(16))).toBe(false);
   });
 });

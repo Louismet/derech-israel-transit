@@ -11,8 +11,14 @@ interface PassengerLocationValue {
   accuracyMeters?: number;
   locating: boolean;
   message?: string;
-  locate: () => Promise<{ coordinate: Coordinate; accuracyMeters: number } | undefined>;
+  locate: () => Promise<PassengerLocationResult>;
 }
+
+export type PassengerLocationFailureReason = 'permission_denied' | 'permission_blocked' | 'unavailable';
+
+export type PassengerLocationResult =
+  | { ok: true; coordinate: Coordinate; accuracyMeters: number }
+  | { ok: false; reason: PassengerLocationFailureReason };
 
 const PassengerLocationContext = createContext<PassengerLocationValue | null>(null);
 
@@ -26,20 +32,23 @@ export function PassengerLocationProvider({ children }: PropsWithChildren) {
   const [locating, setLocating] = useState(false);
   const [message, setMessage] = useState<string>();
 
-  async function locate() {
+  async function locate(): Promise<PassengerLocationResult> {
     if (api.localFixtureMode) {
       setCoordinate(DEFAULT_FIXTURE_COORDINATE);
       setAccuracyMeters(20);
       setMessage('מיקום הדגמה פעיל');
-      return { coordinate: DEFAULT_FIXTURE_COORDINATE, accuracyMeters: 20 };
+      return { ok: true, coordinate: DEFAULT_FIXTURE_COORDINATE, accuracyMeters: 20 };
     }
     setLocating(true);
     setMessage(undefined);
     try {
       const permission = await Location.requestForegroundPermissionsAsync();
       if (!permission.granted) {
-        setMessage('נדרשת הרשאת מיקום בזמן השימוש כדי למצוא תחנות לידך');
-        return undefined;
+        const blocked = !permission.canAskAgain;
+        setMessage(blocked
+          ? 'הרשאת המיקום חסומה בהגדרות המכשיר'
+          : 'נדרשת הרשאת מיקום בזמן השימוש כדי למצוא תחנות לידך');
+        return { ok: false, reason: blocked ? 'permission_blocked' : 'permission_denied' };
       }
       const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
       const next = {
@@ -50,10 +59,10 @@ export function PassengerLocationProvider({ children }: PropsWithChildren) {
       setCoordinate(next);
       setAccuracyMeters(nextAccuracy);
       setMessage('המיקום עודכן ואינו נשמר כהיסטוריה');
-      return { coordinate: next, accuracyMeters: nextAccuracy };
+      return { ok: true, coordinate: next, accuracyMeters: nextAccuracy };
     } catch {
       setMessage('לא ניתן לקבל מיקום מדויק כרגע');
-      return undefined;
+      return { ok: false, reason: 'unavailable' };
     } finally {
       setLocating(false);
     }

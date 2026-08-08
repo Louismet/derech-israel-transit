@@ -84,7 +84,7 @@ export function HomeScreen() {
 
   async function selectCurrentLocation() {
     const located = await passengerLocation.locate();
-    if (!located) return;
+    if (!located.ok) return;
     setOrigin('המיקום שלי');
     setOriginCoordinate(located.coordinate);
     setOriginPlace(undefined);

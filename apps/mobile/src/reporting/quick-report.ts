@@ -49,6 +49,18 @@ export function detailedReportAvailable(
     && minutesAfterSchedule <= ARRIVAL_LATE_MINUTES;
 }
 
+export function reportTypeAvailable(
+  arrival: Pick<Arrival, 'scheduledAt'>,
+  type: ReportType,
+  now = new Date(),
+) {
+  if (type === 'did_not_arrive') {
+    return quickReportAvailability(arrival, now)
+      .some((action) => action.type === type && action.enabled);
+  }
+  return detailedReportAvailable(arrival, now);
+}
+
 export function quickReportAvailability(
   arrival: Pick<Arrival, 'scheduledAt'>,
   now = new Date(),
