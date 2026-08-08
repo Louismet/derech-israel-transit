@@ -1,4 +1,6 @@
+import importlib
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -117,6 +119,41 @@ def test_supabase_smoke_fails_closed_on_missing_table_or_mismatched_read() -> No
     assert captured.value.code == "receipt_mismatch"
 
 
+@pytest.mark.parametrize(
+    ("failure", "expected_code"),
+    (
+        ("cleanup", "receipt_cleanup_failed"),
+        ("write_status", "receipt_write_failed"),
+        ("write_shape", "receipt_write_failed"),
+        ("read_missing", "receipt_read_failed"),
+    ),
+)
+def test_supabase_smoke_rejects_incomplete_write_read_cycle(failure, expected_code) -> None:
+    stored: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE":
+            return httpx.Response(500 if failure == "cleanup" else 204)
+        if request.method == "POST":
+            if failure == "write_status":
+                return httpx.Response(403)
+            stored.update(json.loads(request.content))
+            return httpx.Response(201, json=[] if failure == "write_shape" else [stored])
+        if "id=eq." in str(request.url):
+            return httpx.Response(200, json=[] if failure == "read_missing" else [stored])
+        return httpx.Response(200, json=[])
+
+    with pytest.raises(SupabaseSmokeError) as captured:
+        run_supabase_smoke(
+            URL,
+            SECRET,
+            now=NOW,
+            transport=httpx.MockTransport(handler),
+        )
+
+    assert captured.value.code == expected_code
+
+
 def test_supabase_smoke_redacts_transport_and_invalid_json_failures() -> None:
     scenarios = (
         (
@@ -168,6 +205,30 @@ def test_supabase_writer_refuses_invalid_manifest(tmp_path) -> None:
     assert captured.value.code == "evidence_invalid"
     assert path.read_text(encoding="utf-8") == "not-json-secret"
 
+    path.write_text(json.dumps({"schemaVersion": 2, "checks": {}}), encoding="utf-8")
+    with pytest.raises(SupabaseSmokeError) as captured:
+        write_supabase_evidence(path, _receipt())
+    assert captured.value.code == "evidence_invalid"
+
+
+def test_supabase_writer_reports_atomic_write_failure(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "evidence.json"
+
+    def fail_write(*args, **kwargs):
+        raise OSError("private filesystem detail")
+
+    def fail_cleanup(*args, **kwargs):
+        raise OSError("private cleanup detail")
+
+    monkeypatch.setattr(Path, "write_text", fail_write)
+    monkeypatch.setattr(Path, "unlink", fail_cleanup)
+
+    with pytest.raises(SupabaseSmokeError) as captured:
+        write_supabase_evidence(path, _receipt())
+
+    assert captured.value.code == "evidence_write_failed"
+    assert "private" not in str(captured.value)
+
 
 def test_supabase_smoke_cli_writes_safe_output(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.setattr(smoke_module, "run_supabase_smoke", lambda *args, **kwargs: _receipt())
@@ -179,6 +240,57 @@ def test_supabase_smoke_cli_writes_safe_output(tmp_path, monkeypatch, capsys) ->
     assert payload["status"] == "passed"
     assert output.is_file()
     assert SECRET not in json.dumps(payload)
+
+    monkeypatch.setattr(
+        smoke_module,
+        "run_supabase_smoke",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            SupabaseSmokeError("table_contract_failed", "כשל בטוח")
+        ),
+    )
+    assert main(["--output", str(output), "--json"]) == 1
+    failure = json.loads(capsys.readouterr().out)
+    assert failure == {
+        "status": "failed",
+        "code": "table_contract_failed",
+        "message": "כשל בטוח",
+    }
+
+    monkeypatch.setattr(smoke_module, "run_supabase_smoke", lambda *args, **kwargs: _receipt())
+    backend_env = tmp_path / "backend.env"
+    backend_env.write_text("ENVIRONMENT=production\n", encoding="utf-8")
+    assert main(
+        [
+            "--backend-env-file",
+            str(backend_env),
+            "--output",
+            str(output),
+        ]
+    ) == 0
+    assert "Supabase" in capsys.readouterr().out
+
+
+def test_probe_validation_timestamp_parser_and_worker_import_fail_closed() -> None:
+    with pytest.raises(SupabaseSmokeError) as captured:
+        smoke_module._validate_probe([], {})
+    assert captured.value.code == "receipt_mismatch"
+
+    expected = {
+        "verified_at": NOW.isoformat(),
+        "expires_at": (NOW + timedelta(days=30)).isoformat(),
+    }
+    with pytest.raises(SupabaseSmokeError) as captured:
+        smoke_module._validate_probe(
+            {"verified_at": "invalid", "expires_at": expected["expires_at"]},
+            expected,
+        )
+    assert captured.value.code == "receipt_mismatch"
+    assert smoke_module._parse_timestamp(None) is None
+    assert smoke_module._parse_timestamp("invalid") is None
+    assert smoke_module._parse_timestamp("2026-08-08T12:00:00") is None
+
+    sys.modules.pop("transit_backend.supabase_export_worker", None)
+    assert importlib.import_module("transit_backend.supabase_export_worker") is not None
 
 
 def test_release_smoke_migration_is_private_and_non_personal() -> None:

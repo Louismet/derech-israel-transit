@@ -47,6 +47,7 @@ jobs:
         run: |
           python -m transit_backend.release_readiness --help
           python -m transit_backend.deployment_smoke --help
+          python -m transit_backend.supabase_smoke --help
 
       - name: Test backend with coverage gate
         run: >-

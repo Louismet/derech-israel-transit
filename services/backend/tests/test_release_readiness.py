@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from cryptography.fernet import Fernet
 
+import transit_backend.release_readiness as readiness_module
 from transit_backend.config import Settings
 from transit_backend.feed_sync import CURRENT_ARCHIVE, TRIP_ID_ARCHIVE, TRIP_ID_METADATA_FILE
 from transit_backend.gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
@@ -287,6 +288,31 @@ def test_readiness_requires_timezone_aware_clock(tmp_path) -> None:
             mobile_environment=_complete_mobile_environment(),
             now=NOW.replace(tzinfo=None),
         )
+
+
+def test_readiness_helper_failures_and_success_text_cli(tmp_path, monkeypatch, capsys) -> None:
+    assert readiness_module._parse_timestamp("2026-08-08T12:00:00") is None
+    assert readiness_module._safe_evidence_reference(None) is False
+    assert readiness_module._valid_fernet_key(None) is False
+    assert readiness_module._valid_fernet_key("invalid") is False
+
+    class BrokenPath:
+        def is_file(self):
+            raise OSError("private filesystem detail")
+
+    assert readiness_module._nonempty_file(BrokenPath()) is False
+
+    mobile_env = tmp_path / "mobile.env"
+    mobile_env.write_text("EXPO_PUBLIC_API_URL=https://api.example.test\n", encoding="utf-8")
+    ready = readiness_module.ReleaseReadiness(
+        profile="hebrew-beta",
+        generated_at=NOW,
+        checks=(),
+    )
+    monkeypatch.setattr(readiness_module, "evaluate_beta_readiness", lambda *args, **kwargs: ready)
+
+    assert readiness_module.main(["--mobile-env-file", str(mobile_env)]) == 0
+    assert "הבטא מוכנה לפריסה" in capsys.readouterr().out
 
 
 def _complete_settings(tmp_path) -> Settings:
