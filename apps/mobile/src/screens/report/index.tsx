@@ -23,6 +23,7 @@ import {
   includeExactReportChoice,
   resolveReportChoice,
 } from '@/reporting/report-choice-selection';
+import { reportJourneyChoiceCopy } from '@/reporting/report-journey-choice';
 import { reportTypeParam } from '@/reporting/quick-report';
 import { colors } from '@/theme/colors';
 
@@ -216,28 +217,52 @@ export function ReportScreen() {
             ) : null}
           </View>
         ) : null}
-        {displayedChoices.map(({ arrival }) => (
-          <Pressable
-            key={arrival.id}
-            accessibilityRole="button"
-            accessibilityState={{ selected: arrival.id === selected?.arrival.id }}
-            onPress={() => {
-              setSelection({ context: selectionContext, arrivalId: arrival.id });
-              setLocalError(undefined);
-              setConfirmationError(undefined);
-              mutation.reset();
-              confirmationMutation.reset();
-            }}
-            style={{
-              borderWidth: arrival.id === selected?.arrival.id ? 2 : 1,
-              borderColor: arrival.id === selected?.arrival.id ? colors.primary : colors.separator,
-              borderRadius: 18,
-              borderCurve: 'continuous',
-              paddingHorizontal: 12,
-            }}>
-            <ArrivalRow arrival={arrival as Arrival} />
-          </Pressable>
-        ))}
+        {displayedChoices.map(({ arrival }) => {
+          const isSelected = arrival.id === selected?.arrival.id;
+          const choiceCopy = reportJourneyChoiceCopy(arrival, isSelected);
+          return (
+            <View
+              key={arrival.id}
+              style={{
+                borderWidth: isSelected ? 2 : 1,
+                borderColor: isSelected ? colors.primary : colors.separator,
+                borderRadius: 18,
+                borderCurve: 'continuous',
+                overflow: 'hidden',
+                paddingHorizontal: 12,
+              }}
+            >
+              <ArrivalRow arrival={arrival as Arrival} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={choiceCopy.accessibilityLabel}
+                accessibilityState={{ selected: isSelected }}
+                onPress={() => {
+                  setSelection({ context: selectionContext, arrivalId: arrival.id });
+                  setLocalError(undefined);
+                  setConfirmationError(undefined);
+                  mutation.reset();
+                  confirmationMutation.reset();
+                }}
+                style={({ pressed }) => ({
+                  alignItems: 'center',
+                  backgroundColor: isSelected ? colors.primarySoft : colors.elevated,
+                  borderTopColor: isSelected ? colors.primary : colors.separator,
+                  borderTopWidth: 1,
+                  justifyContent: 'center',
+                  minHeight: 44,
+                  opacity: pressed ? 0.72 : 1,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                })}
+              >
+                <Text style={{ color: isSelected ? colors.primary : colors.label, fontSize: 12, fontWeight: '900', textAlign: 'center' }}>
+                  {choiceCopy.visibleLabel}
+                </Text>
+              </Pressable>
+            </View>
+          );
+        })}
       </SectionCard>
 
       <SectionCard
