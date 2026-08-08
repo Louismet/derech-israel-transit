@@ -4,10 +4,11 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlparse
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -19,7 +20,9 @@ from .release_contracts import (
 from .release_readiness import configure_utf8_console
 
 TransitProbeMode = Literal["bus", "rail"]
+RouteProbeMode = Literal["walk", "bus", "rail", "light_rail"]
 SMOKE_VERSION = PRODUCTION_SMOKE_VERSION
+ISRAEL_TZ = ZoneInfo("Asia/Jerusalem")
 
 
 @dataclass(frozen=True)
@@ -30,11 +33,30 @@ class SmokeProbe:
     radius_meters: int = 2500
 
 
+@dataclass(frozen=True)
+class RouteProbe:
+    name: str
+    origin_latitude: float
+    origin_longitude: float
+    destination_latitude: float
+    destination_longitude: float
+    required_mode: RouteProbeMode
+    max_walking_meters: int = 800
+
+
 DEFAULT_PROBES = (
     SmokeProbe("תל אביב — סבידור", 32.0834, 34.7982),
     SmokeProbe("ירושלים — התחנה המרכזית", 31.7891, 35.2030),
     SmokeProbe("חיפה — מרכזית המפרץ", 32.7938, 35.0370),
     SmokeProbe("באר שבע — תחנה מרכזית", 31.2436, 34.7982),
+)
+
+DEFAULT_ROUTE_PROBES = (
+    RouteProbe("walk_tel_aviv", 32.0729, 34.7795, 32.0753, 34.7754, "walk", 1500),
+    RouteProbe("bus_beer_sheva", 31.2436, 34.7982, 31.2690, 34.8070, "bus"),
+    RouteProbe("rail_tel_aviv_haifa", 32.0834, 34.7982, 32.7932, 34.9578, "rail"),
+    RouteProbe("jerusalem_lrt", 31.7888, 35.2026, 31.7808, 35.2231, "light_rail"),
+    RouteProbe("tel_aviv_lrt", 32.0840, 34.7980, 32.0550, 34.7590, "light_rail"),
 )
 
 
@@ -52,6 +74,8 @@ class DeploymentSmokeReceipt:
     service_alert_count: int
     probe_count: int
     live_mode_counts: dict[str, int]
+    route_probe_at: datetime
+    route_probe_results: dict[str, str]
 
     def as_evidence(self) -> dict[str, object]:
         return {
@@ -88,6 +112,22 @@ class DeploymentSmokeReceipt:
             },
         }
 
+    def as_otp_evidence(self) -> dict[str, object]:
+        return {
+            "status": "passed",
+            "verifiedAt": self.verified_at.isoformat(),
+            "expiresAt": self.expires_at.isoformat(),
+            "evidenceRef": self.evidence_ref.replace("smoke/siri/", "smoke/otp/", 1),
+            "details": {
+                "smokeVersion": SMOKE_VERSION,
+                "dataEnvironment": OFFICIAL_DATA_ENVIRONMENT,
+                "gtfsSha256": self.gtfs_sha256,
+                "tripIdMapSha256": self.trip_id_map_sha256,
+                "routeProbeAt": self.route_probe_at.isoformat(),
+                "routeProbeResults": self.route_probe_results,
+            },
+        }
+
 
 class DeploymentSmokeError(RuntimeError):
     def __init__(self, code: str, message: str) -> None:
@@ -99,6 +139,8 @@ def run_production_siri_smoke(
     base_url: str,
     *,
     probes: tuple[SmokeProbe, ...] = DEFAULT_PROBES,
+    route_probes: tuple[RouteProbe, ...] = DEFAULT_ROUTE_PROBES,
+    route_probe_at: datetime | None = None,
     now: datetime | None = None,
     timeout_seconds: float = 30,
     transport: httpx.BaseTransport | None = None,
@@ -109,8 +151,15 @@ def run_production_siri_smoke(
         raise ValueError("נדרשת לפחות נקודת בדיקה ציבורית קבועה אחת")
     if not 1 <= len(probes) <= 20:
         raise ValueError("מספר נקודות הבדיקה חייב להיות בין 1 ל-20")
+    if not 1 <= len(route_probes) <= 10:
+        raise ValueError("מספר בדיקות המסלול חייב להיות בין 1 ל-10")
     if not 1 <= timeout_seconds <= 60:
         raise ValueError("זמן ההמתנה חייב להיות בין שנייה אחת ל-60 שניות")
+    routing_instant = (
+        _aware_utc(route_probe_at)
+        if route_probe_at is not None
+        else _next_israel_service_probe_time(instant)
+    )
 
     with httpx.Client(
         base_url=normalized_url,
@@ -125,6 +174,31 @@ def run_production_siri_smoke(
         gtfs_sha256, trip_id_map_sha256 = _validate_gtfs(gtfs, now=instant)
         capabilities = _get_json(client, "/v1/meta/capabilities")
         _validate_capabilities(capabilities)
+        route_results = {
+            probe.name: _validate_route_probe(
+                _post_json(
+                    client,
+                    "/v1/navigation/plan",
+                    json={
+                        "origin": {
+                            "latitude": probe.origin_latitude,
+                            "longitude": probe.origin_longitude,
+                        },
+                        "destination": {
+                            "latitude": probe.destination_latitude,
+                            "longitude": probe.destination_longitude,
+                        },
+                        "departureAt": routing_instant.isoformat(),
+                        "arriveBy": False,
+                        "accessible": False,
+                        "maxWalkingMeters": probe.max_walking_meters,
+                        "preference": "recommended",
+                    },
+                ),
+                probe,
+            )
+            for probe in route_probes
+        }
         nearby_payloads = [
             _get_json(
                 client,
@@ -169,6 +243,8 @@ def run_production_siri_smoke(
             "serviceAlertFeedTimestamp": service_alert_feed_timestamp.isoformat(),
             "serviceAlertPayloadHash": service_alert_payload_hash,
             "serviceAlertCount": service_alert_count,
+            "routeProbeAt": routing_instant.isoformat(),
+            "routeProbeResults": route_results,
             "liveModeCounts": counts,
             "liveRefs": sorted(live_refs),
         },
@@ -190,6 +266,8 @@ def run_production_siri_smoke(
         service_alert_count=service_alert_count,
         probe_count=len(probes),
         live_mode_counts=counts,
+        route_probe_at=routing_instant,
+        route_probe_results=route_results,
     )
 
 
@@ -219,6 +297,7 @@ def write_siri_evidence(path: str | Path, receipt: DeploymentSmokeReceipt) -> No
     assert isinstance(checks, dict)
     checks["siri_authorized_live"] = receipt.as_evidence()
     checks["service_alerts_authorized_feed"] = receipt.as_service_alert_evidence()
+    checks["otp_national_graph"] = receipt.as_otp_evidence()
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
     try:
@@ -252,6 +331,11 @@ def main(argv: list[str] | None = None) -> int:
         help="נקודה נוספת בפורמט name,latitude,longitude[,radius]",
     )
     parser.add_argument("--timeout-seconds", type=float, default=30)
+    parser.add_argument(
+        "--route-probe-at",
+        type=_parse_probe_time,
+        help="זמן ISO מפורש לבדיקות OTP; ברירת המחדל היא בוקר השירות הישראלי הבא",
+    )
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
     probes = tuple(args.probe) if args.probe else DEFAULT_PROBES
@@ -259,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         receipt = run_production_siri_smoke(
             args.base_url,
             probes=probes,
+            route_probe_at=args.route_probe_at,
             timeout_seconds=args.timeout_seconds,
         )
         write_siri_evidence(args.output, receipt)
@@ -282,6 +367,8 @@ def main(argv: list[str] | None = None) -> int:
         "expiresAt": receipt.expires_at.isoformat(),
         "probeCount": receipt.probe_count,
         "liveModeCounts": receipt.live_mode_counts,
+        "routeProbeAt": receipt.route_probe_at.isoformat(),
+        "routeProbeResults": receipt.route_probe_results,
     }
     if args.as_json:
         print(json.dumps(result, ensure_ascii=False))
@@ -299,8 +386,26 @@ def _get_json(
     *,
     params: dict[str, object] | None = None,
 ) -> object:
+    return _request_json(client, "GET", path, params=params)
+
+
+def _post_json(
+    client: httpx.Client,
+    path: str,
+    *,
+    json: dict[str, object],
+) -> object:
+    return _request_json(client, "POST", path, json=json)
+
+
+def _request_json(
+    client: httpx.Client,
+    method: str,
+    path: str,
+    **kwargs: object,
+) -> object:
     try:
-        response = client.get(path, params=params)
+        response = client.request(method, path, **kwargs)
     except httpx.HTTPError as error:
         raise DeploymentSmokeError(
             "transport_failed",
@@ -323,6 +428,53 @@ def _get_json(
             "invalid_json",
             "אחת מבדיקות השרת החזירה תוכן שאינו JSON תקין.",
         ) from error
+
+
+def _validate_route_probe(payload: object, probe: RouteProbe) -> str:
+    if not isinstance(payload, dict) or payload.get("sourceHealth") != "healthy":
+        raise _route_probe_error()
+    itineraries = payload.get("itineraries")
+    if not isinstance(itineraries, list) or not 1 <= len(itineraries) <= 5:
+        raise _route_probe_error()
+
+    for itinerary in itineraries:
+        if not isinstance(itinerary, dict):
+            continue
+        departure_at = _parse_timestamp(itinerary.get("departureAt"))
+        arrival_at = _parse_timestamp(itinerary.get("arrivalAt"))
+        duration = itinerary.get("durationMinutes")
+        legs = itinerary.get("legs")
+        if (
+            departure_at is None
+            or arrival_at is None
+            or arrival_at <= departure_at
+            or not _is_number(duration)
+            or duration <= 0
+            or not isinstance(legs, list)
+            or not legs
+        ):
+            continue
+        matching_legs = [
+            leg
+            for leg in legs
+            if isinstance(leg, dict) and leg.get("mode") == probe.required_mode
+        ]
+        if not matching_legs:
+            continue
+        if probe.required_mode == "walk" or any(
+            isinstance(leg.get("journeyPointId"), str)
+            and bool(leg["journeyPointId"].strip())
+            for leg in matching_legs
+        ):
+            return probe.required_mode
+    raise _route_probe_error()
+
+
+def _route_probe_error() -> DeploymentSmokeError:
+    return DeploymentSmokeError(
+        "route_probe_failed",
+        "בדיקת הניווט לא החזירה מסלול תקין במצב התחבורה הנדרש.",
+    )
 
 
 def _validate_health(payload: object, *, now: datetime) -> None:
@@ -614,6 +766,37 @@ def _parse_probe(value: str) -> SmokeProbe:
     if not 29 <= latitude <= 34 or not 34 <= longitude <= 36 or not 100 <= radius <= 5000:
         raise argparse.ArgumentTypeError("נקודת הבדיקה חייבת להיות בישראל וברדיוס 100–5000 מטר")
     return SmokeProbe(parts[0], latitude, longitude, radius)
+
+
+def _parse_probe_time(value: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "זמן בדיקת המסלול חייב להיות חותמת ISO תקינה עם אזור זמן"
+        ) from error
+    if parsed.tzinfo is None:
+        raise argparse.ArgumentTypeError(
+            "זמן בדיקת המסלול חייב לכלול אזור זמן"
+        )
+    return parsed.astimezone(UTC)
+
+
+def _next_israel_service_probe_time(now: datetime) -> datetime:
+    local_now = _aware_utc(now).astimezone(ISRAEL_TZ)
+    earliest = local_now + timedelta(minutes=30)
+    for offset in range(8):
+        candidate_date = local_now.date() + timedelta(days=offset)
+        if candidate_date.weekday() not in {0, 1, 2, 3, 6}:
+            continue
+        candidate = datetime.combine(
+            candidate_date,
+            time(hour=9, minute=30),
+            tzinfo=ISRAEL_TZ,
+        )
+        if candidate > earliest:
+            return candidate.astimezone(UTC)
+    raise RuntimeError("לא נמצא בוקר שירות ישראלי מתאים לבדיקת המסלול")
 
 
 def _production_base_url(value: str) -> str:

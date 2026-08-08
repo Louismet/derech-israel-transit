@@ -8,7 +8,10 @@ import transit_backend.release_readiness as readiness_module
 from transit_backend.config import Settings
 from transit_backend.feed_sync import CURRENT_ARCHIVE, TRIP_ID_ARCHIVE, TRIP_ID_METADATA_FILE
 from transit_backend.gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
-from transit_backend.release_contracts import PRODUCTION_SMOKE_VERSION
+from transit_backend.release_contracts import (
+    OTP_ROUTE_PROBE_RESULTS,
+    PRODUCTION_SMOKE_VERSION,
+)
 from transit_backend.release_readiness import (
     EVIDENCE_GATES,
     evaluate_beta_readiness,
@@ -84,6 +87,9 @@ def test_strict_readiness_rejects_unpaired_or_malformed_smoke_receipts(tmp_path)
         ("siri_authorized_live", "details", "gtfsSha256", "short"),
         ("service_alerts_authorized_feed", "details", "payloadHash", "short"),
         ("service_alerts_authorized_feed", None, "evidenceRef", "smoke/service-alerts/other-run"),
+        ("otp_national_graph", "details", "routeProbeResults", {"walk_tel_aviv": "walk"}),
+        ("otp_national_graph", "details", "gtfsSha256", "d" * 64),
+        ("otp_national_graph", None, "evidenceRef", "smoke/otp/other-run"),
     )
 
     for code, container, field, value in mutations:
@@ -104,6 +110,7 @@ def test_strict_readiness_rejects_unpaired_or_malformed_smoke_receipts(tmp_path)
 
         assert statuses["siri_authorized_live"] == "manual"
         assert statuses["service_alerts_authorized_feed"] == "manual"
+        assert statuses["otp_national_graph"] == "manual"
         assert result.deployment_ready is False
 
 
@@ -456,6 +463,21 @@ def _write_evidence(
                         "writeReceiptHash": "d" * 64,
                         "tableCount": len(SUPABASE_TABLE_CONTRACT),
                         "writeVerified": True,
+                    },
+                }
+            )
+        elif code == "otp_national_graph":
+            entry.update(
+                {
+                    "expiresAt": (verified_at + timedelta(days=7)).isoformat(),
+                    "evidenceRef": "smoke/otp/test-run",
+                    "details": {
+                        "smokeVersion": PRODUCTION_SMOKE_VERSION,
+                        "dataEnvironment": "official",
+                        "gtfsSha256": "a" * 64,
+                        "tripIdMapSha256": "b" * 64,
+                        "routeProbeAt": (verified_at + timedelta(days=2)).isoformat(),
+                        "routeProbeResults": OTP_ROUTE_PROBE_RESULTS,
                     },
                 }
             )

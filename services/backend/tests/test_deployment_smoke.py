@@ -8,6 +8,7 @@ import transit_backend.deployment_smoke as smoke_module
 from transit_backend.config import Settings
 from transit_backend.deployment_smoke import (
     DEFAULT_PROBES,
+    DEFAULT_ROUTE_PROBES,
     DeploymentSmokeError,
     DeploymentSmokeReceipt,
     SmokeProbe,
@@ -46,12 +47,24 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
     assert receipt.service_alert_payload_hash == SERVICE_ALERT_SHA
     assert receipt.service_alert_count == 2
     assert receipt.probe_count == len(DEFAULT_PROBES)
+    assert receipt.route_probe_at == datetime(2026, 8, 9, 6, 30, tzinfo=UTC)
+    assert receipt.route_probe_results == {
+        "walk_tel_aviv": "walk",
+        "bus_beer_sheva": "bus",
+        "rail_tel_aviv_haifa": "rail",
+        "jerusalem_lrt": "light_rail",
+        "tel_aviv_lrt": "light_rail",
+    }
     assert receipt.expires_at == NOW + timedelta(days=7)
     assert receipt.evidence_ref.startswith("smoke/siri/20260807T090000Z-")
     assert BASE_URL not in json.dumps(receipt.as_evidence())
     assert receipt.as_evidence()["details"]["dataEnvironment"] == "official"
     assert receipt.as_service_alert_evidence()["details"]["dataEnvironment"] == "official"
+    assert receipt.as_otp_evidence()["details"]["dataEnvironment"] == "official"
     assert len([request for request in requests if request.url.path == "/v1/nearby"]) == 4
+    assert len(
+        [request for request in requests if request.url.path == "/v1/navigation/plan"]
+    ) == len(DEFAULT_ROUTE_PROBES)
     exact_requests = [
         request for request in requests
         if request.url.path.startswith("/v1/journey-points/")
@@ -86,6 +99,7 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
     assert persisted["checks"]["service_alerts_authorized_feed"] == (
         receipt.as_service_alert_evidence()
     )
+    assert persisted["checks"]["otp_national_graph"] == receipt.as_otp_evidence()
 
     readiness = evaluate_beta_readiness(
         Settings(_env_file=None),
@@ -100,6 +114,8 @@ def test_production_smoke_requires_fresh_bus_and_rail_and_writes_atomic_receipt(
         if check.code == "service_alerts_authorized_feed"
     )
     assert service_alert_gate.status == "pass"
+    otp_gate = next(check for check in readiness.checks if check.code == "otp_national_graph")
+    assert otp_gate.status == "pass"
 
 
 @pytest.mark.parametrize("header_value", (None, "demo", "OFFICIAL", " official "))
@@ -191,6 +207,43 @@ def test_smoke_rejects_stale_live_observation() -> None:
 
 
 @pytest.mark.parametrize(
+    "override",
+    (
+        {"sourceHealth": "outage"},
+        {"itineraries": []},
+        {"itineraries": [{"legs": [{"mode": "walk"}]}]},
+        {
+            "itineraries": [
+                {
+                    "departureAt": NOW.isoformat(),
+                    "arrivalAt": (NOW + timedelta(minutes=20)).isoformat(),
+                    "durationMinutes": 20,
+                    "legs": [{"mode": "bus"}],
+                }
+            ]
+        },
+    ),
+)
+def test_smoke_rejects_unhealthy_or_unmapped_route_probe(override) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        response = _response_for(request)
+        if request.url.path != "/v1/navigation/plan":
+            return response
+        payload = response.json()
+        payload.update(override)
+        return httpx.Response(200, json=payload, headers=response.headers)
+
+    with pytest.raises(DeploymentSmokeError) as captured:
+        run_production_siri_smoke(
+            BASE_URL,
+            now=NOW,
+            transport=httpx.MockTransport(handler),
+        )
+
+    assert captured.value.code == "route_probe_failed"
+
+
+@pytest.mark.parametrize(
     "payload",
     (
         {"point": {}, "arrival": {}},
@@ -247,6 +300,12 @@ def test_smoke_requires_a_credential_free_https_base_url(base_url) -> None:
 def test_smoke_validates_bounded_probe_and_timeout_inputs(probes, timeout) -> None:
     with pytest.raises(ValueError):
         run_production_siri_smoke(BASE_URL, probes=probes, timeout_seconds=timeout, now=NOW)
+
+
+@pytest.mark.parametrize("route_probes", ((), DEFAULT_ROUTE_PROBES * 3))
+def test_smoke_validates_bounded_route_probe_inputs(route_probes) -> None:
+    with pytest.raises(ValueError):
+        run_production_siri_smoke(BASE_URL, route_probes=route_probes, now=NOW)
 
 
 def test_http_and_json_failures_are_redacted() -> None:
@@ -351,6 +410,22 @@ def test_smoke_requires_timezone_aware_clock() -> None:
         run_production_siri_smoke(BASE_URL, now=NOW.replace(tzinfo=None))
 
 
+def test_route_probe_time_parser_requires_an_explicit_timezone() -> None:
+    assert smoke_module._parse_probe_time("2026-08-09T09:30:00+03:00") == datetime(
+        2026, 8, 9, 6, 30, tzinfo=UTC
+    )
+    with pytest.raises(Exception, match="אזור זמן"):
+        smoke_module._parse_probe_time("2026-08-09T09:30:00")
+    with pytest.raises(ValueError, match="אזור זמן"):
+        run_production_siri_smoke(
+            BASE_URL,
+            route_probe_at=datetime(2026, 8, 9, 9, 30, tzinfo=UTC).replace(
+                tzinfo=None
+            ),
+            now=NOW,
+        )
+
+
 def _response_for(request: httpx.Request) -> httpx.Response:
     response = _response_without_environment_receipt(request)
     response.headers.update(OFFICIAL_ENVIRONMENT_HEADERS)
@@ -407,6 +482,35 @@ def _response_without_environment_receipt(request: httpx.Request) -> httpx.Respo
                 _capability("jerusalem-lrt", "unsupported", live=False),
                 _capability("tel-aviv-lrt", "unsupported", live=False),
             ],
+        )
+    if path == "/v1/navigation/plan":
+        request_payload = json.loads(request.content)
+        latitude = round(request_payload["origin"]["latitude"], 4)
+        mode = {
+            32.0729: "walk",
+            31.2436: "bus",
+            32.0834: "rail",
+            31.7888: "light_rail",
+            32.0840: "light_rail",
+        }[latitude]
+        departure_at = datetime.fromisoformat(request_payload["departureAt"])
+        leg = {"id": f"leg-{mode}", "mode": mode}
+        if mode != "walk":
+            leg["journeyPointId"] = f"jp:{mode}:probe"
+        return httpx.Response(
+            200,
+            json={
+                "sourceHealth": "healthy",
+                "itineraries": [
+                    {
+                        "id": f"otp-{mode}",
+                        "departureAt": departure_at.isoformat(),
+                        "arrivalAt": (departure_at + timedelta(minutes=20)).isoformat(),
+                        "durationMinutes": 20,
+                        "legs": [leg],
+                    }
+                ],
+            },
         )
     if path == "/v1/nearby":
         return httpx.Response(
@@ -512,4 +616,6 @@ def _receipt() -> DeploymentSmokeReceipt:
         service_alert_count=2,
         probe_count=4,
         live_mode_counts={"bus": 1, "rail": 1},
+        route_probe_at=datetime(2026, 8, 9, 6, 30, tzinfo=UTC),
+        route_probe_results={probe.name: probe.required_mode for probe in DEFAULT_ROUTE_PROBES},
     )

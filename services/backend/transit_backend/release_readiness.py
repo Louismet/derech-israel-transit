@@ -20,7 +20,11 @@ from .feed_sync import (
     read_trip_id_metadata,
 )
 from .gtfs_normalize import OTP_ARCHIVE, REPORT_FILE
-from .release_contracts import OFFICIAL_DATA_ENVIRONMENT, PRODUCTION_SMOKE_VERSION
+from .release_contracts import (
+    OFFICIAL_DATA_ENVIRONMENT,
+    OTP_ROUTE_PROBE_RESULTS,
+    PRODUCTION_SMOKE_VERSION,
+)
 from .schedule_index import INDEX_FILE, INDEX_METADATA_FILE, read_schedule_index_metadata
 from .supabase_contract import (
     SUPABASE_SMOKE_VERSION,
@@ -103,7 +107,7 @@ EVIDENCE_GATES = {
     ),
 }
 PRODUCTION_SMOKE_GATE_CODES = frozenset(
-    {"siri_authorized_live", "service_alerts_authorized_feed"}
+    {"siri_authorized_live", "service_alerts_authorized_feed", "otp_national_graph"}
 )
 
 
@@ -553,32 +557,54 @@ def _evidence_status(
 def _production_smoke_pair_valid(evidence: Mapping[str, object]) -> bool:
     siri = evidence.get("siri_authorized_live")
     alerts = evidence.get("service_alerts_authorized_feed")
-    if not isinstance(siri, dict) or not isinstance(alerts, dict):
+    otp = evidence.get("otp_national_graph")
+    if (
+        not isinstance(siri, dict)
+        or not isinstance(alerts, dict)
+        or not isinstance(otp, dict)
+    ):
         return False
     siri_verified = _parse_timestamp(siri.get("verifiedAt"))
     alerts_verified = _parse_timestamp(alerts.get("verifiedAt"))
+    otp_verified = _parse_timestamp(otp.get("verifiedAt"))
     siri_expires = _parse_timestamp(siri.get("expiresAt"))
     alerts_expires = _parse_timestamp(alerts.get("expiresAt"))
+    otp_expires = _parse_timestamp(otp.get("expiresAt"))
     siri_reference = siri.get("evidenceRef")
     alerts_reference = alerts.get("evidenceRef")
+    otp_reference = otp.get("evidenceRef")
     if (
         siri_verified is None
         or siri_verified != alerts_verified
+        or siri_verified != otp_verified
         or siri_expires is None
         or siri_expires != alerts_expires
+        or siri_expires != otp_expires
         or siri_expires - siri_verified != timedelta(days=7)
         or not isinstance(siri_reference, str)
         or not isinstance(alerts_reference, str)
+        or not isinstance(otp_reference, str)
         or not siri_reference.startswith("smoke/siri/")
         or not alerts_reference.startswith("smoke/service-alerts/")
+        or not otp_reference.startswith("smoke/otp/")
         or siri_reference.removeprefix("smoke/siri/")
         != alerts_reference.removeprefix("smoke/service-alerts/")
+        or siri_reference.removeprefix("smoke/siri/")
+        != otp_reference.removeprefix("smoke/otp/")
     ):
         return False
-    return _valid_siri_smoke_details(siri.get("details"), verified_at=siri_verified) and (
-        _valid_service_alert_smoke_details(
-            alerts.get("details"),
+    siri_details = siri.get("details")
+    return (
+        _valid_siri_smoke_details(siri_details, verified_at=siri_verified)
+        and isinstance(siri_details, dict)
+        and _valid_service_alert_smoke_details(
+            alerts.get("details"), verified_at=siri_verified
+        )
+        and _valid_otp_smoke_details(
+            otp.get("details"),
             verified_at=siri_verified,
+            expected_gtfs_sha256=siri_details.get("gtfsSha256"),
+            expected_trip_id_map_sha256=siri_details.get("tripIdMapSha256"),
         )
     )
 
@@ -613,6 +639,29 @@ def _valid_service_alert_smoke_details(value: object, *, verified_at: datetime) 
         and verified_at - feed_timestamp <= timedelta(minutes=30)
         and _valid_sha256(value.get("payloadHash"))
         and _is_int_between(value.get("currentAlerts"), minimum=0)
+    )
+
+
+def _valid_otp_smoke_details(
+    value: object,
+    *,
+    verified_at: datetime,
+    expected_gtfs_sha256: object,
+    expected_trip_id_map_sha256: object,
+) -> bool:
+    if not _valid_common_smoke_details(value) or not isinstance(value, dict):
+        return False
+    route_probe_at = _parse_timestamp(value.get("routeProbeAt"))
+    return bool(
+        value.get("gtfsSha256") == expected_gtfs_sha256
+        and _valid_sha256(value.get("gtfsSha256"))
+        and value.get("tripIdMapSha256") == expected_trip_id_map_sha256
+        and _valid_sha256(value.get("tripIdMapSha256"))
+        and route_probe_at is not None
+        and verified_at - timedelta(minutes=5)
+        <= route_probe_at
+        <= verified_at + timedelta(days=7)
+        and value.get("routeProbeResults") == OTP_ROUTE_PROBE_RESULTS
     )
 
 

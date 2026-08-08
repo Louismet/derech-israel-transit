@@ -7,7 +7,7 @@
       "expiresAt": "2026-08-14T09:00:00+03:00",
       "evidenceRef": "smoke/siri/20260807T060000Z-example",
       "details": {
-        "smokeVersion": "production-transit-feeds-v5",
+        "smokeVersion": "production-transit-feeds-v6",
         "dataEnvironment": "official",
         "gtfsSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "tripIdMapSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -25,12 +25,32 @@
       "expiresAt": "2026-08-14T09:00:00+03:00",
       "evidenceRef": "smoke/service-alerts/20260807T060000Z-example",
       "details": {
-        "smokeVersion": "production-transit-feeds-v5",
+        "smokeVersion": "production-transit-feeds-v6",
         "dataEnvironment": "official",
         "checkedAt": "2026-08-07T09:00:00+03:00",
         "feedTimestamp": "2026-08-07T08:58:00+03:00",
         "payloadHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "currentAlerts": 0
+      }
+    },
+    "otp_national_graph": {
+      "status": "passed",
+      "verifiedAt": "2026-08-07T09:00:00+03:00",
+      "expiresAt": "2026-08-14T09:00:00+03:00",
+      "evidenceRef": "smoke/otp/20260807T060000Z-example",
+      "details": {
+        "smokeVersion": "production-transit-feeds-v6",
+        "dataEnvironment": "official",
+        "gtfsSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "tripIdMapSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "routeProbeAt": "2026-08-09T09:30:00+03:00",
+        "routeProbeResults": {
+          "walk_tel_aviv": "walk",
+          "bus_beer_sheva": "bus",
+          "rail_tel_aviv_haifa": "rail",
+          "jerusalem_lrt": "light_rail",
+          "tel_aviv_lrt": "light_rail"
+        }
       }
     },
     "supabase_migrations_applied": {
