@@ -3,12 +3,14 @@ import { Text, View } from 'react-native';
 
 import { EvidenceBadge } from '@/components/evidence-badge';
 import { ModeMark } from '@/components/mode-mark';
+import { vehicleEvidenceStatus } from '@/navigation/route-leg-evidence';
 import { transitStopCountLabel, transitStopSequence } from '@/navigation/transit-stop-sequence';
 import { colors, modeColors } from '@/theme/colors';
 import { formatClock } from '@/utils/format';
 
 export function RouteLeg({ leg, isLast = false }: { leg: NavigationLeg; isLast?: boolean }) {
   const stopSequence = transitStopSequence(leg);
+  const evidenceStatus = vehicleEvidenceStatus(leg);
   return (
     <View style={{ flexDirection: 'row-reverse', gap: 13 }}>
       <View style={{ alignItems: 'center' }}>
@@ -30,7 +32,7 @@ export function RouteLeg({ leg, isLast = false }: { leg: NavigationLeg; isLast?:
             {transitStopCountLabel(stopSequence.stopCount)}
           </Text>
         ) : null}
-        <EvidenceBadge status={leg.status} compact />
+        {evidenceStatus ? <EvidenceBadge status={evidenceStatus} compact /> : null}
       </View>
     </View>
   );

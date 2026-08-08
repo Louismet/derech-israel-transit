@@ -366,7 +366,7 @@ export const fixturePlan: NavigationPlanResponse = {
         {
           id: 'leg-walk-1', mode: 'walk', from: 'המיקום שלך', to: 'תחנת יהודית',
           departureAt: at(3), arrivalAt: at(9), durationMinutes: 6, walkingMeters: 430,
-          status: 'live', instruction: 'לכו 430 מטר לכניסה B של תחנת יהודית',
+          status: 'scheduled_only', instruction: 'לכו 430 מטר לכניסה B של תחנת יהודית',
           steps: [
             {
               instruction: 'צאו לכיוון רחוב הארבעה',
@@ -430,7 +430,7 @@ export const fixturePlan: NavigationPlanResponse = {
         {
           id: 'leg-walk-2', mode: 'walk', from: 'המיקום שלך', to: 'דרך בגין / החשמונאים',
           departureAt: at(7), arrivalAt: at(16), durationMinutes: 9, walkingMeters: 650,
-          status: 'live', instruction: 'לכו 650 מטר לתחנה בדרך בגין',
+          status: 'scheduled_only', instruction: 'לכו 650 מטר לתחנה בדרך בגין',
           geometry: [
             { latitude: 32.0835, longitude: 34.7970 },
             { latitude: 32.0709, longitude: 34.7863 },
