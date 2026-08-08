@@ -94,11 +94,11 @@ from .outcomes import (
 from .prediction_activation import ActivationPolicy, PredictionActivationStore
 from .release_contracts import DATA_ENVIRONMENT_HEADER
 from .report_store import (
+    MINIMUM_REPUTATION_EVENTS,
     ActivePassengerReport,
     DuplicateConfirmationError,
     DuplicateReportError,
     ExpiredReportError,
-    MINIMUM_REPUTATION_EVENTS,
     OwnReportConfirmationError,
     ReportNotFoundError,
     ReportRateLimitError,
