@@ -10,6 +10,7 @@ import { api } from '@/api/client';
 import { useRuntimeDataEnvironment } from '@/api/data-environment';
 import {
   clearTransitCache,
+  shouldPersistTransitMutation,
   shouldPersistTransitQuery,
   TRANSIT_CACHE_BUSTER,
   TRANSIT_CACHE_MAX_AGE_MS,
@@ -115,7 +116,10 @@ export function AppProvider({ children }: PropsWithChildren) {
         persister: transitPersister,
         buster: TRANSIT_CACHE_BUSTER,
         maxAge: TRANSIT_CACHE_MAX_AGE_MS,
-        dehydrateOptions: { shouldDehydrateQuery: shouldPersistTransitQuery },
+        dehydrateOptions: {
+          shouldDehydrateMutation: shouldPersistTransitMutation,
+          shouldDehydrateQuery: shouldPersistTransitQuery,
+        },
       }}
     >
       <PassengerLocationProvider>{children}</PassengerLocationProvider>

@@ -144,7 +144,7 @@ export function SettingsScreen() {
           מיקום מדויק משמש באופן רגעי לתכנון מסלול ולאימות קרבה לתחנה. השרת מקבל בדיווח רק טווח מרחק, רמת דיוק, תחנה ושעה. אין יומן תנועה אישי.
         </Text>
         <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 22, textAlign: 'right' }}>
-          מסלולים ותחנות אחרונים יכולים להישמר רק במכשיר עד {TRANSIT_CACHE_MAX_AGE_HOURS} שעות כדי לעבוד בזמן ניתוק. הם אינם נשלחים לחשבון או לשרת אחר.
+          לוחות זמנים, תחנות ומדדי אמינות ציבוריים יכולים להישמר רק במכשיר עד {TRANSIT_CACHE_MAX_AGE_HOURS} שעות כדי לעבוד בזמן ניתוק. חיפוש מקום, תחנות לידך ובקשות מסלול אינם נשמרים במטמון הזה.
         </Text>
         <PrimaryButton secondary onPress={() => void clearOfflineData()}>מחיקת מידע תחבורתי שמור</PrimaryButton>
         {cacheMessage ? (

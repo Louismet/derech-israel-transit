@@ -23,7 +23,6 @@ export function useNearby(coordinate?: Coordinate) {
     queryFn: ({ signal }) => api.nearby(resolved!, signal),
     enabled: Boolean(resolved),
     refetchInterval: api.fixtureMode ? false : 30_000,
-    meta: { persist: true },
   });
 }
 
@@ -76,7 +75,6 @@ export function usePlan(request?: NavigationPlanRequest) {
     queryKey: ['plan', request],
     queryFn: ({ signal }) => api.plan(request!, signal),
     enabled: Boolean(request),
-    meta: { persist: true },
   });
 }
 
@@ -87,7 +85,6 @@ export function usePlaceSearch(query?: string) {
     queryFn: ({ signal }) => api.searchPlaces(normalized, signal),
     enabled: normalized.length >= 2,
     staleTime: 24 * 60 * 60_000,
-    meta: { persist: true },
   });
 }
 
