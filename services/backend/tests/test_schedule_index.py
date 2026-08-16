@@ -90,6 +90,7 @@ def test_builds_and_queries_real_nearby_schedules(tmp_path):
     result = build_schedule_index(source, tmp_path, trip_ids)
 
     assert source.read_bytes() == original
+    assert result.routes == 3
     assert result.stops == 3
     assert result.trips == 4
     assert result.stopTimes == 5
@@ -498,3 +499,25 @@ def test_batching_time_and_stop_selection_helpers():
     ]
     selected = _select_diverse_stops(ranked, 2)
     assert [candidate[0]["stop_id"] for candidate in selected] == ["a", "b"]
+
+
+def test_build_receipt_satisfies_the_official_data_mode_check(tmp_path):
+    """The health check reads this receipt to decide `official` vs `demo`.
+
+    A field the builder stops writing pins the backend to `demo` for ever,
+    which in turn blocks every deployment smoke receipt. Bind the two.
+    """
+    from transit_backend import main
+
+    source = tmp_path / "official.zip"
+    _write_source(source)
+    trip_ids = tmp_path / "TripIdToDate.zip"
+    _write_trip_ids(trip_ids, "7001")
+    build_schedule_index(source, tmp_path, trip_ids)
+
+    original_data_dir = main.settings.gtfs_data_dir
+    try:
+        main.settings.gtfs_data_dir = tmp_path
+        assert main._verified_schedule_index_available() is True
+    finally:
+        main.settings.gtfs_data_dir = original_data_dir

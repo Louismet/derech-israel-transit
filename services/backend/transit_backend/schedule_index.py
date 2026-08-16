@@ -45,6 +45,7 @@ class ScheduleIndexBuild:
     sourceSha256: str
     outputSha256: str
     builtAt: str
+    routes: int
     stops: int
     trips: int
     stopTimes: int
@@ -138,6 +139,7 @@ def build_schedule_index(
             sourceSha256=source_sha,
             outputSha256=output_sha,
             builtAt=built_at,
+            routes=counts["routes"],
             stops=counts["stops"],
             trips=counts["trips"],
             stopTimes=counts["stop_times"],
@@ -339,7 +341,12 @@ def _import_archive(connection: sqlite3.Connection, archive: zipfile.ZipFile) ->
         CREATE INDEX trip_starts_departure_idx ON trip_starts(departure_seconds);
         """
     )
-    return {"stops": stop_count, "trips": len(trip_rows), "stop_times": stop_time_count}
+    return {
+        "routes": len(route_rows),
+        "stops": stop_count,
+        "trips": len(trip_rows),
+        "stop_times": stop_time_count,
+    }
 
 
 def _import_trip_id_archive(
