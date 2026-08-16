@@ -1,8 +1,9 @@
 import type { OperatorReliabilitySummary, ReliabilityMetric } from '@derech/contracts';
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import { presentMetricTrend } from '@/reliability/metric-trend';
 import {
   filterOperatorReliability,
@@ -10,6 +11,7 @@ import {
   presentOperatorReliability,
 } from '@/reliability/operator-reliability';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 interface OperatorReliabilitySectionProps {
   summary?: OperatorReliabilitySummary;
@@ -76,7 +78,7 @@ export function OperatorReliabilitySection({
                 borderColor: selected ? colors.primary : colors.separator,
               }}
             >
-              <Text style={{ color: selected ? colors.primary : colors.label, fontWeight: '800' }}>
+              <Text style={{ color: selected ? colors.primary : colors.label, fontFamily: fonts.bold }}>
                 {filter.label}
               </Text>
             </Pressable>
@@ -90,11 +92,11 @@ export function OperatorReliabilitySection({
       ) : null}
       {failed && !summary ? (
         <View style={{ gap: 8 }}>
-          <Text accessibilityRole="alert" selectable style={{ color: colors.red, fontWeight: '800', textAlign: 'right' }}>
+          <Text accessibilityRole="alert" selectable style={{ color: colors.red, fontFamily: fonts.bold, textAlign: 'right' }}>
             לא ניתן לטעון כרגע את מדדי המפעילים.
           </Text>
           <Pressable accessibilityRole="button" onPress={retry} style={{ alignSelf: 'flex-end', minHeight: 44, justifyContent: 'center' }}>
-            <Text style={{ color: colors.primary, fontWeight: '900' }}>ניסיון נוסף</Text>
+            <Text style={{ color: colors.primary, fontFamily: fonts.black }}>ניסיון נוסף</Text>
           </Pressable>
         </View>
       ) : null}
@@ -118,7 +120,7 @@ export function OperatorReliabilitySection({
           onPress={() => setShowAll((current) => !current)}
           style={{ alignSelf: 'flex-end', minHeight: 44, justifyContent: 'center' }}
         >
-          <Text style={{ color: colors.primary, fontWeight: '900' }}>
+          <Text style={{ color: colors.primary, fontFamily: fonts.black }}>
             {showAll ? 'הצגת פחות מפעילים' : `הצגת כל ${operators.length} המפעילים`}
           </Text>
         </Pressable>
@@ -151,7 +153,7 @@ function OperatorRow({
     >
       <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text selectable style={{ color: colors.label, fontSize: 17, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>
+          <Text selectable style={{ color: colors.label, fontSize: 17, fontFamily: fonts.black, textAlign: 'right', writingDirection: 'rtl' }}>
             {operator.operatorName}
           </Text>
           <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
@@ -163,7 +165,7 @@ function OperatorRow({
           style={{
             color: operator.measurementStatus === 'eligible' ? colors.primary : colors.amber,
             fontSize: 12,
-            fontWeight: '900',
+            fontFamily: fonts.black,
             textAlign: 'right',
           }}
         >
@@ -202,7 +204,7 @@ function OperatorMetric({
       <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, textAlign: 'right' }}>
         {metric?.label ?? fallbackLabel}
       </Text>
-      <Text selectable style={{ color: colors.label, fontSize: 20, fontWeight: '900', textAlign: 'right', fontVariant: ['tabular-nums'] }}>
+      <Text selectable style={{ color: colors.label, fontSize: 20, fontFamily: fonts.black, textAlign: 'right', fontVariant: ['tabular-nums'] }}>
         {value}
       </Text>
       {trend ? (

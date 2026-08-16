@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
-import { Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 
 import { ArrivalRow } from '@/components/arrival-row';
 import { JourneyAlertButton } from '@/components/journey-alert-button';
@@ -8,6 +8,7 @@ import { JourneyQuickReportActions } from '@/components/journey-quick-report-act
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import { modeCopy } from '@/content/he';
 import {
   stopDeparturesWithoutLiveEvidence,
@@ -17,6 +18,7 @@ import { useFavoriteStops } from '@/hooks/use-favorite-stops';
 import { useActiveReportCandidates, useStopDepartures } from '@/hooks/use-transit-data';
 import { activeReportsByJourney } from '@/reporting/active-report-candidates';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function StopScreen() {
   const params = useLocalSearchParams<{ pointId?: string | string[] }>();
@@ -84,7 +86,7 @@ export function StopScreen() {
               onPress={() => favorites.toggle(data.point)}
               style={{ alignSelf: 'flex-end', paddingVertical: 6 }}
             >
-              <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '900' }}>
+              <Text style={{ color: colors.primary, fontSize: 13, fontFamily: fonts.black }}>
                 {favorites.isFavorite(data.point.id) ? 'תחנה שמורה · הסרה' : 'שמירת התחנה במכשיר'}
               </Text>
             </Pressable>
@@ -111,7 +113,7 @@ export function StopScreen() {
               </View>
             ) : (
               <View style={{ backgroundColor: colors.primarySoft, borderRadius: 16, gap: 5, padding: 14 }}>
-                <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right' }}>
+                <Text selectable style={{ color: colors.label, fontFamily: fonts.bold, textAlign: 'right' }}>
                   לא נמצאו יציאות מתוכננות בשעתיים הקרובות
                 </Text>
                 <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>

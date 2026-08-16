@@ -1,8 +1,9 @@
 import type { Itinerary } from '@derech/contracts';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { EvidenceBadge } from '@/components/evidence-badge';
 import { ModeMark } from '@/components/mode-mark';
+import { Text } from '@/components/text';
 import { TransferMarginNotice } from '@/components/transfer-margin-notice';
 import { routePreferenceLabels } from '@/navigation/route-preferences';
 import {
@@ -10,6 +11,7 @@ import {
   routeCurrentEvidenceSummary,
 } from '@/navigation/route-current-evidence';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 import { formatClock, formatTransfers } from '@/utils/format';
 
 export function RouteCard({
@@ -58,18 +60,18 @@ export function RouteCard({
           <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 5 }}>
             {highlights.map((item) => (
               <View key={item} style={{ backgroundColor: colors.primarySoft, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 }}>
-                <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '900' }}>
+                <Text style={{ color: colors.primary, fontSize: 11, fontFamily: fonts.black }}>
                   {routePreferenceLabels[item]}
                 </Text>
               </View>
             ))}
           </View>
-          <Text selectable style={{ color: colors.label, fontSize: 25, fontWeight: '900', textAlign: 'right', fontVariant: ['tabular-nums'] }}>
+          <Text selectable style={{ color: colors.label, fontSize: 25, fontFamily: fonts.black, textAlign: 'right', fontVariant: ['tabular-nums'] }}>
             {itinerary.durationMinutes} דק׳
           </Text>
         </View>
         <View style={{ alignItems: 'flex-start', gap: 5 }}>
-          <Text selectable style={{ color: colors.label, fontSize: 15, fontWeight: '700' }}>
+          <Text selectable style={{ color: colors.label, fontSize: 15, fontFamily: fonts.medium }}>
             {formatClock(itinerary.departureAt)}–{formatClock(itinerary.arrivalAt)}
           </Text>
           <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12 }}>
@@ -89,7 +91,7 @@ export function RouteCard({
       <TransferMarginNotice itinerary={itinerary} />
 
       {itinerary.accessibilityScore !== undefined ? (
-        <Text selectable style={{ color: colors.amber, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
+        <Text selectable style={{ color: colors.amber, fontSize: 12, fontFamily: fonts.bold, textAlign: 'right' }}>
           ציון נגישות יחסי {Math.round(itinerary.accessibilityScore * 100)}% · לפי הנתונים הזמינים
         </Text>
       ) : null}
@@ -106,14 +108,14 @@ export function RouteCard({
           <Text selectable style={{
             color: evidence.exactCancellationLegCount ? colors.red : colors.amber,
             fontSize: 12,
-            fontWeight: '900',
+            fontFamily: fonts.black,
             lineHeight: 18,
             textAlign: 'right',
           }}>
             {officialAlertLabel}: {evidence.officialAlertLabels.join(' · ')}
           </Text>
           {!evidence.exactCancellationLegCount ? (
-            <Text selectable style={{ color: colors.amber, fontSize: 11, fontWeight: '700', lineHeight: 17, textAlign: 'right' }}>
+            <Text selectable style={{ color: colors.amber, fontSize: 11, fontFamily: fonts.medium, lineHeight: 17, textAlign: 'right' }}>
               הודעה כללית אינה מוכיחה שהנסיעה המסוימת בוטלה
             </Text>
           ) : null}
@@ -122,14 +124,14 @@ export function RouteCard({
 
       {evidence.communityLabels.length ? (
         <View style={{ backgroundColor: communityTone.backgroundColor, borderRadius: 13, padding: 10 }}>
-          <Text selectable style={{ color: communityTone.color, fontSize: 12, fontWeight: '800', lineHeight: 18, textAlign: 'right' }}>
+          <Text selectable style={{ color: communityTone.color, fontSize: 12, fontFamily: fonts.bold, lineHeight: 18, textAlign: 'right' }}>
             {communityTone.label}: {evidence.communityLabels.join(' · ')}
           </Text>
         </View>
       ) : null}
 
       {evidence.riskAdvisoryLegCount ? (
-        <Text selectable style={{ color: colors.amber, fontSize: 11, fontWeight: '800', lineHeight: 17, textAlign: 'right' }}>
+        <Text selectable style={{ color: colors.amber, fontSize: 11, fontFamily: fonts.bold, lineHeight: 17, textAlign: 'right' }}>
           תחזית היסטורית נפרדת ב־{evidence.riskAdvisoryLegCount} קטעים · זו אינה הודעת ביטול
         </Text>
       ) : null}
@@ -137,11 +139,11 @@ export function RouteCard({
       <View style={{ flexDirection: 'row-reverse', gap: 8, alignItems: 'center' }}>
         <EvidenceBadge status={evidence.overallStatus} compact />
         {evidence.liveLegCount > 0 && evidence.liveLegCount < evidence.transitLegCount ? (
-          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, fontWeight: '700' }}>
+          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, fontFamily: fonts.medium }}>
             {evidence.liveLegCount} מתוך {evidence.transitLegCount} קטעים עם אות חי
           </Text>
         ) : null}
-        <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
+        <Text selectable style={{ color: colors.primary, fontSize: 12, fontFamily: fonts.medium }}>
           {itinerary.reliabilityScore === undefined
             ? 'אמינות: עדיין בלמידה'
             : `אמינות ${itinerary.reliabilityScore}%`}

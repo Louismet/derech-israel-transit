@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { TextInput, View } from 'react-native';
 
+import { Text } from '@/components/text';
 import type { TravelTimePickerProps } from '@/components/travel-time-picker.types';
 import {
   formatIsraelDateInput,
@@ -9,6 +10,7 @@ import {
   updateIsraelTime,
 } from '@/navigation/travel-time';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function TravelTimePicker({ value, onChange }: TravelTimePickerProps) {
   const [dateInput, setDateInput] = useState(() => formatIsraelDateInput(value));
@@ -58,7 +60,7 @@ function Field(props: {
 }) {
   return (
     <View style={{ flex: props.label === 'תאריך' ? 1.45 : 1, gap: 5 }}>
-      <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, fontWeight: '800', textAlign: 'right' }}>{props.label}</Text>
+      <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, fontFamily: fonts.bold, textAlign: 'right' }}>{props.label}</Text>
       <TextInput
         accessibilityLabel={props.accessibilityLabel}
         value={props.value}

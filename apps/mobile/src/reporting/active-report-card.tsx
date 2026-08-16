@@ -1,8 +1,10 @@
 import type { ActivePassengerReport } from '@derech/contracts';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
+import { Text } from '@/components/text';
 import { reportCopy } from '@/content/he';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 import { formatClock } from '@/utils/format';
 
 import { activeReportStatusLabel, confirmationCountLabel } from './active-report-copy';
@@ -28,14 +30,14 @@ export function ActiveReportCard({ report, disabled, pending, onRespond }: Activ
       }}
     >
       <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 10 }}>
-        <Text selectable style={{ flex: 1, color: colors.label, fontWeight: '900', textAlign: 'right' }}>
+        <Text selectable style={{ flex: 1, color: colors.label, fontFamily: fonts.black, textAlign: 'right' }}>
           {reportCopy[report.type].label}
         </Text>
         <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11 }}>
           {formatClock(report.occurredAt)}
         </Text>
       </View>
-      <Text selectable style={{ color: disputed ? colors.amber : colors.primary, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
+      <Text selectable style={{ color: disputed ? colors.amber : colors.primary, fontSize: 12, fontFamily: fonts.bold, textAlign: 'right' }}>
         {activeReportStatusLabel(report.agreementStatus)} · {confirmationCountLabel(report.independentConfirmations)}
       </Text>
       <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, lineHeight: 16, textAlign: 'right' }}>
@@ -93,7 +95,7 @@ function ResponseButton({
         paddingHorizontal: 8,
       })}
     >
-      <Text style={{ color: primary ? colors.white : colors.label, fontSize: 12, fontWeight: '900', textAlign: 'center' }}>
+      <Text style={{ color: primary ? colors.white : colors.label, fontSize: 12, fontFamily: fonts.black, textAlign: 'center' }}>
         {pending ? 'שומרים…' : label}
       </Text>
     </Pressable>

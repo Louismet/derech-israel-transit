@@ -1,16 +1,18 @@
 import type { Arrival } from '@derech/contracts';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 
-import { EvidenceBadge } from '@/components/evidence-badge';
+import { EvidenceBadge, evidencePalette } from '@/components/evidence-badge';
 import { ModeMark } from '@/components/mode-mark';
 import { OfficialServiceAlerts } from '@/components/official-service-alerts';
 import { PredictionRiskAdvisoryCard } from '@/components/prediction-risk-advisory-card';
+import { Text } from '@/components/text';
 import {
   communityEvidencePresentation,
   type CommunityEvidenceTone,
   visibleCommunityEvidence,
 } from '@/reporting/community-evidence';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 import { formatClock, relativeSignalTime } from '@/utils/format';
 
 export function ArrivalRow({ arrival }: { arrival: Arrival }) {
@@ -21,10 +23,10 @@ export function ArrivalRow({ arrival }: { arrival: Arrival }) {
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }}>
         <ModeMark mode={arrival.mode} line={arrival.line} />
         <View style={{ flex: 1, gap: 5 }}>
-          <Text selectable numberOfLines={1} style={{ color: colors.label, fontSize: 16, fontWeight: '700', textAlign: 'right' }}>
+          <Text selectable numberOfLines={1} style={{ color: colors.label, fontSize: 16, fontFamily: fonts.bold, textAlign: 'right' }}>
             {arrival.destination}
           </Text>
-          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
+          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 17, textAlign: 'right' }}>
             {arrival.platform ? `רציף ${arrival.platform} · ` : ''}{arrival.sourceLabel}
           </Text>
           <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
@@ -35,7 +37,8 @@ export function ArrivalRow({ arrival }: { arrival: Arrival }) {
           </View>
         </View>
         <View style={{ minWidth: 48, alignItems: 'center' }}>
-          <Text selectable style={{ color: colors.label, fontSize: 25, fontWeight: '900', fontVariant: ['tabular-nums'] }}>
+          {/* The countdown carries the evidence colour, so a schedule-only time never reads as observed. */}
+          <Text selectable style={{ color: evidencePalette[arrival.status].foreground, fontSize: 26, lineHeight: 30, fontFamily: fonts.black, fontVariant: ['tabular-nums'] }}>
             {arrival.minutes}
           </Text>
           <Text style={{ color: colors.secondaryLabel, fontSize: 11 }}>דק׳</Text>
@@ -66,11 +69,11 @@ export function ArrivalRow({ arrival }: { arrival: Arrival }) {
             }}
           >
             <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-              <Text selectable style={{ color: colors.label, flexShrink: 1, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
+              <Text selectable style={{ color: colors.label, flexShrink: 1, fontSize: 12, fontFamily: fonts.bold, textAlign: 'right' }}>
                 {presentation.title}
               </Text>
               <View style={{ backgroundColor: tone.badgeBackground, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
-                <Text selectable style={{ color: tone.foreground, fontSize: 10, fontWeight: '800', textAlign: 'right' }}>
+                <Text selectable style={{ color: tone.foreground, fontSize: 10, fontFamily: fonts.bold, textAlign: 'right' }}>
                   {presentation.statusLabel}
                 </Text>
               </View>
@@ -79,7 +82,7 @@ export function ArrivalRow({ arrival }: { arrival: Arrival }) {
               {presentation.detail}
             </Text>
             {presentation.safetyNote ? (
-              <Text selectable style={{ color: tone.foreground, fontSize: 11, fontWeight: '700', lineHeight: 17, textAlign: 'right' }}>
+              <Text selectable style={{ color: tone.foreground, fontSize: 11, fontFamily: fonts.medium, lineHeight: 17, textAlign: 'right' }}>
                 {presentation.safetyNote}
               </Text>
             ) : null}

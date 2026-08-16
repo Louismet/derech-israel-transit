@@ -1,13 +1,15 @@
 import type { ActivePassengerReport, Arrival } from '@derech/contracts';
 import { router } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import {
   detailedReportAvailable,
   quickReportAvailability,
 } from '@/reporting/quick-report';
+import { Text } from '@/components/text';
 import { reportCopy } from '@/content/he';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function JourneyQuickReportActions({
   arrival,
@@ -53,14 +55,14 @@ export function JourneyQuickReportActions({
           })}
         >
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={{ color: colors.label, fontSize: 12, fontWeight: '900', textAlign: 'right' }}>
+            <Text style={{ color: colors.label, fontSize: 12, fontFamily: fonts.black, textAlign: 'right' }}>
               אימות דיווח: {reportCopy[activeReport.type].label}
             </Text>
             <Text style={{ color: colors.secondaryLabel, fontSize: 10, lineHeight: 15, textAlign: 'right' }}>
               ראיתם גם? פתחו ואשרו ליד התחנה
             </Text>
           </View>
-          <Text style={{ color: colors.amber, fontSize: 12, fontWeight: '900' }}>
+          <Text style={{ color: colors.amber, fontSize: 12, fontFamily: fonts.black }}>
             לאימות ←
           </Text>
         </Pressable>
@@ -92,7 +94,7 @@ export function JourneyQuickReportActions({
               paddingVertical: 7,
             })}
           >
-            <Text style={{ color: action.enabled && online ? colors.primary : colors.secondaryLabel, fontSize: 11, fontWeight: '900' }}>
+            <Text style={{ color: action.enabled && online ? colors.primary : colors.secondaryLabel, fontSize: 11, fontFamily: fonts.black }}>
               {action.label}
             </Text>
           </Pressable>
@@ -122,7 +124,7 @@ export function JourneyQuickReportActions({
               paddingVertical: 7,
             })}
           >
-            <Text style={{ color: online ? colors.blue : colors.secondaryLabel, fontSize: 11, fontWeight: '900' }}>
+            <Text style={{ color: online ? colors.blue : colors.secondaryLabel, fontSize: 11, fontFamily: fonts.black }}>
               מלא / בעיה אחרת
             </Text>
           </Pressable>

@@ -1,5 +1,5 @@
 import type { Itinerary } from '@derech/contracts';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 
 import {
   activeTransferMargin,
@@ -7,7 +7,9 @@ import {
   transferMarginCopy,
   type TransferMarginTone,
 } from '@/navigation/transfer-margin';
+import { Text } from '@/components/text';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function TransferMarginNotice({
   itinerary,
@@ -29,7 +31,7 @@ export function TransferMarginNotice({
       accessibilityRole="summary"
       style={{ backgroundColor: tone.backgroundColor, borderRadius: 14, borderCurve: 'continuous', padding: 11, gap: 3 }}
     >
-      <Text selectable style={{ color: tone.color, fontSize: 12, fontWeight: '900', textAlign: 'right' }}>
+      <Text selectable style={{ color: tone.color, fontSize: 12, fontFamily: fonts.black, textAlign: 'right' }}>
         {currentStep === undefined ? copy.title : `ההחלפה הבאה · ${copy.title}`}
       </Text>
       <Text selectable style={{ color: colors.label, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>

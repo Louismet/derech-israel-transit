@@ -1,9 +1,11 @@
 import type { Arrival } from '@derech/contracts';
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
+import { Text } from '@/components/text';
 import { createJourneyAlert } from '@/notifications/journey-alerts';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function JourneyAlertButton({ arrival, online }: { arrival: Arrival; online: boolean }) {
   const [message, setMessage] = useState<string>();
@@ -34,7 +36,7 @@ export function JourneyAlertButton({ arrival, online }: { arrival: Arrival; onli
         onPress={() => void onPress()}
         style={{ paddingVertical: 6, paddingHorizontal: 9 }}
       >
-        <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
+        <Text style={{ color: colors.primary, fontFamily: fonts.bold, fontSize: 12 }}>
           {busy ? 'שומרים…' : online ? 'התראה 5 דקות לפני' : 'התראה דורשת חיבור'}
         </Text>
       </Pressable>

@@ -1,13 +1,15 @@
 import type { NavigationLeg } from '@derech/contracts';
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import {
   transitStopCountLabel,
   transitStopDisplayItems,
   transitStopSequence,
 } from '@/navigation/transit-stop-sequence';
+import { Text } from '@/components/text';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function TransitStopGuide({ leg }: { leg: NavigationLeg }) {
   const [expanded, setExpanded] = useState(false);
@@ -18,10 +20,10 @@ export function TransitStopGuide({ leg }: { leg: NavigationLeg }) {
   return (
     <View style={{ backgroundColor: colors.elevated, borderRadius: 18, borderCurve: 'continuous', padding: 15, gap: 11 }}>
       <View style={{ gap: 3 }}>
-        <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '900', textAlign: 'right' }}>
+        <Text selectable style={{ color: colors.primary, fontSize: 12, fontFamily: fonts.black, textAlign: 'right' }}>
           תחנות לפי המסלול המתוכנן
         </Text>
-        <Text selectable style={{ color: colors.label, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>
+        <Text selectable style={{ color: colors.label, fontSize: 19, fontFamily: fonts.black, textAlign: 'right' }}>
           {transitStopCountLabel(sequence.stopCount)}
         </Text>
       </View>
@@ -50,10 +52,10 @@ export function TransitStopGuide({ leg }: { leg: NavigationLeg }) {
                 ) : null}
               </View>
               <View style={{ flex: 1, paddingBottom: 8 }}>
-                <Text selectable style={{ color: colors.label, fontWeight: alighting ? '900' : '700', textAlign: 'right' }}>
+                <Text selectable style={{ color: colors.label, fontFamily: alighting ? fonts.bold : fonts.regular, textAlign: 'right' }}>
                   {item.stop.name}{item.stop.platform ? ` · רציף ${item.stop.platform}` : ''}
                 </Text>
-                <Text selectable style={{ color: alighting ? colors.primary : colors.secondaryLabel, fontSize: 11, fontWeight: '800', textAlign: 'right' }}>
+                <Text selectable style={{ color: alighting ? colors.primary : colors.secondaryLabel, fontSize: 11, fontFamily: fonts.bold, textAlign: 'right' }}>
                   {role}
                 </Text>
               </View>
@@ -66,7 +68,7 @@ export function TransitStopGuide({ leg }: { leg: NavigationLeg }) {
           accessibilityRole="button"
           onPress={() => setExpanded((value) => !value)}
           style={({ pressed }) => ({ alignSelf: 'flex-end', paddingVertical: 7, opacity: pressed ? 0.65 : 1 })}>
-          <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>
+          <Text style={{ color: colors.primary, fontFamily: fonts.black, textAlign: 'right' }}>
             {expanded ? 'צמצום רשימת התחנות' : `הצגת כל ${sequence.stops.length} התחנות`}
           </Text>
         </Pressable>

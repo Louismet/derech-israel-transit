@@ -1,7 +1,7 @@
 import type { Coordinate, Itinerary } from '@derech/contracts';
 import { Link, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 
 import { api } from '@/api/client';
 import { CurrentJourneyEvidence } from '@/components/current-journey-evidence';
@@ -11,9 +11,10 @@ import { PrimaryButton } from '@/components/primary-button';
 import { RouteLeg } from '@/components/route-leg';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
+import { TransferMarginNotice } from '@/components/transfer-margin-notice';
 import { TransitMap } from '@/components/transit-map/index';
 import { TransitStopGuide } from '@/components/transit-stop-guide';
-import { TransferMarginNotice } from '@/components/transfer-margin-notice';
 import { WalkingStepGuide } from '@/components/walking-step-guide';
 import { useActiveJourney } from '@/hooks/use-active-journey';
 import {
@@ -33,6 +34,7 @@ import { validRoutePreference } from '@/navigation/route-preferences';
 import { walkingDistanceLabel, walkingStepProgress } from '@/navigation/walking-step-progress';
 import { walkingTurnTarget } from '@/navigation/walking-turn-proximity';
 import { colors, modeColors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function ActiveTripScreen() {
   const params = useLocalSearchParams<{
@@ -230,7 +232,7 @@ export function ActiveTripScreen() {
       <OfflineDataNotice online={online} updatedAt={query.dataUpdatedAt || undefined} />
       {usingSnapshot ? (
         <View accessibilityRole="alert" style={{ backgroundColor: colors.amberSoft, borderRadius: 18, borderCurve: 'continuous', padding: 14, gap: 4 }}>
-          <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>
+          <Text selectable style={{ color: colors.amber, fontFamily: fonts.black, textAlign: 'right' }}>
             הנסיעה שוחזרה מהמכשיר
           </Text>
           <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>
@@ -277,7 +279,7 @@ export function ActiveTripScreen() {
           <View
             accessibilityRole="alert"
             style={{ backgroundColor: colors.blueSoft, borderRadius: 16, borderCurve: 'continuous', padding: 13, gap: 4 }}>
-            <Text selectable style={{ color: colors.blue, fontWeight: '900', textAlign: 'right' }}>
+            <Text selectable style={{ color: colors.blue, fontFamily: fonts.black, textAlign: 'right' }}>
               {walkingProgress.hasNext ? 'נראה שהתקרבת לפנייה הבאה' : 'נראה שהתקרבת לסוף מקטע ההליכה'}
             </Text>
             <Text selectable style={{ color: colors.label, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
@@ -316,7 +318,7 @@ export function ActiveTripScreen() {
         </Text>
         <Link href="/(tabs)/(nearby)" asChild>
           <Pressable style={{ paddingVertical: 8 }}>
-            <Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+            <Text style={{ color: colors.primary, fontFamily: fonts.bold, textAlign: 'right' }}>
               שמירת התראה לנסיעה הבאה נעשית מרשימת התחנות
             </Text>
           </Pressable>
@@ -340,7 +342,7 @@ export function ActiveTripScreen() {
             : progress.alertsEnabled ? 'ביטול התראות המסע' : 'הפעלת התראות למסע'}
         </PrimaryButton>
         {alertMessage ? (
-          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontFamily: fonts.bold, textAlign: 'right' }}>
             {alertMessage}
           </Text>
         ) : null}
@@ -363,7 +365,7 @@ export function ActiveTripScreen() {
           </Text>
         ) : null}
         {companion.status === 'watching' && !currentLeg.geometry?.length ? (
-          <Text selectable style={{ color: colors.amber, fontWeight: '800', textAlign: 'right', lineHeight: 20 }}>
+          <Text selectable style={{ color: colors.amber, fontFamily: fonts.bold, textAlign: 'right', lineHeight: 20 }}>
             {destinationCoordinate
               ? 'לשלב הזה אין עדיין תוואי מפה מספיק לזיהוי סטייה אוטומטי. עדיין אפשר לחשב מסלול מחדש ידנית.'
               : 'למסלול השמור אין תוואי מפה או יעד מדויק. כדי לחשב מחדש צריך לבחור שוב יעד ממסך הבית.'}
@@ -371,7 +373,7 @@ export function ActiveTripScreen() {
         ) : null}
         {companion.deviated ? (
           <View style={{ backgroundColor: colors.amberSoft, borderRadius: 16, padding: 13, gap: 4 }}>
-            <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>ייתכן שסטיתם מהמסלול</Text>
+            <Text selectable style={{ color: colors.amber, fontFamily: fonts.black, textAlign: 'right' }}>ייתכן שסטיתם מהמסלול</Text>
             <Text selectable style={{ color: colors.label, textAlign: 'right', lineHeight: 20 }}>
               התקבלו שתי מדידות מדויקות במרחק של יותר מ־250 מטר מתוואי השלב. לא שינינו את המסלול בלי אישורכם.
             </Text>
@@ -384,7 +386,7 @@ export function ActiveTripScreen() {
           {rerouteBusy ? 'מחשבים מסלול חדש…' : 'חישוב מסלול מחדש מהמיקום שלי'}
         </PrimaryButton>
         {displayedRerouteMessage ? (
-          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontFamily: fonts.bold, textAlign: 'right' }}>
             {displayedRerouteMessage}
           </Text>
         ) : null}
@@ -404,7 +406,7 @@ export function ActiveTripScreen() {
         asChild
       >
         <Pressable style={{ padding: 14 }}>
-          <Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'center' }}>
+          <Text style={{ color: colors.primary, fontFamily: fonts.bold, textAlign: 'center' }}>
             {currentLeg.journeyPointId ? 'דיווח על הנסיעה הנוכחית' : 'דיווח על נסיעה קרובה'}
           </Text>
         </Pressable>

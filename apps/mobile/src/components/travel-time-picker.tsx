@@ -1,9 +1,11 @@
 import DateTimePicker, { DateTimePickerAndroid, type DateTimePickerEvent } from '@react-native-community/datetimepicker';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 
+import { Text } from '@/components/text';
 import type { TravelTimePickerProps } from '@/components/travel-time-picker.types';
 import { ISRAEL_TIME_ZONE } from '@/saved/journey-schedule';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 const maximumDate = () => new Date(Date.now() + 30 * 86_400_000);
 
@@ -78,7 +80,7 @@ function PickerButton({ label, value, onPress }: { label: string; value: string;
       onPress={onPress}
       style={{ minHeight: 46, minWidth: 112, justifyContent: 'center', borderRadius: 14, borderWidth: 1, borderColor: colors.separator, backgroundColor: colors.elevated, paddingHorizontal: 13 }}
     >
-      <Text style={{ color: colors.label, fontWeight: '800', textAlign: 'center', fontVariant: ['tabular-nums'] }}>{value}</Text>
+      <Text style={{ color: colors.label, fontFamily: fonts.bold, textAlign: 'center', fontVariant: ['tabular-nums'] }}>{value}</Text>
     </Pressable>
   );
 }

@@ -6,16 +6,17 @@ import type {
 } from '@derech/contracts';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { type ColorValue, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { type ColorValue, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 
 import {
   type RuntimeDataEnvironment,
   useRuntimeDataEnvironment,
 } from '@/api/data-environment';
+import { MetricCard } from '@/components/metric-card';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { ErrorState, LoadingState } from '@/components/screen-state';
-import { MetricCard } from '@/components/metric-card';
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import { reportCopy } from '@/content/he';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { useFavoriteLines } from '@/hooks/use-favorite-lines';
@@ -31,6 +32,7 @@ import {
 import { usePassengerLocation } from '@/location/passenger-location';
 import { selectedDirectionForRoute } from '@/reliability/direction-selection';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 import {
   describeSourceCapability,
@@ -145,7 +147,7 @@ export function ReliabilityScreen() {
               לא ניתן לחפש קווים כרגע.
             </Text>
             <Pressable accessibilityRole="button" onPress={() => void routeSearch.refetch()}>
-              <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>ניסיון נוסף</Text>
+              <Text style={{ color: colors.primary, fontFamily: fonts.black, textAlign: 'right' }}>ניסיון נוסף</Text>
             </Pressable>
           </View>
         ) : null}
@@ -182,7 +184,7 @@ export function ReliabilityScreen() {
             onPress={() => void passengerLocation.locate()}
             style={{ paddingVertical: 8 }}
           >
-            <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>
+            <Text style={{ color: colors.primary, fontFamily: fonts.black, textAlign: 'right' }}>
               {passengerLocation.locating ? 'מאתרים את המיקום…' : 'בחירת המיקום הנוכחי'}
             </Text>
           </Pressable>
@@ -227,7 +229,7 @@ export function ReliabilityScreen() {
                     paddingVertical: 9,
                   }}
                 >
-                  <Text style={{ color: selected ? colors.white : colors.label, fontWeight: '900' }}>
+                  <Text style={{ color: selected ? colors.white : colors.label, fontFamily: fonts.black }}>
                     {option.line}
                   </Text>
                 </Pressable>
@@ -252,11 +254,11 @@ export function ReliabilityScreen() {
           <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>בודקים את מקורות המידע…</Text>
         ) : capabilities.error && !capabilities.data ? (
           <View style={{ gap: 8 }}>
-            <Text selectable style={{ color: colors.red, fontWeight: '800', textAlign: 'right' }}>
+            <Text selectable style={{ color: colors.red, fontFamily: fonts.bold, textAlign: 'right' }}>
               לא ניתן לבדוק כרגע את מצב המקורות.
             </Text>
             <Pressable accessibilityRole="button" onPress={() => void capabilities.refetch()}>
-              <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>ניסיון נוסף</Text>
+              <Text style={{ color: colors.primary, fontFamily: fonts.black, textAlign: 'right' }}>ניסיון נוסף</Text>
             </Pressable>
           </View>
         ) : (
@@ -295,16 +297,16 @@ export function ReliabilityScreen() {
           <SectionCard eyebrow={`${data.operator} · ${data.periodLabel}`}>
             <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' }}>
               <View>
-                <Text selectable style={{ color: colors.label, fontSize: 31, fontWeight: '900', textAlign: 'right' }}>קו {data.lineLabel}</Text>
+                <Text selectable style={{ color: colors.label, fontSize: 31, fontFamily: fonts.black, textAlign: 'right' }}>קו {data.lineLabel}</Text>
                 <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>{data.sampleSize.toLocaleString('he-IL')} נסיעות מתוכננות</Text>
               </View>
               <View style={{ backgroundColor: colors.primarySoft, borderRadius: 999, width: 72, height: 72, alignItems: 'center', justifyContent: 'center' }}>
-                <Text selectable style={{ color: colors.primary, fontWeight: '900', fontSize: 18 }}>{data.coveragePercent}%</Text>
+                <Text selectable style={{ color: colors.primary, fontFamily: fonts.black, fontSize: 18 }}>{data.coveragePercent}%</Text>
                 <Text style={{ color: colors.primary, fontSize: 10 }}>כיסוי</Text>
               </View>
             </View>
             <Pressable accessibilityRole="button" onPress={() => favoriteLines.toggle(data)} style={{ alignSelf: 'flex-end', paddingVertical: 6 }}>
-              <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>
+              <Text style={{ color: colors.primary, fontFamily: fonts.black, textAlign: 'right' }}>
                 {favoriteLines.isFavorite(data.lineId) ? 'הסרת הקו מהשמורים' : 'שמירת הקו'}
               </Text>
             </Pressable>
@@ -351,7 +353,7 @@ export function ReliabilityScreen() {
               “לא נצפה” אינו בהכרח “לא פעל”. רק נסיעות עם ראיות מספיקות נכנסות לתוויות חזקות. הכיסוי מוצג כדי שלא נסתיר חורים במידע.
             </Text>
             {data.measurementStatus === 'learning' ? (
-              <Text selectable style={{ color: colors.amber, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>
+              <Text selectable style={{ color: colors.amber, fontFamily: fonts.bold, lineHeight: 21, textAlign: 'right' }}>
                 המדגם עדיין בלמידה. אין להסיק ממנו ציון לקו עד שהכיסוי וגודל המדגם יגדלו.
               </Text>
             ) : null}
@@ -373,7 +375,7 @@ export function ReliabilityScreen() {
                   }}
                 >
                   <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 12 }}>
-                    <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right', flex: 1 }}>
+                    <Text selectable style={{ color: colors.label, fontFamily: fonts.bold, textAlign: 'right', flex: 1 }}>
                       {reportCopy[pattern.reportType].label} · {pattern.stopName}
                       {pattern.directionLabel ? ` · לכיוון ${pattern.directionLabel}` : ''}
                     </Text>
@@ -381,7 +383,7 @@ export function ReliabilityScreen() {
                       selectable
                       style={{
                         color: pattern.measurementStatus === 'eligible' ? colors.primary : colors.amber,
-                        fontWeight: '800',
+                        fontFamily: fonts.bold,
                         fontSize: 12,
                       }}
                     >
@@ -410,11 +412,11 @@ export function ReliabilityScreen() {
                   )}
                   {pattern.rateMeasurementStatus === 'eligible'
                     && pattern.corroboratedIncidentPercentOfParticipatingCalls !== null ? (
-                      <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '800', textAlign: 'right', lineHeight: 18 }}>
+                      <Text selectable style={{ color: colors.primary, fontSize: 12, fontFamily: fonts.bold, textAlign: 'right', lineHeight: 18 }}>
                         {pattern.corroboratedIncidentPercentOfParticipatingCalls}% מהקריאות שבהן נוסעים השתתפו כללו אירוע מאומת מסוג זה
                       </Text>
                     ) : pattern.rateMeasurementStatus === 'learning' ? (
-                      <Text selectable style={{ color: colors.amber, fontSize: 12, fontWeight: '800', textAlign: 'right', lineHeight: 18 }}>
+                      <Text selectable style={{ color: colors.amber, fontSize: 12, fontFamily: fonts.bold, textAlign: 'right', lineHeight: 18 }}>
                         {pattern.scheduledStopCallsSource === 'current_gtfs_reconstruction'
                           ? 'אחוז האירוע עדיין בלמידה: נדרש כיסוי מלא של ארכיון גרסאות GTFS; שחזור מהגרסה הפעילה אינו מספיק לפרסום אחוז.'
                           : 'אחוז האירוע עדיין בלמידה: נדרשות לפחות 30 קריאות עם השתתפות וכיסוי נוסעים של 20%.'}
@@ -426,7 +428,7 @@ export function ReliabilityScreen() {
                 דיווח יחיד לעולם לא יוצר דפוס. אירועים חוזרים נספרים רק פעם אחת לכל רכב ותחנה. אחוז, כשהוא זמין, מתאר רק קריאות שבהן הייתה השתתפות של נוסעים — לא את שיעור הכשל של הקו כולו.
               </Text>
               {selectedDirectionId !== undefined && data.selectedDirectionLabel ? (
-                <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '800', lineHeight: 18, textAlign: 'right' }}>
+                <Text selectable style={{ color: colors.primary, fontSize: 12, fontFamily: fonts.bold, lineHeight: 18, textAlign: 'right' }}>
                   גם דפוסי הנוסעים מסוננים כעת לכיוון {data.selectedDirectionLabel}.
                 </Text>
               ) : null}
@@ -498,12 +500,12 @@ function RouteSearchRow({
           paddingHorizontal: 9,
         }}
       >
-        <Text selectable style={{ color: badgeTextColor, fontWeight: '900', fontSize: 16 }}>
+        <Text selectable style={{ color: badgeTextColor, fontFamily: fonts.black, fontSize: 16 }}>
           {route.lineLabel}
         </Text>
       </View>
       <View style={{ flex: 1, gap: 3 }}>
-        <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right' }}>
+        <Text selectable style={{ color: colors.label, fontFamily: fonts.black, textAlign: 'right' }}>
           {operatorAndMode}
         </Text>
         {route.longName ? (
@@ -553,11 +555,11 @@ function SourceCapabilityRow({
       }}
     >
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right', flex: 1 }}>
+        <Text selectable style={{ color: colors.label, fontFamily: fonts.black, textAlign: 'right', flex: 1 }}>
           {source.label}
         </Text>
         <View style={{ backgroundColor: tone.backgroundColor, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}>
-          <Text selectable style={{ color: tone.color, fontSize: 11, fontWeight: '900' }}>
+          <Text selectable style={{ color: tone.color, fontSize: 11, fontFamily: fonts.black }}>
             {presentation.statusLabel}
           </Text>
         </View>
@@ -576,7 +578,7 @@ function SourceCapabilityRow({
           marginTop: 4,
           padding: 9,
         }}>
-          <Text selectable style={{ color: officialAlertsTone.color, fontSize: 11, fontWeight: '900', textAlign: 'right' }}>
+          <Text selectable style={{ color: officialAlertsTone.color, fontSize: 11, fontFamily: fonts.black, textAlign: 'right' }}>
             {presentation.officialAlertsLabel}
           </Text>
           <Text selectable style={{ color: officialAlertsTone.color, fontSize: 11, lineHeight: 17, textAlign: 'right' }}>

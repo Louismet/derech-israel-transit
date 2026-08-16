@@ -1,8 +1,10 @@
 import * as Haptics from 'expo-haptics';
 import type { PropsWithChildren } from 'react';
-import { Pressable, Text } from 'react-native';
+import { Pressable } from 'react-native';
 
+import { Text } from '@/components/text';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 interface PrimaryButtonProps extends PropsWithChildren {
   onPress: () => void;
@@ -31,7 +33,7 @@ export function PrimaryButton({ children, onPress, disabled, secondary, accessib
         backgroundColor: secondary ? colors.primarySoft : colors.primary,
         opacity: disabled ? 0.45 : pressed ? 0.82 : 1,
       })}>
-      <Text style={{ color: secondary ? colors.primary : colors.white, fontSize: 16, fontWeight: '800' }}>
+      <Text style={{ color: secondary ? colors.primary : colors.white, fontSize: 16, fontFamily: fonts.bold }}>
         {children}
       </Text>
     </Pressable>

@@ -1,19 +1,12 @@
 import type { ServiceAlertBulletin, ServiceAlertsResponse } from '@derech/contracts';
 import { useMemo, useState } from 'react';
-import {
-  Linking,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Linking, Pressable, RefreshControl, ScrollView, TextInput, View } from 'react-native';
 
 import { useRuntimeDataEnvironment } from '@/api/data-environment';
 import { ModeMark } from '@/components/mode-mark';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import { useOnlineStatus } from '@/hooks/use-connectivity';
 import { useServiceAlerts } from '@/hooks/use-transit-data';
 import {
@@ -26,6 +19,7 @@ import {
   type ServiceAlertModeFilter,
 } from '@/service-alerts/bulletins';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 import { formatClock } from '@/utils/format';
 
 export function ServiceAlertsScreen() {
@@ -57,10 +51,10 @@ export function ServiceAlertsScreen() {
       contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 16 }}
     >
       <View style={{ gap: 6 }}>
-        <Text selectable style={{ color: colors.primary, fontSize: 13, fontWeight: '900', textAlign: 'right' }}>
+        <Text selectable style={{ color: colors.primary, fontSize: 13, fontFamily: fonts.black, textAlign: 'right' }}>
           תמונת מצב רשמית
         </Text>
-        <Text selectable style={{ color: colors.label, fontSize: 28, lineHeight: 34, fontWeight: '900', textAlign: 'right' }}>
+        <Text selectable style={{ color: colors.label, fontSize: 28, lineHeight: 34, fontFamily: fonts.black, textAlign: 'right' }}>
           שיבושים ושינויים עכשיו
         </Text>
         <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 21, textAlign: 'right' }}>
@@ -106,7 +100,7 @@ export function ServiceAlertsScreen() {
                       backgroundColor: selected ? colors.primary : colors.primarySoft,
                     }}
                   >
-                    <Text style={{ color: selected ? colors.white : colors.primary, fontWeight: '800' }}>
+                    <Text style={{ color: selected ? colors.white : colors.primary, fontFamily: fonts.bold }}>
                       {option.label}
                     </Text>
                   </Pressable>
@@ -162,7 +156,7 @@ function FeedStatusCard({ response }: { response: ServiceAlertsResponse }) {
   if (response.environment === 'demo') {
     return (
       <SectionCard title="מצב הדגמה בלבד" eyebrow="לא מידע רשמי פעיל">
-        <Text selectable style={{ color: colors.amber, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>
+        <Text selectable style={{ color: colors.amber, fontFamily: fonts.bold, lineHeight: 21, textAlign: 'right' }}>
           ההודעות במסך הזה נועדו לבדיקת הממשק. הן אינן מתארות שיבוש אמיתי.
         </Text>
       </SectionCard>
@@ -208,7 +202,7 @@ function ServiceAlertCard({ alert }: { alert: ServiceAlertBulletin }) {
         {alert.description}
       </Text>
       <View style={{ alignSelf: 'stretch', backgroundColor: softTone, borderRadius: 15, borderCurve: 'continuous', padding: 12, gap: 4 }}>
-        <Text selectable style={{ color: tone, fontWeight: '900', textAlign: 'right' }}>
+        <Text selectable style={{ color: tone, fontFamily: fonts.black, textAlign: 'right' }}>
           {serviceAlertScopeLabel(alert)}
         </Text>
         <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
@@ -218,13 +212,13 @@ function ServiceAlertCard({ alert }: { alert: ServiceAlertBulletin }) {
 
       {alert.affectedRoutes.length ? (
         <View style={{ gap: 9 }}>
-          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
+          <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, fontFamily: fonts.bold, textAlign: 'right' }}>
             קווים שזוהו בהודעה
           </Text>
           {alert.affectedRoutes.slice(0, 6).map((route) => (
             <View key={route.routeId} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10 }}>
               <ModeMark mode={route.mode} line={route.lineLabel} />
-              <Text selectable style={{ flex: 1, color: colors.label, fontWeight: '800', textAlign: 'right' }}>
+              <Text selectable style={{ flex: 1, color: colors.label, fontFamily: fonts.bold, textAlign: 'right' }}>
                 {route.operatorName}
               </Text>
             </View>
@@ -238,7 +232,7 @@ function ServiceAlertCard({ alert }: { alert: ServiceAlertBulletin }) {
       ) : null}
 
       {alert.exactTripCancellation ? (
-        <Text selectable style={{ color: colors.red, fontSize: 12, fontWeight: '800', lineHeight: 19, textAlign: 'right' }}>
+        <Text selectable style={{ color: colors.red, fontSize: 12, fontFamily: fonts.bold, lineHeight: 19, textAlign: 'right' }}>
           הפיד כולל ביטול רשמי {alert.exactTripCancellationCount === 1 ? 'לנסיעה מסוימת אחת' : `ל־${alert.exactTripCancellationCount} נסיעות מסוימות`}. אין בכך הוכחה שכל הקו בוטל.
         </Text>
       ) : null}
@@ -249,7 +243,7 @@ function ServiceAlertCard({ alert }: { alert: ServiceAlertBulletin }) {
           onPress={() => void Linking.openURL(alert.url!).catch(() => undefined)}
           style={{ alignSelf: 'flex-end', paddingVertical: 5 }}
         >
-          <Text style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>פתיחת המקור הרשמי</Text>
+          <Text style={{ color: colors.primary, fontFamily: fonts.bold, textAlign: 'right' }}>פתיחת המקור הרשמי</Text>
         </Pressable>
       ) : null}
     </SectionCard>

@@ -1,14 +1,18 @@
 import { useSegments } from 'expo-router';
 import { TabList, TabSlot, Tabs, TabTrigger, type TabTriggerSlotProps } from 'expo-router/ui';
 import type { Ref } from 'react';
-import { Pressable, StyleSheet, Text, type View } from 'react-native';
+import { Pressable, StyleSheet, type View } from 'react-native';
 
+import { Icon, type IconName } from '@/components/icon';
+import { Text } from '@/components/text';
 import { mainTabs, selectedMainTabName } from '@/navigation/main-tabs';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 interface WebTabButtonProps extends TabTriggerSlotProps {
   label: string;
   accessibilityLabel: string;
+  icon: IconName;
   selected: boolean;
   ref?: Ref<View>;
 }
@@ -16,6 +20,7 @@ interface WebTabButtonProps extends TabTriggerSlotProps {
 function WebTabButton({
   label,
   accessibilityLabel,
+  icon,
   selected,
   ref,
   isFocused: _isFocused,
@@ -35,6 +40,7 @@ function WebTabButton({
         pressed ? styles.pressedTab : undefined,
       ]}
     >
+      <Icon name={icon} size={19} color={selected ? colors.primary : colors.secondaryLabel} />
       <Text
         selectable={false}
         style={[styles.label, selected ? styles.selectedLabel : undefined]}
@@ -57,6 +63,7 @@ export function WebAppTabs() {
             <WebTabButton
               label={tab.label}
               accessibilityLabel={tab.accessibilityLabel}
+              icon={tab.icon}
               selected={selectedTabName === tab.name}
             />
           </TabTrigger>
@@ -99,10 +106,11 @@ const styles = StyleSheet.create({
     minWidth: 0,
     minHeight: 48,
     paddingHorizontal: 4,
-    paddingVertical: 8,
+    paddingVertical: 6,
     borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 2,
   },
   selectedTab: {
     backgroundColor: colors.primarySoft,
@@ -116,12 +124,12 @@ const styles = StyleSheet.create({
     color: colors.secondaryLabel,
     fontSize: 14,
     lineHeight: 20,
-    fontWeight: '800',
+    fontFamily: fonts.bold,
     textAlign: 'center',
     writingDirection: 'rtl',
   },
   selectedLabel: {
     color: colors.primary,
-    fontWeight: '900',
+    fontFamily: fonts.black,
   },
 });

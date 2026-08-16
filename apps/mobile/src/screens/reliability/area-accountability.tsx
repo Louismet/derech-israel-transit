@@ -1,12 +1,14 @@
 import type { IssuePatternSummary } from '@derech/contracts';
 import { useMemo } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import { TransitMap } from '@/components/transit-map';
 import type { TransitMapMarker } from '@/components/transit-map.types';
 import { reportCopy } from '@/content/he';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 import { describeAreaIssue } from './view-model';
 
@@ -48,11 +50,11 @@ export function AreaAccountability({
       ) : null}
       {failed && !summary ? (
         <View style={{ gap: 8 }}>
-          <Text selectable style={{ color: colors.red, fontWeight: '800', textAlign: 'right' }}>
+          <Text selectable style={{ color: colors.red, fontFamily: fonts.bold, textAlign: 'right' }}>
             לא ניתן לטעון כרגע את הדפוסים האזוריים.
           </Text>
           <Pressable accessibilityRole="button" onPress={retry}>
-            <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>ניסיון נוסף</Text>
+            <Text style={{ color: colors.primary, fontFamily: fonts.black, textAlign: 'right' }}>ניסיון נוסף</Text>
           </Pressable>
         </View>
       ) : null}
@@ -86,10 +88,10 @@ export function AreaAccountability({
                 }}
               >
                 <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 12 }}>
-                  <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right', flex: 1 }}>
+                  <Text selectable style={{ color: colors.label, fontFamily: fonts.black, textAlign: 'right', flex: 1 }}>
                     {reportCopy[area.reportType].label}
                   </Text>
-                  <Text selectable style={{ color: eligible ? colors.primary : colors.amber, fontSize: 12, fontWeight: '900' }}>
+                  <Text selectable style={{ color: eligible ? colors.primary : colors.amber, fontSize: 12, fontFamily: fonts.black }}>
                     {presentation.statusLabel}
                   </Text>
                 </View>

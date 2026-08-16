@@ -1,10 +1,13 @@
 import type { EvidenceStatus } from '@derech/contracts';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 
+import { Icon } from '@/components/icon';
+import { Text } from '@/components/text';
 import { evidenceCopy } from '@/content/he';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
-const palette: Record<EvidenceStatus, { foreground: string; background: string }> = {
+export const evidencePalette: Record<EvidenceStatus, { foreground: string; background: string }> = {
   live: { foreground: colors.primary, background: colors.primarySoft },
   confirmed: { foreground: colors.blue, background: colors.blueSoft },
   scheduled_only: { foreground: colors.muted, background: '#ECEAE4' },
@@ -15,16 +18,20 @@ const palette: Record<EvidenceStatus, { foreground: string; background: string }
 };
 
 export function EvidenceBadge({ status, compact = false }: { status: EvidenceStatus; compact?: boolean }) {
-  const style = palette[status];
+  const style = evidencePalette[status];
   return (
     <View accessibilityLabel={`${evidenceCopy[status].label}: ${evidenceCopy[status].explanation}`} style={{
       alignSelf: 'flex-start',
+      flexDirection: 'row-reverse',
+      alignItems: 'center',
+      gap: 4,
       borderRadius: 999,
       backgroundColor: style.background,
       paddingHorizontal: compact ? 9 : 11,
       paddingVertical: compact ? 4 : 6,
     }}>
-      <Text style={{ color: style.foreground, fontSize: compact ? 11 : 12, fontWeight: '800' }}>
+      {status === 'live' ? <Icon name="live" size={compact ? 11 : 13} color={style.foreground} /> : null}
+      <Text style={{ color: style.foreground, fontSize: compact ? 11 : 12, fontFamily: fonts.bold }}>
         {evidenceCopy[status].label}
       </Text>
     </View>

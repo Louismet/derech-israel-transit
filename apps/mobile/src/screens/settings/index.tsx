@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ScrollView, Switch, Text, View } from 'react-native';
+import { ScrollView, Switch, View } from 'react-native';
 
 import {
   type RuntimeDataEnvironment,
@@ -8,9 +8,10 @@ import {
 } from '@/api/data-environment';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import { contributorImpactCopy } from '@/contribution/contributor-impact';
-import { useFavoriteStops } from '@/hooks/use-favorite-stops';
 import { useFavoriteLines } from '@/hooks/use-favorite-lines';
+import { useFavoriteStops } from '@/hooks/use-favorite-stops';
 import { useSavedJourneys } from '@/hooks/use-saved-journeys';
 import { useSavedPlaces } from '@/hooks/use-saved-places';
 import { useStorage } from '@/hooks/use-storage';
@@ -18,12 +19,13 @@ import { useContributorReputation } from '@/hooks/use-transit-data';
 import { cancelSavedJourneyReminders } from '@/notifications/saved-journey-reminders';
 import { clearTransitCache, TRANSIT_CACHE_MAX_AGE_HOURS } from '@/offline/transit-cache';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 function SettingRow({ label, helper, value, setValue }: { label: string; helper: string; value: boolean; setValue: (value: boolean) => void }) {
   return (
     <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 14, paddingVertical: 8 }}>
       <View style={{ flex: 1, gap: 4 }}>
-        <Text selectable style={{ color: colors.label, fontSize: 16, fontWeight: '800', textAlign: 'right' }}>{label}</Text>
+        <Text selectable style={{ color: colors.label, fontSize: 16, fontFamily: fonts.bold, textAlign: 'right' }}>{label}</Text>
         <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 17, textAlign: 'right' }}>{helper}</Text>
       </View>
       <Switch
@@ -82,7 +84,7 @@ export function SettingsScreen() {
       <SectionCard title="התרומה שלי" eyebrow="לא נקודות ולא תחרות">
         {reputation.data && contributionImpact ? (
           <>
-            <Text selectable style={{ color: colors.label, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>
+            <Text selectable style={{ color: colors.label, fontSize: 18, fontFamily: fonts.black, textAlign: 'right' }}>
               {reputation.data.statusLabel}
             </Text>
             {contributionImpact.activeText ? (
@@ -90,7 +92,7 @@ export function SettingsScreen() {
                 accessibilityLiveRegion="polite"
                 style={{ backgroundColor: colors.primarySoft, borderRadius: 14, padding: 11 }}
               >
-                <Text selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+                <Text selectable style={{ color: colors.primary, fontFamily: fonts.bold, textAlign: 'right' }}>
                   {contributionImpact.activeText}
                 </Text>
               </View>
@@ -139,7 +141,7 @@ export function SettingsScreen() {
           <PrimaryButton secondary onPress={favoriteLines.clear}>מחיקת כל הקווים השמורים</PrimaryButton>
         ) : null}
         {savedDataMessage ? (
-          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontFamily: fonts.bold, textAlign: 'right' }}>
             {savedDataMessage}
           </Text>
         ) : null}
@@ -153,7 +155,7 @@ export function SettingsScreen() {
           ['אין מידע', 'תקלה במקור מוצגת כתקלה — לא כביטול.'],
         ].map(([title, body]) => (
           <View key={title} style={{ gap: 3 }}>
-            <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right' }}>{title}</Text>
+            <Text selectable style={{ color: colors.label, fontFamily: fonts.bold, textAlign: 'right' }}>{title}</Text>
             <Text selectable style={{ color: colors.secondaryLabel, lineHeight: 20, textAlign: 'right' }}>{body}</Text>
           </View>
         ))}
@@ -168,7 +170,7 @@ export function SettingsScreen() {
         </Text>
         <PrimaryButton secondary onPress={() => void clearOfflineData()}>מחיקת מידע תחבורתי שמור</PrimaryButton>
         {cacheMessage ? (
-          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>
+          <Text accessibilityRole="alert" selectable style={{ color: colors.primary, fontFamily: fonts.bold, textAlign: 'right' }}>
             {cacheMessage}
           </Text>
         ) : null}

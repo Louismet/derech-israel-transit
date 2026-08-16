@@ -1,12 +1,13 @@
 import type { ActivePassengerReport, Arrival, ReportType } from '@derech/contracts';
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, View } from 'react-native';
 
 import { ArrivalRow } from '@/components/arrival-row';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import { reportCopy } from '@/content/he';
 import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
 import {
@@ -39,6 +40,7 @@ import {
   type ReportFeedback,
 } from '@/reporting/report-submit-feedback';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 import { distanceMeters } from '@/utils/geo';
 
 const reportTypes: ReportType[] = [
@@ -250,7 +252,7 @@ export function ReportScreen() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ padding: 18, paddingTop: Platform.OS === 'web' ? 82 : 18, paddingBottom: 40, gap: 16 }}>
       <View style={{ backgroundColor: colors.primarySoft, borderRadius: 18, borderCurve: 'continuous', padding: 14, gap: 4 }}>
-        <Text selectable style={{ color: colors.primary, fontWeight: '800', textAlign: 'right' }}>המיקום בודק זכאות — ולא נשמר</Text>
+        <Text selectable style={{ color: colors.primary, fontFamily: fonts.bold, textAlign: 'right' }}>המיקום בודק זכאות — ולא נשמר</Text>
         <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>
           נשמור רק טווח מרחק מהתחנה, דיוק ושעת הדיווח. אדם אחד לא יכול לבטל נסיעה.
         </Text>
@@ -265,7 +267,7 @@ export function ReportScreen() {
         onPress={() => void passengerLocation.locate()}
         style={{ alignSelf: 'flex-end', paddingVertical: 7, paddingHorizontal: 4 }}
       >
-        <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>
+        <Text style={{ color: colors.primary, fontFamily: fonts.black, textAlign: 'right' }}>
           {passengerLocation.locating
             ? 'מאתרים נסיעות לידך…'
             : passengerLocation.coordinate ? 'עדכון המיקום והנסיעות' : 'מציאת נסיעות לידי'}
@@ -298,7 +300,7 @@ export function ReportScreen() {
         ) : null}
         {journeyPointId && !exactTargetPending && !requestedChoice && !explicitChoice ? (
           <View accessibilityRole="alert" style={{ backgroundColor: colors.amberSoft, borderRadius: 15, padding: 12, gap: 4 }}>
-            <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>
+            <Text selectable style={{ color: colors.amber, fontFamily: fonts.black, textAlign: 'right' }}>
               {exactTargetFailed
                 ? 'לא הצלחנו לטעון את הנסיעה הפעילה'
                 : 'הנסיעה הפעילה אינה זמינה כרגע'}
@@ -312,7 +314,7 @@ export function ReportScreen() {
                 onPress={() => void journeyPoint.refetch()}
                 style={{ alignSelf: 'flex-end', paddingVertical: 6, paddingHorizontal: 2 }}
               >
-                <Text style={{ color: colors.amber, fontWeight: '900' }}>ניסיון נוסף</Text>
+                <Text style={{ color: colors.amber, fontFamily: fonts.black }}>ניסיון נוסף</Text>
               </Pressable>
             ) : null}
           </View>
@@ -357,7 +359,7 @@ export function ReportScreen() {
                   paddingVertical: 8,
                 })}
               >
-                <Text style={{ color: isSelected ? colors.primary : colors.label, fontSize: 12, fontWeight: '900', textAlign: 'center' }}>
+                <Text style={{ color: isSelected ? colors.primary : colors.label, fontSize: 12, fontFamily: fonts.black, textAlign: 'center' }}>
                   {choiceCopy.visibleLabel}
                 </Text>
               </Pressable>
@@ -449,7 +451,7 @@ export function ReportScreen() {
                   opacity: submissionLocked || evidenceBusy ? 0.58 : pressed ? 0.8 : 1,
                   gap: 5,
                 })}>
-                <Text selectable style={{ color: active ? colors.primary : colors.label, fontWeight: '800', textAlign: 'right' }}>
+                <Text selectable style={{ color: active ? colors.primary : colors.label, fontFamily: fonts.bold, textAlign: 'right' }}>
                   {reportCopy[type].label}
                 </Text>
                 <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, lineHeight: 15, textAlign: 'right' }}>
@@ -465,7 +467,7 @@ export function ReportScreen() {
             : submissionLocked ? 'הדיווח לנסיעה הזו כבר נרשם' : 'שליחת דיווח'}
         </PrimaryButton>
         {!online ? (
-          <Text selectable style={{ color: colors.amber, fontWeight: '800', textAlign: 'right' }}>
+          <Text selectable style={{ color: colors.amber, fontFamily: fonts.bold, textAlign: 'right' }}>
             דיווחים אינם נשמרים בתור ללא חיבור, כדי שלא יגיעו מאוחר וייראו כאירוע נוכחי.
           </Text>
         ) : null}
@@ -507,7 +509,7 @@ function ReportFeedbackCard({
       : { background: colors.redSoft, foreground: colors.red };
   return (
     <View accessibilityRole="alert" style={{ backgroundColor: tone.background, borderRadius: 16, gap: 5, padding: 13 }}>
-      <Text selectable style={{ color: tone.foreground, fontWeight: '900', textAlign: 'right' }}>
+      <Text selectable style={{ color: tone.foreground, fontFamily: fonts.black, textAlign: 'right' }}>
         {feedback.title}
       </Text>
       <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>
@@ -519,7 +521,7 @@ function ReportFeedbackCard({
           onPress={onOpenSettings}
           style={{ alignSelf: 'flex-end', justifyContent: 'center', minHeight: 44, paddingHorizontal: 2 }}
         >
-          <Text style={{ color: tone.foreground, fontWeight: '900' }}>פתיחת הגדרות המכשיר</Text>
+          <Text style={{ color: tone.foreground, fontFamily: fonts.black }}>פתיחת הגדרות המכשיר</Text>
         </Pressable>
       ) : null}
     </View>

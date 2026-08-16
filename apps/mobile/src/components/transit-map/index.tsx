@@ -1,10 +1,12 @@
 import type { Coordinate } from '@derech/contracts';
 import { useEffect, useMemo, useRef } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 
+import { Text } from '@/components/text';
 import type { TransitMapProps } from '@/components/transit-map.types';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 const israelCenter: Coordinate = { latitude: 31.7683, longitude: 35.2137 };
 const noMarkers: NonNullable<TransitMapProps['markers']> = [];
@@ -82,7 +84,7 @@ export function TransitMap({
           pointerEvents="none"
           style={{ position: 'absolute', bottom: 14, right: 14, left: 14, backgroundColor: 'rgba(255,255,255,0.94)', borderRadius: 17, padding: 13, gap: 3 }}
         >
-          <Text selectable style={{ color: colors.label, fontWeight: '900', fontSize: 17, textAlign: 'right' }}>{overlayTitle}</Text>
+          <Text selectable style={{ color: colors.label, fontFamily: fonts.black, fontSize: 17, textAlign: 'right' }}>{overlayTitle}</Text>
           {overlayDetail ? <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>{overlayDetail}</Text> : null}
         </View>
       ) : null}

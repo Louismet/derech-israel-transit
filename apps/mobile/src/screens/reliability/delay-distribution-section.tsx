@@ -1,7 +1,8 @@
 import type { DelayDistribution } from '@derech/contracts';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import {
   delayBucketAccessibilityLabel,
   delayBucketTone,
@@ -9,6 +10,7 @@ import {
   type DelayBucketTone,
 } from '@/reliability/delay-distribution';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function DelayDistributionSection({
   distribution,
@@ -45,7 +47,7 @@ export function DelayDistributionSection({
                     color: colors.label,
                     flex: 1,
                     fontSize: 13,
-                    fontWeight: '700',
+                    fontFamily: fonts.medium,
                     textAlign: 'right',
                     writingDirection: 'rtl',
                   }}
@@ -95,7 +97,7 @@ export function DelayDistributionSection({
       {distribution.measurementStatus === 'learning' && distribution.sampleSize ? (
         <Text
           selectable
-          style={{ color: colors.amber, fontWeight: '800', lineHeight: 20, textAlign: 'right' }}
+          style={{ color: colors.amber, fontFamily: fonts.bold, lineHeight: 20, textAlign: 'right' }}
         >
           ההתפלגות עדיין בלמידה: חסרות תצפיות או שהקו עדיין אינו עומד בספי המדגם וכיסוי הראיות.
         </Text>

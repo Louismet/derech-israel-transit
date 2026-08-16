@@ -1,8 +1,10 @@
 import type { ReliabilityDirectionOption, TransitDirectionId } from '@derech/contracts';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function DirectionReliabilityFilter({
   directions,
@@ -77,7 +79,7 @@ export function DirectionReliabilityFilter({
                 style={{
                   color: colors.label,
                   flex: 1,
-                  fontWeight: selected ? '900' : '700',
+                  fontFamily: selected ? fonts.bold : fonts.regular,
                   lineHeight: 21,
                   textAlign: 'right',
                   writingDirection: 'rtl',

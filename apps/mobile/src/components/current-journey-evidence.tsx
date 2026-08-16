@@ -1,4 +1,4 @@
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import {
   type RuntimeDataEnvironment,
@@ -7,9 +7,11 @@ import {
 import { ArrivalRow } from '@/components/arrival-row';
 import { LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import { arrivalWithoutLiveEvidence } from '@/hooks/use-connectivity';
 import { useJourneyPoint } from '@/hooks/use-transit-data';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 interface CurrentJourneyEvidenceProps {
   journeyPointId: string;
@@ -37,7 +39,7 @@ export function CurrentJourneyEvidence({
 
       {!arrival && (!online || query.isError) ? (
         <View accessibilityRole="alert" style={{ backgroundColor: colors.amberSoft, borderRadius: 14, gap: 6, padding: 12 }}>
-          <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>
+          <Text selectable style={{ color: colors.amber, fontFamily: fonts.black, textAlign: 'right' }}>
             אין כרגע עדכון מאומת לקטע הזה
           </Text>
           <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>
@@ -51,7 +53,7 @@ export function CurrentJourneyEvidence({
               onPress={() => void query.refetch()}
               style={{ alignSelf: 'flex-end', paddingHorizontal: 4, paddingVertical: 7 }}
             >
-              <Text style={{ color: colors.primary, fontWeight: '900' }}>ניסיון עדכון נוסף</Text>
+              <Text style={{ color: colors.primary, fontFamily: fonts.black }}>ניסיון עדכון נוסף</Text>
             </Pressable>
           ) : null}
         </View>
@@ -62,7 +64,7 @@ export function CurrentJourneyEvidence({
       ) : null}
 
       {arrival && query.isFetching && online ? (
-        <Text accessibilityLiveRegion="polite" selectable style={{ color: colors.primary, fontSize: 11, fontWeight: '800', textAlign: 'right' }}>
+        <Text accessibilityLiveRegion="polite" selectable style={{ color: colors.primary, fontSize: 11, fontFamily: fonts.bold, textAlign: 'right' }}>
           בודקים אם התקבל עדכון חדש…
         </Text>
       ) : null}

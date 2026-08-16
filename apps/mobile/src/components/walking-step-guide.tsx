@@ -1,8 +1,10 @@
 import type { NavigationLeg } from '@derech/contracts';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 
+import { Text } from '@/components/text';
 import { walkingDistanceLabel, walkingStepProgress } from '@/navigation/walking-step-progress';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function WalkingStepGuide({ leg, stepIndex }: { leg: NavigationLeg; stepIndex: number }) {
   const progress = walkingStepProgress(leg, stepIndex);
@@ -21,14 +23,14 @@ export function WalkingStepGuide({ leg, stepIndex }: { leg: NavigationLeg; stepI
         gap: 10,
       }}>
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <Text selectable style={{ color: colors.primary, fontSize: 12, fontWeight: '900', textAlign: 'right' }}>
+        <Text selectable style={{ color: colors.primary, fontSize: 12, fontFamily: fonts.black, textAlign: 'right' }}>
           הנחיית הליכה {progress.index + 1} מתוך {progress.total}
         </Text>
-        <Text selectable style={{ color: colors.primary, fontSize: 14, fontWeight: '900', textAlign: 'left' }}>
+        <Text selectable style={{ color: colors.primary, fontSize: 14, fontFamily: fonts.black, textAlign: 'left' }}>
           {walkingDistanceLabel(progress.step.distanceMeters)}
         </Text>
       </View>
-      <Text selectable style={{ color: colors.label, fontSize: 21, fontWeight: '900', lineHeight: 29, textAlign: 'right' }}>
+      <Text selectable style={{ color: colors.label, fontSize: 21, fontFamily: fonts.black, lineHeight: 29, textAlign: 'right' }}>
         {progress.step.instruction}
       </Text>
       <View accessibilityElementsHidden style={{ flexDirection: 'row-reverse', gap: 5 }}>

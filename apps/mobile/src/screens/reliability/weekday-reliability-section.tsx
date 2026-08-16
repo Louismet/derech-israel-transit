@@ -1,12 +1,14 @@
 import type { WeekdayReliability } from '@derech/contracts';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import {
   presentWeekdayReliability,
   WEEKDAY_PATTERN_EXPLANATION,
 } from '@/reliability/weekday-pattern';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function WeekdayReliabilitySection({
   weekdays,
@@ -48,7 +50,7 @@ export function WeekdayReliabilitySection({
               >
                 <Text
                   selectable
-                  style={{ color: colors.label, fontSize: 15, fontWeight: '900', textAlign: 'right' }}
+                  style={{ color: colors.label, fontSize: 15, fontFamily: fonts.black, textAlign: 'right' }}
                 >
                   {day.dayLabel}
                 </Text>
@@ -65,7 +67,7 @@ export function WeekdayReliabilitySection({
                     style={{
                       color: day.eligible ? colors.primary : colors.amber,
                       fontSize: 10,
-                      fontWeight: '900',
+                      fontFamily: fonts.black,
                     }}
                   >
                     {day.statusLabel}
@@ -78,7 +80,7 @@ export function WeekdayReliabilitySection({
                   color: colors.label,
                   fontSize: 13,
                   fontVariant: ['tabular-nums'],
-                  fontWeight: '800',
+                  fontFamily: fonts.bold,
                   textAlign: 'right',
                   writingDirection: 'rtl',
                 }}

@@ -1,6 +1,8 @@
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 
+import { Text } from '@/components/text';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 import { formatClock } from '@/utils/format';
 
 export function OfflineDataNotice({ online, updatedAt }: { online: boolean; updatedAt?: number }) {
@@ -10,7 +12,7 @@ export function OfflineDataNotice({ online, updatedAt }: { online: boolean; upda
       accessibilityRole="alert"
       style={{ backgroundColor: colors.amberSoft, borderRadius: 18, borderCurve: 'continuous', padding: 14, gap: 4 }}
     >
-      <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>
+      <Text selectable style={{ color: colors.amber, fontFamily: fonts.black, textAlign: 'right' }}>
         אין חיבור לרשת
       </Text>
       <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>

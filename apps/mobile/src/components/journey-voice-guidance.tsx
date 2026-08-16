@@ -1,10 +1,12 @@
 import * as Speech from 'expo-speech';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, Text, View } from 'react-native';
+import { AppState, Pressable, View } from 'react-native';
 
 import { PrimaryButton } from '@/components/primary-button';
+import { Text } from '@/components/text';
 import { preferredHebrewVoice, type JourneyVoiceInstruction } from '@/navigation/journey-voice-guidance';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 interface JourneyVoiceGuidanceProps {
   enabled: boolean;
@@ -110,7 +112,7 @@ export function JourneyVoiceGuidance({ enabled, instruction, setEnabled }: Journ
       }}>
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <View style={{ flex: 1, gap: 3 }}>
-          <Text selectable style={{ color: colors.blue, fontWeight: '900', textAlign: 'right' }}>
+          <Text selectable style={{ color: colors.blue, fontFamily: fonts.black, textAlign: 'right' }}>
             הנחיה קולית בעברית
           </Text>
           <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
@@ -136,7 +138,7 @@ export function JourneyVoiceGuidance({ enabled, instruction, setEnabled }: Journ
             {speaking ? 'השמעה מחדש' : 'השמעת ההנחיה שוב'}
           </PrimaryButton>
           <Pressable accessibilityRole="button" accessibilityLabel="השתקת ההנחיות הקוליות" onPress={() => void disable()} style={{ minHeight: 44, justifyContent: 'center' }}>
-            <Text style={{ color: colors.blue, fontWeight: '800', textAlign: 'center' }}>השתקת ההנחיות</Text>
+            <Text style={{ color: colors.blue, fontFamily: fonts.bold, textAlign: 'center' }}>השתקת ההנחיות</Text>
           </Pressable>
         </>
       ) : (
@@ -149,7 +151,7 @@ export function JourneyVoiceGuidance({ enabled, instruction, setEnabled }: Journ
         ההקראה פועלת בחזית בלבד, אינה משתמשת במיקרופון ואינה משנה את המסלול. ב־iPhone יש לבטל מצב שקט כדי לשמוע אותה.
       </Text>
       {message ? (
-        <Text accessibilityRole="alert" selectable style={{ color: colors.blue, fontSize: 12, fontWeight: '800', lineHeight: 18, textAlign: 'right' }}>
+        <Text accessibilityRole="alert" selectable style={{ color: colors.blue, fontSize: 12, fontFamily: fonts.bold, lineHeight: 18, textAlign: 'right' }}>
           {message}
         </Text>
       ) : null}

@@ -1,13 +1,15 @@
 import type { Coordinate, Itinerary, ItineraryPreference } from '@derech/contracts';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Switch, TextInput, View } from 'react-native';
 
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { PrimaryButton } from '@/components/primary-button';
-import { ErrorState, LoadingState } from '@/components/screen-state';
 import { RouteCard } from '@/components/route-card';
+import { Icon } from '@/components/icon';
+import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import {
   itineraryWithoutLiveEvidence,
   useOnlineStatus,
@@ -28,8 +30,10 @@ import {
   routePreferenceOptions,
   validRoutePreference,
 } from '@/navigation/route-preferences';
+import { swappedResultsParams } from '@/navigation/results-link';
 import { formatIsraelTime, israelWeekday, isValidDepartureTime } from '@/saved/journey-schedule';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 import { formatClock } from '@/utils/format';
 
 const dayLabels = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
@@ -75,6 +79,7 @@ export function ResultsScreen() {
   const [remindersEnabled, setRemindersEnabled] = useState(false);
   const [savingJourney, setSavingJourney] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string>();
+  const [savePanelOpen, setSavePanelOpen] = useState(false);
   const query = usePlan({
     origin,
     destination,
@@ -214,56 +219,77 @@ export function ResultsScreen() {
   }
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 16 }}>
-      <View style={{ gap: 5 }}>
-        <Text selectable style={{ color: colors.label, fontSize: 21, fontWeight: '800', textAlign: 'right' }}>
-          {params.originLabel ?? 'המיקום שלי'} ← {params.destinationLabel ?? 'יפו העתיקה'}
-        </Text>
-        <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
-          {requestedDepartureAt
-            ? `${arriveBy ? 'הגעה עד' : 'יציאה'} ${formatClock(requestedDepartureAt)}`
-            : 'עכשיו'} · אוטובוס, רכבת, רכבת קלה והליכה
-        </Text>
+      <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }}>
+        <View style={{ flex: 1, gap: 5 }}>
+          <Text selectable style={{ color: colors.label, fontSize: 21, fontFamily: fonts.bold, textAlign: 'right' }}>
+            {params.originLabel ?? 'המיקום שלי'} ← {params.destinationLabel ?? 'יפו העתיקה'}
+          </Text>
+          <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>
+            {requestedDepartureAt
+              ? `${arriveBy ? 'הגעה עד' : 'יציאה'} ${formatClock(requestedDepartureAt)}`
+              : 'עכשיו'} · אוטובוס, רכבת, רכבת קלה והליכה
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="חישוב המסלול בכיוון ההפוך"
+          onPress={() => router.replace({ pathname: '/results', params: swappedResultsParams(params) })}
+          style={({ pressed }) => ({
+            width: 46,
+            height: 46,
+            borderRadius: 99,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: colors.primarySoft,
+            opacity: pressed ? 0.72 : 1,
+          })}
+        >
+          <Icon name="swap" size={20} color={colors.primary} />
+        </Pressable>
       </View>
+      <ScrollView
+        accessibilityRole="radiogroup"
+        aria-label="מה חשוב יותר במסלול?"
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ marginHorizontal: -18 }}
+        contentContainerStyle={{ flexDirection: 'row-reverse', gap: 8, paddingHorizontal: 18 }}>
+        {routePreferenceOptions.map((item) => {
+          const selected = routePreference === item.value;
+          return (
+            <Pressable
+              key={item.value}
+              accessibilityRole="radio"
+              aria-checked={selected}
+              accessibilityState={{ checked: selected }}
+              onPress={() => setRoutePreference(item.value)}
+              style={{
+                backgroundColor: selected ? colors.primary : colors.elevated,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: selected ? colors.primary : colors.separator,
+                paddingHorizontal: 14,
+                paddingVertical: 9,
+              }}
+            >
+              <Text style={{ color: selected ? colors.white : colors.primary, fontFamily: fonts.bold, fontSize: 13 }}>
+                {item.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      {routePreference === 'accessible' ? (
+        <Text selectable style={{ color: colors.amber, fontSize: 11, lineHeight: 17, textAlign: 'right' }}>
+          נגישות מחושבת לפי המידע הקיים בלוחות הזמנים ובמפה. מידע חסר לא הופך מסלול למובטח כנגיש.
+        </Text>
+      ) : null}
       <OfflineDataNotice online={online} updatedAt={latestDataUpdatedAt || undefined} />
       {query.isLoading ? <LoadingState label="מחשבים מסלולים והחלפות…" /> : null}
       {query.error && !query.data ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
-      <View style={{ gap: 8 }}>
-        <Text selectable style={{ color: colors.label, fontWeight: '900', textAlign: 'right' }}>מה חשוב יותר במסלול?</Text>
-        <View accessibilityRole="radiogroup" style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8 }}>
-          {routePreferenceOptions.map((item) => {
-            const selected = routePreference === item.value;
-            return (
-              <Pressable
-                key={item.value}
-                accessibilityRole="radio"
-                aria-checked={selected}
-                accessibilityState={{ checked: selected }}
-                onPress={() => setRoutePreference(item.value)}
-                style={{
-                  backgroundColor: selected ? colors.primary : colors.elevated,
-                  borderRadius: 999,
-                  borderWidth: 1,
-                  borderColor: selected ? colors.primary : colors.separator,
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                }}
-              >
-                <Text style={{ color: selected ? colors.white : colors.primary, fontWeight: '800', fontSize: 12 }}>
-                  {item.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        {routePreference === 'accessible' ? (
-          <Text selectable style={{ color: colors.amber, fontSize: 11, lineHeight: 17, textAlign: 'right' }}>
-            נגישות מחושבת לפי המידע הקיים בלוחות הזמנים ובמפה. מידע חסר לא הופך מסלול למובטח כנגיש.
-          </Text>
-        ) : null}
-      </View>
       {online && journeyPointIds.length > 0 && currentEvidence.isError ? (
         <View accessibilityRole="alert" style={{ backgroundColor: colors.amberSoft, borderRadius: 14, gap: 4, padding: 12 }}>
-          <Text selectable style={{ color: colors.amber, fontWeight: '900', textAlign: 'right' }}>
+          <Text selectable style={{ color: colors.amber, fontFamily: fonts.black, textAlign: 'right' }}>
             מצב הנסיעות לא התעדכן
           </Text>
           <Text selectable style={{ color: colors.label, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>
@@ -282,7 +308,21 @@ export function ResultsScreen() {
           />
         );
       })}
-      <SectionCard title="שמירת נסיעה קבועה" eyebrow="נשמרת רק במכשיר">
+      <SectionCard eyebrow="נשמרת רק במכשיר">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: savePanelOpen }}
+          onPress={() => setSavePanelOpen((open) => !open)}
+          style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10 }}
+        >
+          <Icon name="saved" size={17} color={colors.primary} />
+          <Text style={{ flex: 1, color: colors.label, fontSize: 19, fontFamily: fonts.black, textAlign: 'right' }}>
+            שמירת נסיעה קבועה
+          </Text>
+          <Icon name={savePanelOpen ? 'collapse' : 'expand'} size={17} color={colors.primary} />
+        </Pressable>
+        {savePanelOpen ? (
+        <>
         <TextInput
           accessibilityLabel="שם הנסיעה השמורה"
           value={journeyTitle}
@@ -296,7 +336,7 @@ export function ResultsScreen() {
           style={{ minHeight: 48, borderWidth: 1, borderColor: colors.separator, borderRadius: 14, paddingHorizontal: 13, color: colors.label, textAlign: 'right', writingDirection: 'rtl' }}
         />
         <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }}>
-          <Text selectable style={{ flex: 1, color: colors.label, fontWeight: '800', textAlign: 'right' }}>
+          <Text selectable style={{ flex: 1, color: colors.label, fontFamily: fonts.bold, textAlign: 'right' }}>
             {arriveBy ? 'שעת הגעה רצויה' : 'שעת יציאה רגילה'}
           </Text>
           <TextInput
@@ -325,7 +365,7 @@ export function ResultsScreen() {
                 onPress={() => toggleWeekday(day)}
                 style={{ width: 39, height: 39, borderRadius: 99, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? colors.primary : colors.elevated, borderWidth: 1, borderColor: selected ? colors.primary : colors.separator }}
               >
-                <Text style={{ color: selected ? colors.white : colors.label, fontWeight: '900' }}>{label}</Text>
+                <Text style={{ color: selected ? colors.white : colors.label, fontFamily: fonts.black }}>{label}</Text>
               </Pressable>
             );
           })}
@@ -335,7 +375,7 @@ export function ResultsScreen() {
         </Text>
         <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 12, paddingVertical: 3 }}>
           <View style={{ flex: 1, gap: 3 }}>
-            <Text selectable style={{ color: colors.label, fontWeight: '800', textAlign: 'right' }}>
+            <Text selectable style={{ color: colors.label, fontFamily: fonts.bold, textAlign: 'right' }}>
               {arriveBy ? 'התזכורת תחושב בעתיד לפי המסלול' : 'תזכורת 15 דקות לפני'}
             </Text>
             <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, lineHeight: 16, textAlign: 'right' }}>
@@ -360,16 +400,18 @@ export function ResultsScreen() {
             selectable
             style={{
               color: saveMessage.includes('אך') ? colors.amber : saveMessage.startsWith('הנסיעה') ? colors.primary : colors.red,
-              fontWeight: '800',
+              fontFamily: fonts.bold,
               textAlign: 'right',
             }}
           >
             {saveMessage}
           </Text>
         ) : null}
+        </>
+        ) : null}
       </SectionCard>
       <View style={{ backgroundColor: colors.amberSoft, borderRadius: 18, borderCurve: 'continuous', padding: 15, gap: 5 }}>
-        <Text selectable style={{ color: colors.amber, fontWeight: '800', textAlign: 'right' }}>למה יש מסלול “מומלץ”?</Text>
+        <Text selectable style={{ color: colors.amber, fontFamily: fonts.bold, textAlign: 'right' }}>למה יש מסלול “מומלץ”?</Text>
         <Text selectable style={{ color: colors.label, lineHeight: 20, textAlign: 'right' }}>
           הוא מאזן זמן, הליכה והחלפות. אמינות היסטורית לא משפיעה על הדירוג לפני שהיא עוברת בדיקות דיוק על מידע עתידי.
         </Text>

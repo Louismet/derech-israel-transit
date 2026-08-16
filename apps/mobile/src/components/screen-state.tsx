@@ -1,7 +1,9 @@
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 
 import { PrimaryButton } from '@/components/primary-button';
+import { Text } from '@/components/text';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function LoadingState({ label = 'טוענים מידע…' }: { label?: string }) {
   return (
@@ -15,7 +17,7 @@ export function LoadingState({ label = 'טוענים מידע…' }: { label?: s
 export function ErrorState({ message, retry }: { message: string; retry?: () => void }) {
   return (
     <View style={{ padding: 24, gap: 14, backgroundColor: colors.redSoft, borderRadius: 20, borderCurve: 'continuous' }}>
-      <Text selectable style={{ color: colors.red, fontSize: 16, fontWeight: '800', textAlign: 'right' }}>
+      <Text selectable style={{ color: colors.red, fontSize: 16, fontFamily: fonts.bold, textAlign: 'right' }}>
         המידע לא נטען
       </Text>
       <Text selectable style={{ color: colors.label, textAlign: 'right' }}>{message}</Text>

@@ -1,10 +1,12 @@
 import type { OperationRiskAdvisory } from '@derech/contracts';
 import { useState } from 'react';
-import { LayoutAnimation, Pressable, Text, View } from 'react-native';
+import { LayoutAnimation, Pressable, View } from 'react-native';
 
 import { EvidenceBadge } from '@/components/evidence-badge';
+import { Text } from '@/components/text';
 import { presentRiskAdvisory } from '@/prediction/risk-advisory';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function PredictionRiskAdvisoryCard({
   advisory,
@@ -37,7 +39,7 @@ export function PredictionRiskAdvisoryCard({
         <EvidenceBadge status="higher_risk" compact />
         <Text
           selectable
-          style={{ color: colors.amber, fontSize: 11, fontWeight: '800', textAlign: 'right' }}
+          style={{ color: colors.amber, fontSize: 11, fontFamily: fonts.bold, textAlign: 'right' }}
         >
           {advisory.sourceLabel}
         </Text>
@@ -56,7 +58,7 @@ export function PredictionRiskAdvisoryCard({
         onPress={toggle}
         style={{ alignSelf: 'flex-end', minHeight: 44, justifyContent: 'center' }}
       >
-        <Text style={{ color: colors.amber, fontSize: 12, fontWeight: '900', textAlign: 'right' }}>
+        <Text style={{ color: colors.amber, fontSize: 12, fontFamily: fonts.black, textAlign: 'right' }}>
           {expanded ? 'הסתרת ההסבר' : 'למה הופיעה האזהרה?'}
         </Text>
       </Pressable>
@@ -72,7 +74,7 @@ export function PredictionRiskAdvisoryCard({
           <EvidenceLine label={presentation.modelLabel} />
           <Text
             selectable
-            style={{ color: colors.amber, fontSize: 11, fontWeight: '800', lineHeight: 17, textAlign: 'right' }}
+            style={{ color: colors.amber, fontSize: 11, fontFamily: fonts.bold, lineHeight: 17, textAlign: 'right' }}
           >
             התחזית אינה הודעת ביטול ואינה משנה את מצב הנסיעה הרשמי.
           </Text>

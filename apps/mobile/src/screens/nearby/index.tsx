@@ -1,13 +1,16 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 
 import { ArrivalRow } from '@/components/arrival-row';
+import { Icon } from '@/components/icon';
+import { MoreLink } from '@/components/more-link';
 import { JourneyAlertButton } from '@/components/journey-alert-button';
 import { JourneyQuickReportActions } from '@/components/journey-quick-report-actions';
 import { OfflineDataNotice } from '@/components/offline-data-notice';
 import { ErrorState, LoadingState } from '@/components/screen-state';
 import { SectionCard } from '@/components/section-card';
+import { Text } from '@/components/text';
 import { modeCopy } from '@/content/he';
 import { arrivalWithoutLiveEvidence, useOnlineStatus } from '@/hooks/use-connectivity';
 import {
@@ -19,6 +22,7 @@ import { useFavoriteStops } from '@/hooks/use-favorite-stops';
 import { usePassengerLocation } from '@/location/passenger-location';
 import { activeReportsByJourney } from '@/reporting/active-report-candidates';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 import { formatDistance } from '@/utils/format';
 
 export function NearbyScreen() {
@@ -53,27 +57,37 @@ export function NearbyScreen() {
         </Text>
       </View>
       <SectionCard title="חיפוש תחנה בכל הארץ" eyebrow="לא דורש מיקום">
-        <TextInput
-          accessibilityLabel="חיפוש לפי שם תחנה, עיר או מספר תחנה"
-          autoCorrect={false}
-          onChangeText={setStopSearchTerm}
-          placeholder="שם תחנה, עיר או מספר תחנה"
-          placeholderTextColor={colors.secondaryLabel}
-          returnKeyType="search"
-          style={{
-            backgroundColor: colors.elevated,
-            borderColor: colors.separator,
-            borderRadius: 15,
-            borderWidth: 1,
-            color: colors.label,
-            fontSize: 16,
-            minHeight: 50,
-            paddingHorizontal: 14,
-            textAlign: 'right',
-            writingDirection: 'rtl',
-          }}
-          value={stopSearchTerm}
-        />
+        <View style={{
+          flexDirection: 'row-reverse',
+          alignItems: 'center',
+          gap: 10,
+          backgroundColor: colors.elevated,
+          borderColor: colors.separator,
+          borderRadius: 15,
+          borderCurve: 'continuous',
+          borderWidth: 1,
+          paddingHorizontal: 14,
+        }}>
+          <Icon name="search" size={18} color={colors.secondaryLabel} />
+          <TextInput
+            accessibilityLabel="חיפוש לפי שם תחנה, עיר או מספר תחנה"
+            autoCorrect={false}
+            onChangeText={setStopSearchTerm}
+            placeholder="שם תחנה, עיר או מספר תחנה"
+            placeholderTextColor={colors.secondaryLabel}
+            returnKeyType="search"
+            style={{
+              color: colors.label,
+              flex: 1,
+              fontFamily: fonts.medium,
+              fontSize: 16,
+              minHeight: 50,
+              textAlign: 'right',
+              writingDirection: 'rtl',
+            }}
+            value={stopSearchTerm}
+          />
+        </View>
         <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, lineHeight: 17, textAlign: 'right' }}>
           החיפוש משתמש רק בקטלוג התחנות הציבורי. מיקום הנוסע אינו נשלח עם החיפוש.
         </Text>
@@ -94,7 +108,7 @@ export function NearbyScreen() {
               onPress={() => router.push({ pathname: '/stop/[pointId]', params: { pointId: point.id } })}
               style={({ pressed }) => ({ gap: 4, opacity: pressed ? 0.72 : 1, paddingVertical: 5 })}
             >
-              <Text selectable style={{ color: colors.label, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>
+              <Text selectable style={{ color: colors.label, fontSize: 15, fontFamily: fonts.black, textAlign: 'right' }}>
                 {point.name}
               </Text>
               <Text selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
@@ -104,9 +118,7 @@ export function NearbyScreen() {
                 ].filter((value): value is string => Boolean(value))))
                   .join(' · ')}
               </Text>
-              <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>
-                כל היציאות הקרובות ←
-              </Text>
+              <MoreLink size={12}>כל היציאות הקרובות</MoreLink>
             </Pressable>
           </View>
         ))}
@@ -127,11 +139,14 @@ export function NearbyScreen() {
         onPress={() => void passengerLocation.locate()}
         style={{ alignSelf: 'flex-end', paddingVertical: 7, paddingHorizontal: 4 }}
       >
-        <Text style={{ color: colors.primary, fontWeight: '900', textAlign: 'right' }}>
-          {passengerLocation.locating
-            ? 'מאתרים את המיקום…'
-            : passengerLocation.coordinate ? 'עדכון המיקום והתחנות' : 'הצגת תחנות לידי'}
-        </Text>
+        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 7 }}>
+          <Icon name="nearby" size={17} color={colors.primary} />
+          <Text style={{ color: colors.primary, fontSize: 14, fontFamily: fonts.bold }}>
+            {passengerLocation.locating
+              ? 'מאתרים את המיקום…'
+              : passengerLocation.coordinate ? 'עדכון המיקום והתחנות' : 'הצגת תחנות לידי'}
+          </Text>
+        </View>
       </Pressable>
       {passengerLocation.message ? (
         <Text accessibilityRole="alert" selectable style={{ color: colors.secondaryLabel, fontSize: 12, textAlign: 'right' }}>
@@ -151,26 +166,37 @@ export function NearbyScreen() {
       {query.error && !query.data ? <ErrorState message={query.error.message} retry={() => void query.refetch()} /> : null}
       {query.data?.map((point) => (
         <SectionCard key={point.id} title={point.name} eyebrow={`${formatDistance(point.distanceMeters)} · ${point.secondaryName ?? ''}`}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={favorites.isFavorite(point.id) ? `הסרת ${point.name} מהמועדפים` : `שמירת ${point.name} במועדפים`}
-            onPress={() => favorites.toggle(point)}
-            style={{ alignSelf: 'flex-end', paddingVertical: 5 }}
-          >
-            <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
-              {favorites.isFavorite(point.id) ? 'תחנה שמורה · הסרה' : 'שמירת התחנה'}
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`פתיחת ${point.name} וכל היציאות הקרובות`}
-            onPress={() => router.push({ pathname: '/stop/[pointId]', params: { pointId: point.id } })}
-            style={{ alignSelf: 'flex-end', paddingVertical: 5 }}
-          >
-            <Text style={{ color: colors.blue, fontSize: 12, fontWeight: '800' }}>
-              פתיחת התחנה וכל היציאות ←
-            </Text>
-          </Pressable>
+          <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={favorites.isFavorite(point.id) ? `הסרת ${point.name} מהמועדפים` : `שמירת ${point.name} במועדפים`}
+              onPress={() => favorites.toggle(point)}
+              style={({ pressed }) => ({
+                flexDirection: 'row-reverse',
+                alignItems: 'center',
+                gap: 6,
+                backgroundColor: favorites.isFavorite(point.id) ? colors.primarySoft : colors.elevated,
+                borderColor: favorites.isFavorite(point.id) ? colors.primarySoft : colors.separator,
+                borderRadius: 999,
+                borderWidth: 1,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                opacity: pressed ? 0.72 : 1,
+              })}
+            >
+              <Icon name="saved" size={13} color={colors.primary} />
+              <Text style={{ color: colors.primary, fontFamily: fonts.bold, fontSize: 12 }}>
+                {favorites.isFavorite(point.id) ? 'שמורה' : 'שמירת התחנה'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`פתיחת ${point.name} וכל היציאות הקרובות`}
+              onPress={() => router.push({ pathname: '/stop/[pointId]', params: { pointId: point.id } })}
+            >
+              <MoreLink size={12}>פתיחת התחנה וכל היציאות</MoreLink>
+            </Pressable>
+          </View>
           <View style={{ gap: 2 }}>
             {point.arrivals.map((arrival, index) => {
               const displayArrival = arrivalWithoutLiveEvidence(arrival, online);

@@ -1,7 +1,9 @@
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
 
+import { Text } from '@/components/text';
 import type { TransitMapProps } from '@/components/transit-map.types';
 import { colors } from '@/theme/colors';
+import { fonts } from '@/theme/type';
 
 export function TransitMap({
   height = 185,
@@ -20,7 +22,7 @@ export function TransitMap({
       <View style={{ position: 'absolute', width: 310, height: 8, backgroundColor: colors.primary, top: 88, left: 28, transform: [{ rotate: '-14deg' }] }} />
       <View style={{ position: 'absolute', width: 22, height: 22, borderRadius: 99, backgroundColor: colors.white, borderWidth: 6, borderColor: colors.red, top: 65, left: 165 }} />
       <View style={{ position: 'absolute', top: 12, left: 12, backgroundColor: 'rgba(255,255,255,0.88)', borderRadius: 12, paddingHorizontal: 9, paddingVertical: 6 }}>
-        <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, fontWeight: '800' }}>המפה המלאה זמינה בטלפון</Text>
+        <Text selectable style={{ color: colors.secondaryLabel, fontSize: 11, fontFamily: fonts.bold }}>המפה המלאה זמינה בטלפון</Text>
       </View>
       {markerPositions.map(({ marker, left, top }) => (
         <View
@@ -43,7 +45,7 @@ export function TransitMap({
       ))}
       {overlayTitle ? (
         <View style={{ position: 'absolute', bottom: 14, right: 14, left: 14, backgroundColor: 'rgba(255,255,255,0.94)', borderRadius: 17, padding: 13, gap: 3 }}>
-          <Text selectable style={{ color: colors.label, fontWeight: '900', fontSize: 17, textAlign: 'right' }}>{overlayTitle}</Text>
+          <Text selectable style={{ color: colors.label, fontFamily: fonts.black, fontSize: 17, textAlign: 'right' }}>{overlayTitle}</Text>
           {overlayDetail ? <Text selectable style={{ color: colors.secondaryLabel, textAlign: 'right' }}>{overlayDetail}</Text> : null}
         </View>
       ) : null}
